@@ -67,6 +67,10 @@ public final class PushMultiRes {
     private static final Pattern ATTR_RES = Pattern.compile("(?i)(?:^|,)RESOLUTION=(\\d+)x(\\d+)");
     private static final Pattern FILE_KBPS = Pattern.compile("(?i)[_/-](\\d{3,5})K[_./-]");
     private static final Pattern FILE_HEIGHT = Pattern.compile("(?i)[_/-](\\d{3,4})P[_./-]");
+    // 2026-11-29 B：Akamai urlset（如 spankbang hls-uranus.sb-cd.com/hls/1/7/17001845-,240p,480p,.mp4.urlset/master.m3u8）
+    // 与同片单档直链（vdownload…/1/7/17001845-480p.mp4）：前缀、片子编号、档位集合。
+    private static final Pattern URLSET_PATH = Pattern.compile("(?i)^(.*/)([^/,]+)-,([^/]*?),?\\.(mp4|m4v)\\.urlset(?:/.*)?$");
+    private static final Pattern GRADE_MP4_PATH = Pattern.compile("(?i)^(.*/)([^/,]+)-(\\d{3,4}p|4k)\\.(mp4|m4v)$");
 
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(4);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -471,6 +475,8 @@ public final class PushMultiRes {
     static boolean associates(String master, String masterUrl, String stream) {
         String sp = pathOf(stream);
         if (TextUtils.isEmpty(sp)) return false;
+        // 2026-11-29 B：urlset 等价——主清单与推送同前缀、同片子编号，且推送的档位都在主清单档位里（推送可能是单档 master、其 index 子清单或单档 mp4）。
+        if (urlsetAssoc(pathOf(masterUrl), sp)) return true;
         String[] lines = master.split("\\r?\\n");
         boolean expect = false;
         for (String raw : lines) {
@@ -486,8 +492,47 @@ public final class PushMultiRes {
             String vp = pathOf(resolve(masterUrl, l));
             if (TextUtils.isEmpty(vp)) continue;
             if (vp.equals(sp) || vp.endsWith(sp) || sp.endsWith(vp)) return true;
+            if (urlsetAssoc(vp, sp)) return true;
         }
         return false;
+    }
+
+    /** 2026-11-29 B：urlset 等价判定（纯字符串，不联网）。masterPath 须是 ≥2 档的 urlset；streamPath 为 urlset 或「编号-档位.mp4」。 */
+    static boolean urlsetAssoc(String masterPath, String streamPath) {
+        if (TextUtils.isEmpty(masterPath) || TextUtils.isEmpty(streamPath)) return false;
+        Matcher mm = URLSET_PATH.matcher(masterPath);
+        if (!mm.matches()) return false;
+        List<String> mg = grades(mm.group(3));
+        if (mg.size() < 2) return false;
+        String sPre, sId;
+        List<String> sg;
+        Matcher sm = URLSET_PATH.matcher(streamPath);
+        if (sm.matches()) {
+            sPre = sm.group(1);
+            sId = sm.group(2);
+            sg = grades(sm.group(3));
+        } else {
+            Matcher gm = GRADE_MP4_PATH.matcher(streamPath);
+            if (!gm.matches()) return false;
+            sPre = gm.group(1);
+            sId = gm.group(2);
+            sg = new ArrayList<>();
+            sg.add(gm.group(3).toLowerCase(Locale.ROOT));
+        }
+        if (!mm.group(2).equals(sId) || sg.isEmpty()) return false;
+        String mPre = mm.group(1);
+        if (!(mPre.equals(sPre) || mPre.endsWith(sPre) || sPre.endsWith(mPre))) return false;
+        return mg.containsAll(sg);
+    }
+
+    private static List<String> grades(String list) {
+        List<String> out = new ArrayList<>();
+        if (list == null) return out;
+        for (String g : list.split(",")) {
+            String t = g.trim().toLowerCase(Locale.ROOT);
+            if (!t.isEmpty() && !out.contains(t)) out.add(t);
+        }
+        return out;
     }
 
     /** 同目录规律：子清单所在目录名是分辨率（720p / 842x480 / 720P_4000K），试上一级 playlist.m3u8、master.m3u8。 */
@@ -498,6 +543,17 @@ public final class PushMultiRes {
             List<String> segs = u.getPathSegments();
             if (segs == null || segs.size() < 2) return out;
             String dir = segs.get(segs.size() - 2);
+            if (dir.toLowerCase(Locale.ROOT).endsWith(".urlset")) {
+                // 2026-11-29 B：Akamai urlset 目录——试同目录 master.m3u8（带原 query）；推送本身就是它则不重复。
+                String ep = u.getEncodedPath();
+                int cut = ep == null ? -1 : ep.lastIndexOf('/');
+                if (cut > 0) {
+                    String q = u.getEncodedQuery();
+                    String cand = u.getScheme() + "://" + u.getEncodedAuthority() + ep.substring(0, cut) + "/master.m3u8" + (TextUtils.isEmpty(q) ? "" : "?" + q);
+                    if (!ep.substring(cut + 1).equalsIgnoreCase("master.m3u8")) out.add(cand);
+                }
+                return out;
+            }
             if (!RES_DIR.matcher(dir).matches()) return out;
             StringBuilder p = new StringBuilder();
             for (int i = 0; i < segs.size() - 2; i++) p.append('/').append(segs.get(i));
