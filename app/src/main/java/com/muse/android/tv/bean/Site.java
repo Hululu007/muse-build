@@ -125,6 +125,12 @@ public class Site implements Parcelable {
     @JsonAdapter(HeaderAdapter.class)
     private Map<String, String> header;
 
+    /** 2026-11-30 批 4-4：「cookieSync」开关（默认没有 = 关）。1/true：用条目自己的域名（主页url、http 的 api、ext 对象里的 site/host/url）；
+     *  也可直接写域名字符串（逗号分隔）或域名数组。只用于 OkHttp 与 WebView 同 UA、按域名双向同步 Cookie。 */
+    @Ignore
+    @SerializedName("cookieSync")
+    private JsonElement cookieSync;
+
     @Ignore
     @SerializedName("style")
     private Style style;
@@ -249,6 +255,53 @@ public class Site implements Parcelable {
      */
     public boolean isWebSource() {
         return getApi().isEmpty() && getExt().isEmpty() && !getHomePageUrl().isEmpty();
+    }
+
+    /** 2026-11-30 批 4-4：开了 cookieSync 的条目要同步的域名；没开返回空表。 */
+    public List<String> getCookieSyncHosts() {
+        List<String> out = new ArrayList<>();
+        try {
+            if (cookieSync == null || cookieSync.isJsonNull()) return out;
+            if (cookieSync.isJsonArray()) {
+                for (JsonElement e : cookieSync.getAsJsonArray()) if (e.isJsonPrimitive()) addSyncHost(out, e.getAsString());
+                return out;
+            }
+            if (!cookieSync.isJsonPrimitive()) return out;
+            com.google.gson.JsonPrimitive p = cookieSync.getAsJsonPrimitive();
+            boolean on;
+            if (p.isBoolean()) on = p.getAsBoolean();
+            else if (p.isNumber()) on = p.getAsInt() != 0;
+            else {
+                String v = p.getAsString().trim();
+                on = v.equals("1") || v.equalsIgnoreCase("true");
+                if (!on) {
+                    for (String d : v.split(",")) addSyncHost(out, d);
+                    return out;
+                }
+            }
+            if (!on) return out;
+            addSyncHost(out, getHomePageUrl());
+            String api = getApi();
+            if (api.startsWith("http")) addSyncHost(out, api);
+            String ext = getExt().trim();
+            if (ext.startsWith("{")) {
+                com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(ext).getAsJsonObject();
+                for (String k : new String[]{"site", "host", "url", "主页url"}) if (o.has(k) && o.get(k).isJsonPrimitive()) addSyncHost(out, o.get(k).getAsString());
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static void addSyncHost(List<String> out, String s) {
+        if (TextUtils.isEmpty(s)) return;
+        String v = s.trim();
+        String host;
+        if (v.startsWith("http://") || v.startsWith("https://")) host = android.net.Uri.parse(v).getHost();
+        else if (v.contains("/") || v.contains(" ") || v.contains("[")) return;
+        else host = v;
+        if (TextUtils.isEmpty(host) || !host.contains(".") || host.equals("127.0.0.1") || host.equalsIgnoreCase("localhost")) return;
+        if (!out.contains(host)) out.add(host);
     }
 
     public Integer getType() {

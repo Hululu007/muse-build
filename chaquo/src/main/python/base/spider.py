@@ -111,6 +111,43 @@ class Spider(metaclass=ABCMeta):
     def json2str(str):
         return json.dumps(str, ensure_ascii=False)
     
+    # 2026-11-30 批 4-2：浏览器同源取数（壳子隐藏 WebView 过盾后，在站点页面里同源 fetch 取文本）。
+    # 用法：r = self.browserFetch(url, headers=None, page=None, timeout=12, method='GET', data=None, dom=False)
+    #   r['state'] in ('ok','challenge','blocked','timeout','busy','error')；只有 'ok' 时 r['text'] 有内容。
+    #   page：先打开过盾的站首页（默认 url 的 origin + '/'）；dom=True 时返回 url 渲染后的整页 HTML。
+    #   单次最长 12 秒；'blocked' 表示当前网络被站点封禁（换节点），别重试；其余失败照原路走。
+    # 旧壳（没有这个接口）返回 state='error'，写源时务必保留原路兜底。
+    def browserFetch(self, url, headers=None, page=None, timeout=12, method='GET', data=None, dom=False):
+        try:
+            from com.muse.android.tv.api.loader import BrowserFetch
+            opt = {'timeout': timeout, 'method': method, 'dom': bool(dom)}
+            if headers:
+                opt['headers'] = dict(headers)
+            if page:
+                opt['page'] = page
+            if data is not None:
+                if isinstance(data, (dict, list)):
+                    from urllib.parse import urlencode
+                    data = urlencode(data)
+                opt['body'] = data if isinstance(data, str) else data.decode('utf-8', 'ignore')
+            return json.loads(str(BrowserFetch.fetch(url, json.dumps(opt, ensure_ascii=False))))
+        except Exception as e:
+            return {'state': 'error', 'status': 0, 'url': url, 'text': '', 'error': str(e)}
+
+    # 2026-11-30 批 4-1：统一判盾。返回 0 正常 / 1 挑战（可交浏览器过）/ 2 封禁（换节点，别重试）。
+    # code/server/cf_mitigated 来自 requests 响应（rsp.status_code、rsp.headers.get('server')、rsp.headers.get('cf-mitigated')）。
+    def shieldState(self, body, code=200, server='', cf_mitigated=''):
+        try:
+            from com.muse.android.tv.api.loader import BrowserFetch
+            return int(BrowserFetch.shield(int(code), server or '', cf_mitigated or '', body or ''))
+        except Exception:
+            head = (body or '')[:200000]
+            if re.search(r'you have been blocked|error\s*(code\s*:?\s*)?10(06|09|20)\b', head, re.I) and ('cloudflare' in head.lower() or 'cloudflare' in (server or '').lower()):
+                return 2
+            if re.search(r'window\._cf_chl_opt|id=["\']challenge-form["\']|cf-challenge-running', head, re.I) or (cf_mitigated or '').lower() == 'challenge':
+                return 1
+            return 0
+
     def getProxyUrl(self, local=True):
         return f'{Proxy.getUrl(local)}?do=py'
 

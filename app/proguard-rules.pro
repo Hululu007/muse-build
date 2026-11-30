@@ -36,6 +36,9 @@
 # CatVod
 -keep class com.github.catvod.Proxy { *; }
 -keep class com.github.catvod.crawler.** { *; }
+# 2026-11-30 批 4：py 经 Chaquopy 直接调用（浏览器同源取数 / 判盾）
+-keep class com.muse.android.tv.api.loader.BrowserFetch { public static *; }
+-keep class com.muse.android.tv.api.loader.ShieldDetect { public static *; }
 -keep class * extends com.github.catvod.crawler.Spider
 
 # JUPnP
