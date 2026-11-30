@@ -78,6 +78,9 @@ public final class PushMultiRes {
     private static final Map<String, String> DONE = lru(32);
     private static final Map<String, List<Map<String, String>>> HEADER_SETS = lru(16);
     private static final Map<String, Map<String, String>> CHOSEN = lru(32);
+    // 2026-11-30 A（麦田 NB 推送第一集）：取推送地址时每套头都是「2xx 但不是 m3u8」（限时地址已失效，站方回文字页）→ 记为失效，
+    // 推送落地据此改用播放页现解（VideoActivity），不把失效地址交播放器。只看这一次取回的结构，不认站名。
+    private static final Map<String, Boolean> STALE = lru(16);
 
     private PushMultiRes() {
     }
@@ -160,6 +163,7 @@ public final class PushMultiRes {
             }
         } catch (Throwable ignored) {
         }
+        STALE.remove(stream);
         String dm = declMaster == null ? "" : declMaster;
         if (defs.isEmpty() && dm.isEmpty()) {
             OFFERS.remove(stream);
@@ -176,6 +180,7 @@ public final class PushMultiRes {
     public static void offerHeaders(String stream, List<Map<String, String>> sets) {
         if (TextUtils.isEmpty(stream)) return;
         CHOSEN.remove(stream);
+        STALE.remove(stream);
         if (sets == null || sets.size() < 2) {
             HEADER_SETS.remove(stream);
             return;
@@ -191,6 +196,16 @@ public final class PushMultiRes {
         if (TextUtils.isEmpty(url)) return null;
         Map<String, String> h = CHOSEN.get(url);
         return h == null ? null : new LinkedHashMap<>(h);
+    }
+
+    /** 2026-11-30 A：upgrade 取推送地址时所有候选头都回「2xx 但不是 m3u8」（地址已失效）。没取过、或有一套取到清单/报 HTTP 错时为 false。 */
+    public static boolean isStale(String url) {
+        return !TextUtils.isEmpty(url) && STALE.containsKey(url);
+    }
+
+    /** 2026-11-30 A：推送落地改道现解时记一行「播放」日志（与本类同一标签）。 */
+    public static void note(String message) {
+        log(message);
     }
 
     /** push v45：该地址是否登记过多画质候选（网页源全局搜索播放据此决定要不要走升级，没登记的不联网、不多等）。 */
@@ -237,12 +252,15 @@ public final class PushMultiRes {
 
     private static String doUpgrade(String url, Map<String, String> headers, Offer offer, List<Map<String, String>> sets) {
         Fetched self;
+        STALE.remove(url);
         if (sets != null && sets.size() >= 2) {
             // push v49/v33：候选头按序试取推送地址（就是原本这一次取清单），首个 2xx + #EXTM3U 的那套即选中头。
             long deadline = System.currentTimeMillis() + SYNTH_WAIT_MS;
             StringBuilder codes = new StringBuilder();
             Fetched got = null;
             int pick = -1;
+            int tried = 0;
+            int notM3u8 = 0;
             for (int i = 0; i < sets.size(); i++) {
                 long left = deadline - System.currentTimeMillis();
                 if (codes.length() > 0) codes.append("，");
@@ -251,6 +269,8 @@ public final class PushMultiRes {
                     continue;
                 }
                 Fetched f = fetch(url, sets.get(i), Math.min(TIMEOUT_MS, left));
+                tried++;
+                if (f.code >= 200 && f.code < 300 && !f.ok()) notM3u8++;
                 codes.append("第").append(i + 1).append("套 ").append(f.code < 0 ? "失败" : String.valueOf(f.code)).append(f.code >= 200 && f.code < 300 && !f.ok() ? "(非m3u8)" : "");
                 if (f.ok()) {
                     got = f;
@@ -265,10 +285,18 @@ public final class PushMultiRes {
                 self = got;
             } else {
                 log("取清单试头：" + sets.size() + " 套都不成，照原头播放；" + codes);
+                if (tried > 0 && notM3u8 == tried) {
+                    STALE.put(url, Boolean.TRUE);
+                    log("推送地址已失效（各套都回 2xx 但不是清单），交播放页现解");
+                }
                 self = new Fetched(-1, "", url);
             }
         } else {
             self = fetch(url, headers);
+            if (self.code >= 200 && self.code < 300 && !self.ok()) {
+                STALE.put(url, Boolean.TRUE);
+                log("推送地址已失效（回 2xx 但不是清单），交播放页现解");
+            }
         }
         if (self.ok()) {
             int n = countVariants(self.text);

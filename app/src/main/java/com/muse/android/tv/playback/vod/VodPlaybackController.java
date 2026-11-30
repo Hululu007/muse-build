@@ -360,7 +360,8 @@ public class VodPlaybackController {
         if (pushErrorRecoveryTried || !state.hasEpisode()) return false;
         // push v15：只对 HTTP 错重取（过期签名 403/410、“Bad HTTP Status”等）——
         // 解码/网络中断等非 HTTP 报错直接走正常报错路（v5 原先任何报错都重取，现按任务收窄）。
-        if (!isHttpError(msg)) return false;
+        // 2026-11-30 B：推送集拿到失效清单（站方回 200 文字页、播放器报清单/容器解析错）同样重取一次（守卫不变）。
+        if (!isHttpError(msg) && !isManifestParseError(msg)) return false;
         Episode episode = state.getEpisode();
         if (episode == null || TextUtils.isEmpty(episode.getPageUrl())) return false;
         pushErrorRecoveryTried = true;
@@ -373,6 +374,18 @@ public class VodPlaybackController {
             return false;
         }
         return true;
+    }
+
+    /** 2026-11-30 B：播放器报清单/容器解析错（Exo 的 Manifest/Container Malformed·Unsupported）。 */
+    private static boolean isManifestParseError(String msg) {
+        if (TextUtils.isEmpty(msg)) return false;
+        String m = msg.toLowerCase(Locale.ROOT);
+        return (m.contains("manifest") || m.contains("container")) && (m.contains("malformed") || m.contains("unsupported"));
+    }
+
+    /** 2026-11-30 A：当前集（没有为 null）——推送落地改道现解时取该集播放页用。 */
+    public Episode currentEpisode() {
+        return state.hasEpisode() ? state.getEpisode() : null;
     }
 
     private void clearPushErrorRecovery() {
