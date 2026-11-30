@@ -39,6 +39,7 @@ import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.crawler.diagnostics.LogCategory;
 import com.github.catvod.net.OkHttp;
 import com.muse.android.tv.App;
+import com.muse.android.tv.player.NbReferer;
 import com.muse.android.tv.setting.Setting;
 import com.muse.android.tv.utils.Sniffer;
 
@@ -178,7 +179,9 @@ public class HttpEpisodeResolver {
             if (callback != null) new Handler(Looper.getMainLooper()).post(callback::onFailed);
             return;
         }
-        Resolved cached = CACHE.get(pageUrl);
+        Resolved hit = CACHE.get(pageUrl);
+        // 2026-11-30 fix9：缓存里的 NB getM3u8 是限时地址（约 3 秒作废），不复用、照常现解。
+        Resolved cached = hit != null && NbReferer.isNb(hit.url) ? null : hit;
         if (cached != null) {
             new Handler(Looper.getMainLooper()).post(() -> callback.onResolved(cached.url, cached.headers));
             return;
