@@ -23,7 +23,10 @@ import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.ts.TsExtractor;
 
 import com.muse.android.tv.App;
+import com.muse.android.tv.player.NbReferer;
 import com.muse.android.tv.setting.PreloadSetting;
+import com.github.catvod.crawler.SpiderDebug;
+import com.github.catvod.crawler.diagnostics.LogCategory;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
 
@@ -42,6 +45,9 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
 
     private HttpDataSource.Factory httpDataSourceFactory;
     private DataSource.Factory dataSourceFactory;
+    /** 2026-11-30 v72：NB 分片来源规则——去掉 Referer 的同款上游；nbManifestHost 非空才启用（只限 NB getM3u8）。 */
+    private HttpDataSource.Factory noRefererHttpDataSourceFactory;
+    private volatile String nbManifestHost;
 
     private ExoMediaSourceFactory(LibassPlaybackSession libassPlaybackSession) {
         this.libassPlaybackSession = libassPlaybackSession;
@@ -114,7 +120,14 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     @NonNull
     @Override
     public MediaSource createMediaSource(@NonNull MediaItem mediaItem) {
-        getHttpDataSourceFactory().setDefaultRequestProperties(ExoUtil.extractHeaders(mediaItem));
+        Map<String, String> headers = ExoUtil.extractHeaders(mediaItem);
+        getHttpDataSourceFactory().setDefaultRequestProperties(headers);
+        String nbHost = mediaItem.localConfiguration == null ? null : NbReferer.manifestHost(mediaItem.localConfiguration.uri.toString());
+        if (nbHost != null) {
+            getNoRefererHttpDataSourceFactory().setDefaultRequestProperties(NbReferer.withoutReferer(headers));
+            SpiderDebug.log(LogCategory.PLAY, "NbReferer", "NB 分片来源规则启用（Exo）：清单主机 %s 保留 Referer，跨主机分片去掉 Referer", nbHost);
+        }
+        nbManifestHost = nbHost;
         if (!libassPlaybackSession.isAvailable()) return defaultMediaSourceFactory.createMediaSource(mediaItem);
         LibassPlaybackSession.MediaComponents components = libassPlaybackSession.createMediaComponents(mediaItem, createDefaultExtractorsFactory());
         return new DefaultMediaSourceFactory(getDataSourceFactory(), components.extractorsFactory).setSubtitleParserFactory(components.subtitleParserFactory).createMediaSource(mediaItem);
@@ -125,8 +138,20 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     }
 
     private DataSource.Factory getDataSourceFactory() {
-        if (dataSourceFactory == null) dataSourceFactory = () -> getCacheDataSource(new DefaultDataSource.Factory(App.get(), getHttpDataSourceFactory())).createDataSource();
+        if (dataSourceFactory == null) dataSourceFactory = () -> getCacheDataSource(new DefaultDataSource.Factory(App.get(), upstreamHttpFactory())).createDataSource();
         return dataSourceFactory;
+    }
+
+    /** 2026-11-30 v72：非 NB 原样返回原上游；NB 时按请求地址分流（同主机带 Referer、跨主机去 Referer）。 */
+    private DataSource.Factory upstreamHttpFactory() {
+        String nbHost = nbManifestHost;
+        if (nbHost == null) return getHttpDataSourceFactory();
+        return new NbRefererDataSource.Factory(getHttpDataSourceFactory(), getNoRefererHttpDataSourceFactory(), nbHost);
+    }
+
+    private HttpDataSource.Factory getNoRefererHttpDataSourceFactory() {
+        if (noRefererHttpDataSourceFactory == null) noRefererHttpDataSourceFactory = new OkHttpDataSource.Factory(OkHttp.player());
+        return noRefererHttpDataSourceFactory;
     }
 
     private CacheDataSource.Factory getCacheDataSource(DataSource.Factory upstreamFactory) {
