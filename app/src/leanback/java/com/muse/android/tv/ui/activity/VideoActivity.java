@@ -787,6 +787,33 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                 showProgress();
                 PushMultiRes.upgrade(url, result.getHeader(), upgraded -> {
                     if (isHostFinishing() || seq != mWebResolveSeq) return;
+                    // 2026-11-30 A（麦田 NB 推送第一集）：推送地址已失效（取回都是 2xx 非清单，限时地址被浏览器用过/过期）→
+                    // 不交失效地址，改用该集播放页现解（HttpEpisodeResolver，NB 走 art.php 只取一次存本机）；现解失败照原地址起播。
+                    String stalePage = SiteApi.PUSH.equals(getKey()) ? pushStalePage(url) : null;
+                    if (stalePage != null) {
+                        PushMultiRes.note("推送落地：地址已失效，按播放页现解 " + stalePage);
+                        HttpEpisodeResolver.resolveFresh(this, stalePage, getIntent().getStringExtra("browserOrigin"), getIntent().getStringExtra("browserVid"), new HttpEpisodeResolver.Callback() {
+                            @Override
+                            public void onResolved(String stream, Map<String, String> headers) {
+                                if (isHostFinishing() || seq != mWebResolveSeq) return;
+                                result.setUrl(stream);
+                                if (headers != null && !headers.isEmpty()) {
+                                    if (result.getHeader().isEmpty()) result.setHeader(new LinkedHashMap<>(headers));
+                                    else result.getHeader().putAll(headers);
+                                }
+                                startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
+                            }
+
+                            @Override
+                            public void onFailed() {
+                                if (isHostFinishing() || seq != mWebResolveSeq) return;
+                                PushMultiRes.note("推送落地：播放页现解失败，照原地址播放");
+                                applyPushHeaders(result, PushMultiRes.chosenHeaders(url));
+                                startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
+                            }
+                        });
+                        return;
+                    }
                     if (!TextUtils.isEmpty(upgraded) && !upgraded.equals(url)) result.setUrl(upgraded);
                     applyPushHeaders(result, PushMultiRes.chosenHeaders(url));
                     startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
@@ -795,6 +822,15 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             }
             startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
         }
+    }
+
+    /** 2026-11-30 A：推送地址被判失效时要现解的播放页——当前集的播放页地址（没有当前集时用推送来的 browserPage）；不是网页地址或与推送地址相同返回 null。 */
+    private String pushStalePage(String url) {
+        if (!PushMultiRes.isStale(url)) return null;
+        Episode ep = mVod == null ? null : mVod.currentEpisode();
+        String page = ep != null ? ep.getPageUrl() : getIntent().getStringExtra("browserPage");
+        if (TextUtils.isEmpty(page) || page.equals(url) || !(page.startsWith("http://") || page.startsWith("https://"))) return null;
+        return page;
     }
 
     /** push v49/v33：PushMultiRes 试出了能取到清单的那套请求头（123av Referer 修法 A）→ 换进 Result，Exo/MPV 都按它请求；没有则不动。 */
