@@ -8,6 +8,7 @@ import com.muse.android.tv.bean.Episode;
 import com.muse.android.tv.bean.History;
 import com.muse.android.tv.bean.Result;
 import com.muse.android.tv.playback.PlaybackResult;
+import com.muse.android.tv.player.NbReferer;
 
 final class VodPreloader {
 
@@ -65,7 +66,9 @@ final class VodPreloader {
         History history = state.getHistory();
         int offset = history != null && history.isRevPlay() ? -1 : 1;
         Episode episode = state.getRelativeEpisode(offset);
-        return episode.isSelected() ? null : episode;
+        // 2026-11-30 fix9：下一集存的是 NB getM3u8 限时地址（早已过期）时不预载，切过去由 requestPlayer 现取新地址。
+        if (episode.isSelected() || NbReferer.isNb(episode.getUrl())) return null;
+        return episode;
     }
 
     private boolean isPending(PlaybackResult<VodPlayRequest> preload) {
