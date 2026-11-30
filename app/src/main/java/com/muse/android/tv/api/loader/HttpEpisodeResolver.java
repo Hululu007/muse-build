@@ -538,11 +538,11 @@ public class HttpEpisodeResolver {
         }
     }
 
-    /** sid 为播放页 URL 里的线路号（1 起）；先在该线找集号，找不到再扫其余线。 */
+    /** sid 为播放页 URL 里的线路号（1 起）；只在该线找集号。
+     * 2026-11-30 v72（Liu 硬约束：线路名与实际播放一一对应）：本线找不到不再扫其余线，返回 null 交下一层按播放页线路号解析。 */
     private static Ep findEpisode(List<List<Ep>> show, int sid, int epNum) {
         List<Integer> order = new ArrayList<>();
         if (sid >= 1 && sid <= show.size()) order.add(sid - 1);
-        for (int i = 0; i < show.size(); i++) if (!order.contains(i)) order.add(i);
         for (int li : order) {
             List<Ep> line = show.get(li);
             for (int j = 0; j < line.size(); j++) {
