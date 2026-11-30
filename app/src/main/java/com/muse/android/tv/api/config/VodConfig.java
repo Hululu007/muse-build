@@ -196,6 +196,8 @@ public class VodConfig extends BaseConfig {
         setSites(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
+        // 2026-11-30 批 4-4：开了 cookieSync 的条目登记域名（没有任何条目开 = 表为空 = OkHttp 行为不变）
+        com.github.catvod.net.interceptor.CookieSyncInterceptor.reset(getSites().stream().flatMap(site -> site.getCookieSyncHosts().stream()).collect(Collectors.toList()));
         setHome(config, getSites().isEmpty() ? new Site() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(getSites().get(0)), false);
     }
 
