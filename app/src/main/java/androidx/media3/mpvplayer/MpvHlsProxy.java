@@ -6,6 +6,7 @@ import android.text.TextUtils;
 import androidx.annotation.Nullable;
 import androidx.media3.exoplayer.hls.playlist.HlsAdsParser;
 
+import com.muse.android.tv.player.NbReferer;
 import com.muse.android.tv.player.PlaybackAutoContext;
 import com.muse.android.tv.player.PlaybackRouteRegistry;
 import com.muse.android.tv.player.PlaybackResourceClassifier;
@@ -195,6 +196,7 @@ public final class MpvHlsProxy extends NanoHTTPD {
         pruneCache();
         String proxyUrl = baseUrl() + "/mpv/index.m3u8?s=" + sessionId;
         SpiderDebug.log(TAG, "enabled session=%d url=%s headers=%s proxy=%s", sessionId, shortUrl(url), session.headers.keySet(), proxyUrl);
+        if (NbReferer.isNb(url)) SpiderDebug.log(TAG, "NB 分片来源规则启用（MPV 代理）：清单主机 %s 保留 Referer，跨主机分片去掉 Referer", NbReferer.manifestHost(url));
         return proxyUrl;
     }
 
@@ -797,8 +799,11 @@ public final class MpvHlsProxy extends NanoHTTPD {
 
     private okhttp3.Response fetch(Session session, String url, @Nullable String range, boolean identityEncoding) throws IOException {
         Request.Builder builder = new Request.Builder().url(url);
+        // 2026-11-30 v72（只限 NB）：NB 清单的跨主机子清单/分片不带 Referer（360 等 CDN 外站 Referer 一律 403）；非 NB 恒为 false、行为不变。
+        boolean nbDropReferer = NbReferer.dropReferer(NbReferer.manifestHost(session.url), url);
         for (Map.Entry<String, String> entry : session.headers.entrySet()) {
             if (TextUtils.isEmpty(entry.getKey()) || TextUtils.isEmpty(entry.getValue())) continue;
+            if (nbDropReferer && NbReferer.isReferer(entry.getKey())) continue;
             builder.header(entry.getKey(), entry.getValue());
         }
         if (identityEncoding) builder.header("Accept-Encoding", "identity");

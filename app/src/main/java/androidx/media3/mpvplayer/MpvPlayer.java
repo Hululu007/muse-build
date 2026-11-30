@@ -64,6 +64,7 @@ import com.muse.android.tv.setting.PreloadSetting;
 import com.muse.android.tv.setting.Setting;
 import com.muse.android.tv.utils.FileUtil;
 import com.github.catvod.crawler.SpiderDebug;
+import com.muse.android.tv.player.NbReferer;
 import com.google.common.collect.ImmutableList;
 import com.google.common.net.HttpHeaders;
 import com.google.common.util.concurrent.Futures;
@@ -1647,6 +1648,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 currentPlayableUri = hlsProxy.proxy(
                         originalUri, headers,
                         PlaybackDiskBufferStore.mediaKey(mediaItem));
+                // 2026-11-30 v72（只限 NB）：走本机代理时由代理按主机决定分片 Referer，mpv 自身的 referrer 置空。
+                if (NbReferer.isNb(originalUri)) setRuntimeString("referrer", "");
                 if (shouldCollectDebugDetails()) PlaybackTrace.log("mpv", playbackTraceId, "hls proxy enabled original=%s proxy=%s", MpvDiagnosticsPolicy.sourceSummary(originalUri), MpvDiagnosticsPolicy.sourceSummary(currentPlayableUri));
             } else {
                 hlsProxy.clear();
