@@ -18,6 +18,7 @@ import com.muse.android.tv.bean.Parse;
 import com.muse.android.tv.bean.Result;
 import com.muse.android.tv.bean.Vod;
 import com.muse.android.tv.playback.PlaybackResult;
+import com.muse.android.tv.player.NbReferer;
 import com.muse.android.tv.setting.PlayerSetting;
 import com.muse.android.tv.setting.Setting;
 import com.muse.android.tv.utils.Notify;
@@ -57,6 +58,8 @@ public class VodPlaybackController {
     // 才重新武装，否则新流立报错会无限重取；pushRecoveryEpisode 记本次恢复的集，换集即清守卫。
     private boolean pushErrorRecoveryTried;
     private Episode pushRecoveryEpisode;
+    // 2026-11-30 fix9：已交给播放器的 NB getM3u8 地址（限时约 3 秒，交出过即视为过期）。
+    private final java.util.Set<String> nbHandedUrls = new java.util.HashSet<>();
     private long pushErrorResumePosition = C.TIME_UNSET;
     private long pushRecoveryBasePosition = C.TIME_UNSET;
 
@@ -265,6 +268,8 @@ public class VodPlaybackController {
     /** push v6 Layer 1：浏览器解析回调只重跑 playEpisode，不重进 selectEpisode——该集已选中，重进会再跑 saveCurrentHistory（把仍在播的旧集位置写进新集槽）+ updateEpisode（history 集名已是新集，不重置位置）。解析中用户已切走别的集时不回切（isSelected 守卫）。 */
     public void playResolvedEpisode(Episode item) {
         if (item == null || !item.isSelected()) return;
+        // 2026-11-30 fix9：刚现取回来的 NB 地址算「首次交出」（即使与旧地址字面相同也直交，不再现取，防循环）。
+        if (NbReferer.isNb(item.getUrl())) nbHandedUrls.remove(item.getUrl());
         playEpisode(item);
     }
 
@@ -583,6 +588,20 @@ public class VodPlaybackController {
         if (episode != null && TextUtils.isEmpty(episode.getUrl()) && !TextUtils.isEmpty(episode.getPageUrl()) && host.resolveWebEpisode(flag, episode)) return;
         // push v4：已存直链的推送集——直链可能是限时签名地址，过期后播了也是死链；先在后台探活，活着才直放，死了走重解析。
         // 只探 http(s) 直链：非 http 地址（如 novel:// / pics://）不进探活，直接走原直放路。
+        // 2026-11-30 fix9（Liu 定：只限 NB）：NB getM3u8 是限时地址（签发后约 3 秒作废），过期仍回 200「链接失效」页，
+        // 探活认不出（只认 .m3u8 后缀）会把死链判活——换线再切回 NB 就播不了。NB 存链一律不探活、不复用，
+        // 按本集自己的播放页现取新地址（与首播同路）；宿主不认才回落直放。其他源照旧走下面的探活。
+        // 首次交出的 NB 地址（推送原地址或刚现取的新地址）直交播放器、不探活（Liu 11-30 定 NB 不探活）；
+        // 交出过的再出现（换线切回、刷新、重进本集）即视为过期，现取新地址——现取回来是新地址，不会循环。
+        if (episode != null && NbReferer.isNb(episode.getUrl()) && !TextUtils.isEmpty(episode.getPageUrl())) {
+            if (nbHandedUrls.add(episode.getUrl())) {
+                requestPlayerContent(flag, episode);
+                return;
+            }
+            if (host.resolveWebEpisode(flag, episode)) return;
+            requestPlayerContent(flag, episode);
+            return;
+        }
         if (episode != null && !TextUtils.isEmpty(episode.getUrl()) && episode.getUrl().startsWith("http") && !TextUtils.isEmpty(episode.getPageUrl())) {
             probeStoredStream(flag, episode);
             return;
