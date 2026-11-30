@@ -39,8 +39,6 @@ import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.crawler.diagnostics.LogCategory;
 import com.github.catvod.net.OkHttp;
 import com.muse.android.tv.App;
-import com.muse.android.tv.server.Server;
-import com.muse.android.tv.server.process.PushMaster;
 import com.muse.android.tv.setting.Setting;
 import com.muse.android.tv.utils.Sniffer;
 
@@ -71,10 +69,6 @@ import okhttp3.ResponseBody;
 public class HttpEpisodeResolver {
 
     private static final long TIMEOUT_MS = 9000;
-    /** 2026-11-30：m3u8 标签里的 URI="…" 属性。 */
-    private static final Pattern M3U8_URI_ATTR = Pattern.compile("(URI=\")([^\"]*)\"");
-    /** 2026-11-30：地址已带协议（http:、https:、data:、skd: 等）。 */
-    private static final Pattern M3U8_HAS_SCHEME = Pattern.compile("^[A-Za-z][A-Za-z0-9+.\\-]*:");
     private static final int MAX_REDIRECTS = 3;
     private static final int MAX_CANDIDATES = 8;
     private static final int LOG_URL_LEN = 90;
@@ -162,6 +156,8 @@ public class HttpEpisodeResolver {
     private final String origin;
     private final String vid;
     private final Callback callback;
+    /** 2026-11-30 v71：本次 L1 解出的是 art.php 链原地址（头只带 UA+Referer）。 */
+    private boolean artDirect;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private HttpEpisodeResolver(String pageUrl, String origin, String vid, Callback callback) {
@@ -232,7 +228,8 @@ public class HttpEpisodeResolver {
             if (!TextUtils.isEmpty(html)) {
                 stream = layer1(html, headers, extraCandidates);
                 if (stream != null) {
-                    finish(stream, streamHeaders(stream, pageUrl), "L1");
+                    // 2026-11-30（Liu 定）：art.php 链（麦田 NB）的原地址与网页推送第一集同样只带 UA+Referer，不带站方 Cookie。
+                    finish(stream, artDirect ? artHeaders(pageUrl) : streamHeaders(stream, pageUrl), "L1");
                     return;
                 }
                 stream = layer2(html, headers, extraCandidates);
@@ -677,24 +674,13 @@ public class HttpEpisodeResolver {
             return null;
         }
         jmurl = jmurl.replace("\\/", "/");
-        // 2026-11-30（麦田 NB 切集有时播不了）：NB 的 getM3u8 地址很多只能取一次——原先先 GET 探活、再把同一地址
-        // 交给播放器重取，第二次拿到的是「链接失效 请重新获取」页（200 text/plain），播放器播不了。
-        // 改为只取一次：取到的清单正文（相对地址按 jmurl 绝对化，分片仍直连原站）存进 PushMaster，
-        // 经本机服务交给播放器，播放器不再请求原地址；正文不是 m3u8 照旧返回 null 走嗅探。
-        HttpResult mr = fetchM3u8Content(jmurl, headers);
-        if (mr == null) {
-            log("L1 art miss probe-fail jmurl=" + trunc(jmurl));
-            return null;
-        }
-        try {
-            String base = TextUtils.isEmpty(mr.url) ? jmurl : mr.url;
-            String local = Server.get().getAddress(PushMaster.put(absolutizeM3u8(mr.body, base)));
-            log("L1 art 清单只取一次 → 本机 " + trunc(local) + " 原地址=" + trunc(jmurl));
-            return local;
-        } catch (Throwable t) {
-            logError("L1 art local-store-ex " + t.getClass().getSimpleName());
-            return null;
-        }
+        // 2026-11-30 v71（Liu 定：NB 每集都和网页推送第一集一样交原地址）：getM3u8 是限时地址（签发后约 5–14 秒），
+        // 解析器不再自己 GET 探活/取正文（探活会耗掉时间窗；v69 存本机清单后，播放器去广告按清单地址认正片锚点，
+        // 本机地址认不出、剔掉首段 10 个分片，且头里带站方巨型 Cookie，分片站 8KB 以上回 400）。
+        // 取到 jmurl 直接返回原地址，头只带 UA+Referer（见 artHeaders）。
+        artDirect = true;
+        log("L1 art 原地址直交播放器（不探活）jmurl=" + trunc(jmurl));
+        return jmurl;
     }
 
     /** 线路播放器 JS 地址：{origin}{maccms.path}/static/player/{from}.js（MacCMS 惯例，路径从播放页读，不写死）。 */
@@ -715,51 +701,6 @@ public class HttpEpisodeResolver {
         String s = sb.toString();
         if (s.endsWith("/")) s = s.substring(0, s.length() - 1);
         return s + "/static/player/" + from + ".js";
-    }
-
-    /** 按内容取 m3u8（GET 一次 + #EXTM3U）：专供路径不带 .m3u8 后缀的清单地址（如 art.php 链的 jmurl）；不放宽 validStream 的路径口径。
-     * 2026-11-30：由只探活改为返回取到的结果（含跟完跳转的最终地址），不是 m3u8 返回 null。 */
-    private HttpResult fetchM3u8Content(String url, Map<String, String> headers) {
-        if (TextUtils.isEmpty(url) || !url.startsWith("http")) return null;
-        HttpResult res = get(url, headers);
-        if (res.code < 200 || res.code >= 400) return null;
-        return res.body != null && res.body.contains("#EXTM3U") ? res : null;
-    }
-
-    /** 2026-11-30：清单里的相对地址（分片行、子清单行、标签里的 URI="…"）按清单地址绝对化；已带协议（http/https/data/skd 等）的原样保留。 */
-    private static String absolutizeM3u8(String text, String base) {
-        String[] lines = text.split("\r?\n", -1);
-        StringBuilder sb = new StringBuilder(text.length() + 256);
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i];
-            String t = line.trim();
-            if (t.isEmpty()) {
-                sb.append(line);
-            } else if (t.startsWith("#")) {
-                Matcher m = M3U8_URI_ATTR.matcher(line);
-                StringBuffer b = new StringBuffer();
-                while (m.find()) m.appendReplacement(b, Matcher.quoteReplacement(m.group(1) + absM3u8Uri(m.group(2), base) + "\""));
-                m.appendTail(b);
-                sb.append(b);
-            } else {
-                sb.append(absM3u8Uri(t, base));
-            }
-            if (i < lines.length - 1) sb.append('\n');
-        }
-        return sb.toString();
-    }
-
-    private static String absM3u8Uri(String u, String base) {
-        if (TextUtils.isEmpty(u)) return u;
-        if (u.startsWith("//")) return absUrl(u, base);
-        if (M3U8_HAS_SCHEME.matcher(u).find()) return u;
-        if (u.startsWith("/")) {
-            // schemeHost 返回带结尾斜杠的「协议://主机/」，根路径要去掉一个斜杠再拼
-            String sh = schemeHost(base);
-            if (sh.endsWith("/")) sh = sh.substring(0, sh.length() - 1);
-            return TextUtils.isEmpty(sh) ? u : sh + u;
-        }
-        return absUrl(u, base);
     }
 
     /**
@@ -1190,6 +1131,14 @@ public class HttpEpisodeResolver {
         headers.put("User-Agent", nativeUa());
         String cookie = getCookie(url);
         if (!TextUtils.isEmpty(cookie)) headers.put("Cookie", cookie);
+        return headers;
+    }
+
+    /** 2026-11-30 v71：art.php 链原地址的请求头——与网页推送第一集一致，只有 Referer=该集播放页、UA，不带 Cookie。 */
+    private Map<String, String> artHeaders(String pageUrl) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Referer", pageUrl);
+        headers.put("User-Agent", nativeUa());
         return headers;
     }
 
