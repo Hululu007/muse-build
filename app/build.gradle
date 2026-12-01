@@ -38,10 +38,6 @@ android {
             // 电视正式版不记运行日志（只留崩溃弹窗）；出电视诊断版时把这一行改成 "true"。
             buildConfigField "boolean", "DEBUG_LOG_AVAILABLE", "false"
         }
-        mobile {
-            dimension "device"
-            buildConfigField "boolean", "DEBUG_LOG_AVAILABLE", "true"
-        }
     }
 
     // ABI splits declared here (standard android{} location) so AGP 9 creates
@@ -171,8 +167,6 @@ dependencies {
     implementation libs.textdrawable
     leanbackImplementation libs.leanback
     leanbackImplementation libs.androidautosize
-    mobileImplementation libs.biometric
-    mobileImplementation libs.zxing.android.embedded
     annotationProcessor libs.room.compiler
     annotationProcessor libs.eventbus.annotation.processor
     annotationProcessor libs.glide.compiler
