@@ -1053,7 +1053,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "(p&&i<3&&p!==document.body){var links=p.querySelectorAll('a[href]');var hasReal=false;for(var k=0;k<links.leng",
         "th;k++){var h=links[k].getAttribute('href')||'';if(!h)continue;if(isPlaceholderHref(h))continue;if(!foreign(li",
         "nks[k].href)){hasReal=true;break;}}if(hasReal)break;if(__museUiCtlStop(p))break;if(p.querySelector('img,video,",
-        "iframe'))break;if(txt(p).length>200)break;var n=p.parentElement;kill(p);p=n;i++;}}function killLoaderP",
+        "iframe'))break;if(txt(p).length>200)break;",
+        // push v2026-12-03：页顶占位容器（如 P 站 .bottomNav：padding-top:60px 给绝对定位的 #mobileHeader 让位，里面是付费外链 tab）
+        // 外链删掉后容器本身不删——删了内容整体上移 60px，置顶标签条（sticky top:58px）就盖住播放器上部，播放区“矮一截”。
+        "try{var __museSc=getComputedStyle(p);if((parseFloat(__museSc.paddingTop)||0)>=24&&p.getBoundingClientRect().top+(window.scrollY||0)<8)break;}catch(e){}",
+        "var n=p.parentElement;kill(p);p=n;i++;}}function killLoaderP",
         "adding(){var ss=document.querySelectorAll('style');for(var i=0;i<ss.length;i++){var st=ss[i];var id=st.id||'';",
         "if(id.slice(-9)!=='_style_id')continue;var t=(st.textContent||'').replace(/\\s/g,'');if(t.indexOf('padding-bott",
         "om:100px')>=0&&st.parentNode)st.parentNode.removeChild(st);}}function mainLink(card){var as=card.querySelector",
