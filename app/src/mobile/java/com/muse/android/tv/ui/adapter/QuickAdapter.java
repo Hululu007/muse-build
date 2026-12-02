@@ -27,6 +27,13 @@ public class QuickAdapter extends RecyclerView.Adapter<QuickAdapter.ViewHolder> 
         void onItemClick(Vod item);
     }
 
+    // 快搜批（同步 leanback-push a1c2359，Liu 2026-12-02 验收）：快搜每次交出完整列表，整表替换
+    public void setItems(List<Vod> items) {
+        mItems.clear();
+        mItems.addAll(items);
+        notifyDataSetChanged();
+    }
+
     public void clear() {
         mItems.clear();
         notifyDataSetChanged();
