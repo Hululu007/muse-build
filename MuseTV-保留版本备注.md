@@ -1,39 +1,69 @@
 # MuseTV 保留版本备注
 
-更新：2026-11-07。本文件两部分：**一、现行基线**（2026-10-27 起的新编号，四条线）；**二、历史保留集**（2026-10-26 Liu 定，永久保留，清理不得删）。七个分支同版同步；基线或保留集再变时，同步更新本文档。本文档旧版曾在各分支内容不一致、两分支缺失，2026-11-07 按 Liu 令统一更新并补齐。配套文档：《MuseTV-经验教训手册.md》管经验规矩，本文档管版本。
+更新：2026-12-02。本文件两部分：**一、现行基线**（四条线：主线、push 推送线、vesper、side 支线；disguise 线已废除）；**二、历史保留集**（2026-10-26 Liu 定，永久保留，清理不得删）。本文档在公开仓 Journey4U/muse-build 与私仓 Journey4U/muse 的全部现行分支同版同步（公开仓 5 个、私仓 7 个，私仓 `signing` 只作存储、不放文档）；基线或保留集再变时，同步更新本文档。2026-12-02 按 Liu 令重写现行基线（上一版为 2026-11-07）。配套文档：《MuseTV-经验教训手册.md》管经验规矩，本文档管版本。
 
-## 一、现行基线（新编号）
+## 一、现行基线
+
+### 线路与分支（2026-12-02 Liu 定）
+
+- 现行只有四条线：**主线**、**push 推送线**、**vesper**、**side 支线**。**disguise 线已废除**（Liu 2026-12-02）。
+- **主线只有手机版（main），没有电视版**（Liu 2026-12-02）：需要打包电视版时，直接去 push 线，统一从 `leanback-push` 打包。
+
+| 线 | 手机分支 | 电视分支 | 所在仓库 |
+|---|---|---|---|
+| 主线 | main | —（无电视版；电视版去 push 线打包） | 公开仓 + 私仓 |
+| push 推送线 | push | leanback-push | 公开仓 + 私仓 |
+| vesper | mobile-v119-vesper-local | leanback-v2-vesper-local | 公开仓 + 私仓 |
+| side 支线 | m106-p2pfree | v41-p2pfree | 仅私仓 |
+
+已删除分支（Liu 2026-12-02 下令，删前已记录各自最后提交，可按提交原样恢复）：
+
+- 17:15：公开仓 `disguise-geckoview`；私仓 `mobile-netinfo-always-on`、`traffic-up-down`。
+- 19:31：公开仓、私仓的 `main-leanback`（disguise 遗留，与 leanback-push 不一致，不算现行线）。
+- 旧版文档所列 `mobile-disguise`、`leanback-disguise` 两分支，现已不在任一仓库中。
 
 ### 编号与命名规矩
 
-- 四条线：main（主线）、side（支线）、vesper、disguise；各线从 v1 重排、独立编号，同一条线手机版与电视版同步编号；旧号（主线 v132/v53、支线 v42/m107、vesper v130 等）冻结，不再递增、不追改已交付文件。
-- 交付文件名：`MuseTV-v<versionName>-<mobile|leanback>-v<N>-<线路>（摘要）[-arm32|-arm64]-dexfix.apk`；上传副本用当版专属 ASCII 名（如 `MuseTV-mobile-v23-disguise.apk`），绝不复用临时名。
-- versionName 三段式：主线/支线 1.0（即 1.0.0），vesper/disguise 1.1.0；大结构→主版本、小功能→次版本、界面细微→修订；每次更新同步改 `app/build.gradle` 的 versionName，已交付基线不追改。
-- 基线口径：构建成功 + 已交付 + Liu 验收通过才是基线；每批改动叠在上一批已验收版本上，不夹带、不跳版。某线验收后，其他线同版源码「同视为验收通过」，不出包、下次构建自然带出，编号不因此改动。
+- 各线**独立编号**，不向别的线对齐；同一条线的手机版与电视版同步编号。公开仓与私仓也各自独立编号。
+- versionName 三段式：大结构→主版本、小功能→次版本、界面细微/小修→修订段；小修只抬最后一段。每次更新同步改 `app/build.gradle` 的 versionName，已交付基线不追改。
+- 交付文件名用当版专属 ASCII 名（版本 + 线路 + 构建号 + ABI），如 `MuseTV-v1.10.21-mobile-main-b217-arm64.apk`，绝不复用临时名。
+- 基线口径：构建成功 + 已交付 + Liu 验收通过才是基线；每批改动叠在上一批已验收版本上，不夹带、不跳版。
 - 「最新版」口径（2026-11-06 Liu 立规）：验收通过就是最新版，哪怕那条线没出包。要「最新 X 发给我」而该版未出包时，先出包再发，不许拿上一个出过包的版本顶替。
 
-### 当前基线表（2026-11-07）
+### 当前版本表（2026-12-02，各分支 `app/build.gradle` 实查）
 
-| 线 | 手机基线 | 电视基线 | 分支（手机 / 电视） | versionName |
-|---|---|---|---|---|
-| main 主线 | v8-main | v8-main | main / main | 1.0 |
-| side 支线 | v5-side | v8-side | m106-p2pfree / v41-p2pfree | 1.0 |
-| vesper | v17-vesper | v22-vesper | mobile-v119-vesper-local / leanback-v2-vesper-local | 1.1.0 |
-| disguise | v23-disguise | v13-disguise | mobile-disguise / leanback-disguise | 1.1.0 |
+| 线 | 端 | 分支 | 公开仓 muse-build | 私仓 muse | 状态 |
+|---|---|---|---|---|---|
+| 主线 | 手机 | main | 1.10.21 | 1.7.1 | 公开仓 1.10.21 已出包交付，Liu 真机验收通过 |
+| push | 电视 | leanback-push | 1.8.9 | 1.4.3 | 公开仓 1.8.9 已出包交付，Liu 2026-12-02 19:27 验收通过 |
+| push | 手机 | push | 1.9.8 | 1.6.1 | 已提交，未出包 |
+| vesper | 手机 | mobile-v119-vesper-local | 1.10.8 | 1.7.1 | 已提交，未出包 |
+| vesper | 电视 | leanback-v2-vesper-local | 1.9.8 | 1.5.3 | 已提交，未出包 |
+| side | 手机 | m106-p2pfree | — | 1.2.21 | 已提交，未出包 |
+| side | 电视 | v41-p2pfree | — | 1.1.14 | 已提交，未出包 |
 
-分支 HEAD（2026-11-07 记录，仅作回执；动工前以 GitHub API 实查为准）：
+分支 HEAD（2026-12-02 记录，仅作回执；动工前以 GitHub 实查为准）：
 
-- main `da8d2e63`；m106-p2pfree `136dabb5`；v41-p2pfree `43265dd4`
-- mobile-v119-vesper-local `9c8a7299`；leanback-v2-vesper-local `acac7bf7`
-- mobile-disguise `80f63967`；leanback-disguise `53281534`
+- 公开仓：main `8b69328`；push `51a8d23`；leanback-push `8b8c40c`；mobile-v119-vesper-local `a3f863e`；leanback-v2-vesper-local `ecedef6`
+- 私仓：main `f8fb3f5`；push `4919887`；leanback-push `77175ef`；mobile-v119-vesper-local `f71c9f6`；leanback-v2-vesper-local `0745fc1`；m106-p2pfree `88f7c4f`；v41-p2pfree `b19f984`
 
-### 近期验收批次（2026-11-05 ~ 11-06）
+注：2026-11-07 至 2026-12-01 之间各线的逐版构建与验收记录，本次未逐条补记；以上为 2026-12-02 实查现状。
 
-- **EPUB 二期 + 壁纸显示开关修复**（2026-11-06 验收）：本地书架补 EPUB（有/无目录、DRM 明确报失败）；配置壁纸采纳时 `Setting.putWall(0)`。主线手机 v8-main 验收，全线源码同版。
-- **重置 App 重启修复**（2026-11-06 关闭）：定版解法 = :phoenix 独立进程 RestartActivity 跳板 + 内置壁纸无感遮罩（弃闹钟方案，手机版自初版起从未成功过）。disguise 手机 v16 验收；各线手机源码同版、同视为验收通过。
-- **手机小说朗读定版**（2026-11-06 验收）：分级断句（废 90 字硬切）+ 朗读锁翻页 + 暂停即解锁；朗读中翻页自动跟读已撤销（正路 = 暂停→翻页→再开读按视图锚定）。disguise 手机 v22 验收，四线手机同版。
-- **电视小说朗读两修**（2026-11-06 验收）：断句换同款分级规则 + 跨章续读锚定改为一次性跳过。disguise 电视 v12 验收，四线电视同版（两变体）。
-- **本地源 spider 按探测写**（2026-11-06 验收）：指定 jar 优先；未指定探到 xbpq251118.jar 才写默认行，探不到整行不写。disguise 手机 v23、电视 v13 验收，四条本地源线同版。
+### 2026-12-02 批次：吃瓜系 + xhamster 去广告补丁
+
+- 内容（Liu 在其他设备上调试完成的补丁，改 `WebPlayActivity.java`、`AdDomains.java`）：吃瓜系（chigua.com / mrds.com / hl365.com）弹窗、浮标、广告卡片清除；xhamster 顶部横幅（`/ff/out`）、片头广告域名 `mulewosizeseha.com`、跳过按钮、广告后自动播正片、年龄验证自动确认、多清晰度；播放器设置菜单守卫。
+- 签名：Liu 的补丁包里 `build.gradle` 切成了调试签名（他自己调试用），合入时一律保留仓库原有正式签名配置，只改 versionName。
+- 已合入全部现行分支（两仓），各分支 versionName 按自身编号抬修订段。
+- side 支线（m106-p2pfree / v41-p2pfree）代码较旧，为逐段手工移植：缺 xhamster 多清晰度（无所依赖的取流代码）与一处 sspUnlock 菜单守卫（该函数不存在）；未经真机测试。
+- 出包与交付：
+  - 主线手机 **1.10.21**：Actions 手机构建 #217，Release `mobile-build-217-1`，arm64；Liu 真机验收通过。
+  - push 电视 **1.8.9**：Actions 电视构建 #190，Release `leanback-build-190-1`，arm64 + arm32；Liu 2026-12-02 19:27 验收通过。
+  - 两包均已校验：包名 com.muse.android.tv、targetSdk 28 / minSdk 24、v1/v2/v3 签名、证书 SHA-256 `0ff9845a…`（CN=MuseTV-fix）、DEX 0 重复类。
+- 同日较早交付（补丁合入前）：主线手机 1.10.7（构建 #216）、push 电视 1.8.7（复用构建 #188）。
+
+### 电视构建入口
+
+- `build-apk-tv.yml` 已于 2026-12-02 放回 main（提交 `882f93e`），网页上才显示「Run workflow」按钮；内含守卫：所选分支没有 `app/src/leanback` 即报错退出。网页手动跑电视构建时，分支下拉框须改选 `leanback-push`（或 `leanback-v2-vesper-local`），不要用默认的 main。
 
 ## 二、历史保留集（2026-10-26 Liu 定）
 
