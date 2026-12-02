@@ -1,6 +1,6 @@
 # MuseTV 经验教训手册
 
-记录 2026-10-19 至 2026-11-07 一路踩过的坑、根因、定版解法与规矩。**改代码、提交、构建、交付之前先查本册对应章节**；踩到新坑当场补记进本册（七分支同版同步）。配套文档：《MuseTV-保留版本备注.md》管版本与基线，本册管经验与禁区。
+记录 2026-10-19 至 2026-12-02 一路踩过的坑、根因、定版解法与规矩（更新：2026-12-02）。**改代码、提交、构建、交付之前先查本册对应章节**；踩到新坑当场补记进本册（两仓全部现行分支同版同步，见第 4 节）。配套文档：《MuseTV-保留版本备注.md》管版本与基线，本册管经验与禁区。
 
 每条格式：**坑**（现象）→ 根因 → **定版/规矩**（以后怎么做）。
 
@@ -14,20 +14,26 @@
 - **设备证据优先**：结论以 Liu 真机实测为准；他的设备证据推翻我的诊断时，立即改口并更正记录，不护短。根因解释必须立足代码结构、与设备无关——「这又不是专门给单台手机做的壳子」。
 - **两次理论失败就埋点**：同一问题两版理论修复被实测推翻后，停止猜测，植入诊断日志让设备证据定位断点（重置 App 的 ResetTrace 先例）。
 - **借鉴优先（公理原则）**：有前人认证的好方法/版本就直接用，不自己重走一遍再发明。修 bug/加功能先查参考壳（OK 5.1.6 大屏版、5.6.3、VesperTV、AVBox、webhtv、PeekPro、宝盒、影视仓），一个壳没有去别的壳找。
-- **只动下令的线**：一线订单不授权相邻线；白名单伪装只留在 disguise 线。共享层改动先报备，并用手机构建复验。
+- **只动下令的线**：一线订单不授权相邻线；共享层改动先报备，并用手机构建复验。（原「白名单伪装只留在 disguise 线」：disguise 线已于 2026-12-02 废除，伪装代码不许再往任何现行线带。）
+- **不删分支**：没有 Liu 明确下令不删任何分支；下令删时，先记下每个分支的最后提交（`~/workspace/musetv/deleted-branches.txt`），以便原样恢复。
 - **做活要仔细**：反编译跳过的方法体必须翻 dex 字节码核实；共用规则立成独立方法，不内联进单处；核查到的疏漏记进审计/日志，不只记结论；尺寸不许写死（多处栽在写死上）；代码不要臃肿，死代码要清除不留置。
 
 ## 1. 构建与 CI
 
 - **坑**：本地沙箱构建 Gradle 必死。根因：本沙箱实例子进程 loopback TCP 损坏（子 JVM 连父进程 127.0.0.1 表面成功、数据被吞），Gradle 守护进程/Worker/Kotlin 守护进程全靠 loopback 回连。**定版**：维持云构建（Liu 2026-11-02 定），不再挖本地构建，除非 Liu 重新下令。沙箱 `free` 显示的是宿主机内存总量，别拿它判构建内存。
 - **坑**：云额度烧钱风险。**规矩**：GitHub Actions $0 预算，只用免费额度（每月 2000 分钟），用完暂停等恢复（每月 1 号重置），不加付款方式；改动攒批叠版，尽量一构建多带，不为已被覆盖的中间版单独构建。
+- **触发方式**（2026-12-02）：构建在公开仓 Journey4U/muse-build 的 Actions 上跑，由 Liu 已登录的浏览器在网页上点「Run workflow」触发（Muse GitHub App 不能改 `.github/workflows/` 文件，会 403，工作流文件也走网页改）。网页只显示默认分支 main 上存在的工作流，所以 `build-apk-tv.yml` 必须留在 main（2026-12-02 提交 `882f93e` 放回，带守卫：所选分支无 `app/src/leanback` 即报错退出）；跑电视构建时分支下拉框改选 `leanback-push` / `leanback-v2-vesper-local`。
+- **先查再建**：重建前先看已有 Release 是否已构建过当前分支 HEAD，能复用就复用（2026-12-02 复用 #188 先例）。Release 标签指向 main，不指向实际构建的提交，认包以 run 的 head_sha 为准。
 - **坑**：dispatch 接口偶发 502/500。**规矩**：失败后先查 runs 列表确认没建成，再重试；run 编号会被吃掉跳号（如 #195），认构建以 head_sha 为准，不以编号连续性为准。
 - **坑**：构建「成功」也可能是坏包。根因：云构建曾产出 classes.dex 损坏（D8 duplicate type_ids），装上才炸。**规矩**：每个交付包必须先跑 DEX 校验（0 重复）才许签名交付，见第 2 节。
 - **监控纪律**：构建监控（每 5 分钟）只汇报、不写入/不 dispatch/不取消；构建期间每 5 分钟向 Liu 汇报进度（含无变化）；交付完成后停用监控。监控按「your_files 有无 *-dexfix.apk」算的「待交付队列」是假的（交付走下载链接），永远别拿它汇报。
 
 ## 2. 签名与交付管线
 
-定版管线，一步不许省：下载 Release asset → DEX 校验 → aapt 核对（包名 com.muse.android.tv、versionName、targetSdk 28、ABI）→ `zipalign -p -f 4` → `apksigner sign`（`--v1-signing-enabled=true --v2-signing-enabled=true --v3-signing-enabled=true`）→ 验签证书 SHA-256 须为 `0ff9845a…`（CN=MuseTV-fix）→ 上传 → curl Range 验 HTTP 206 → 发链接。
+现行做法（2026-12-02 实测）：仓库已配签名密钥，Actions 产出的 Release 包已用正式证书签好；交付前照样逐项校验（DEX 0 重复、包名/versionName/targetSdk 28/ABI、v1/v2/v3、证书 SHA-256 `0ff9845a…`），证书不符才走下方本地重签。
+- **补丁包签名坑**（2026-12-02）：Liu 自己调试用的补丁包里 `app/build.gradle` 会切成调试签名。合入时保留仓库原有正式签名配置，只改 versionName（Liu 确认）。Liu 发来自己的代码/补丁文件时直接替换入库并构建，不必每次请他审核，但要检查差异、有异常（如签名改动）要说。
+
+原定版管线，一步不许省：下载 Release asset → DEX 校验 → aapt 核对（包名 com.muse.android.tv、versionName、targetSdk 28、ABI）→ `zipalign -p -f 4` → `apksigner sign`（`--v1-signing-enabled=true --v2-signing-enabled=true --v3-signing-enabled=true`）→ 验签证书 SHA-256 须为 `0ff9845a…`（CN=MuseTV-fix）→ 上传 → curl Range 验 HTTP 206 → 发链接。
 
 - **坑**：app/build.gradle 里的 enableV1/V2/V3Signing 在 AGP 9 是 no-op。**规矩**：签名一律在交付环节用 apksigner 显式三签并本地验签，keystore = PKCS12 `muse.p12`（由 PEM 密钥/证书重建，PEM 才是根；密码只当次会话用，不落盘记录）。
 - **坑**：apksigner verify 显示 v1=false 被当缺陷。根因：minSdk 24 的正常结果，与已验收管线一致。**规矩**：v2+v3=true 即合格，别为此返工。
@@ -49,8 +55,10 @@
 
 ## 4. 分支与变体
 
-- **七分支**：main（主线，手机+电视同分支）、m106-p2pfree（支线手机）、v41-p2pfree（支线电视）、mobile-v119-vesper-local / leanback-v2-vesper-local（vesper 手机/电视）、mobile-disguise / leanback-disguise（disguise 手机/电视）。versionName：主线/支线 1.0，vesper/disguise 1.1.0。
-- **hook 接线坑**：`hook/` 模块只在 disguise 两分支是活依赖（SourceIdentity 的 SpoofManager 继承它）——那两分支 settings.gradle 须含 `include ':hook'`、app 须含 `implementation project(':hook')`、hook/build.gradle 插件声明须用 `apply plugin: 'com.android.library'` 旧式写法（catalog alias 与根 AGP 应用插件冲突）。其余五分支 hook 是死目录。清理/合代码时不许在这七分支上误接或误断。
+- **现行分支**（2026-12-02 Liu 定，四条线）：主线手机 `main`（主线没有电视版，要打电视包直接去 push 线 `leanback-push`）；push 推送线 `push` / `leanback-push`；vesper `mobile-v119-vesper-local` / `leanback-v2-vesper-local`；side 支线 `m106-p2pfree` / `v41-p2pfree`（仅私仓）。公开仓 muse-build 5 个分支，私仓 muse 7 个 + `signing`（只存签名文件）。两仓各自独立编号，版本号见《保留版本备注》。
+- **已废除/已删除**：disguise 线 2026-12-02 废除；`mobile-disguise`、`leanback-disguise` 已不在仓库；`disguise-geckoview`、`main-leanback`（两仓）、私仓 `mobile-netinfo-always-on`、`traffic-up-down` 于 2026-12-02 按 Liu 令删除（最后提交已记录）。
+- **跨线同步坑**（2026-12-02 去广告补丁）：分支树差异大，只有当分支现有文件与补丁的补丁前版本逐字节一致时才整文件替换，否则逐段移植进本分支文件；side 支线缺部分底层函数，只能部分移植，并如实报缺了什么。
+- **hook 接线坑**（已废除：disguise 线已撤，以下仅存档）：`hook/` 模块只在 disguise 两分支是活依赖（SourceIdentity 的 SpoofManager 继承它）——那两分支 settings.gradle 须含 `include ':hook'`、app 须含 `implementation project(':hook')`、hook/build.gradle 插件声明须用 `apply plugin: 'com.android.library'` 旧式写法（catalog alias 与根 AGP 应用插件冲突）。其余五分支 hook 是死目录。现行分支 hook 均为死目录，不许误接。
 - **同名文件多变体（2026-11-07 普查）**：同名同路径 ≠ 同内容。已知：LocalSourceHub 四条本地源线同版；手机 NovelReaderActivity 四线同版；电视 NovelActivity 两变体（A=main/v41 在线版、B=vesper/disguise 电视带本地模式+TTS 看门狗）；strings.xml 两变体（手机/电视分支）；LocalSourceSettingsDialog 两变体（mobile/leanback 源集）；App.java 三变体；VodConfig 两变体。**规矩**：跨线同步前逐分支取 blob 比对；整文件同步只用于已证同版的文件；变体文件按各自变体分别改、分别验（技能 cross_branch_variant_sync）。
 - 产出规矩：手机只产 64 位（32 位能力保留为构建开关，不得写死删掉）；电视恒双 ABI splits（一个 Release 含 arm64+arm32 两个 asset，只交付被点名的那个）。
 - targetSdk 封顶 28（有外部二进制要导入应用执行，29+ 禁止 exec）；compileSdk 37、minSdk 24。
@@ -89,7 +97,7 @@
 - leanback 阅读器是 `NovelActivity` 单 ScrollView+TextView，**全库无翻页模式**——手机版「朗读锁翻页」在电视上没有移植对象，不许再提议移植。
 - **跨章续读锚定坑**：跨章自动续读进入的章节靠 `ttsContinue` 意图置位 `mTtsAnchorStart=false` 跳过首次锚定，但旧代码全程不复位——该章节里停读→翻页→再开读永远跳过锚定、回旧位置。**定版**（v12）：一次性消费，跳过一次后立即复位为 true。普通章节不受影响，排查同类标志位先查「谁复位」。
 - 电视断句与手机定版同规则，两变体（A/B）同改同验。
-- 电视版有 5 秒 TTS 初始化看门狗，仅 vesper/disguise 电视两分支有（2026-11-03 加），主线/支线电视刻意没有——别把「没有」误判为缺失去补，也别把手机的 isSpeaking 看门狗搬上电视。
+- 电视版有 5 秒 TTS 初始化看门狗，仅 vesper/disguise 电视两分支有（disguise 已废除，现仅 vesper 电视）（2026-11-03 加），主线/支线电视刻意没有——别把「没有」误判为缺失去补，也别把手机的 isSpeaking 看门狗搬上电视。
 
 ## 9. 电视版（leanback）通则
 
@@ -100,7 +108,7 @@
 - 移植前置检查：清单须声明 WAKE_LOCK；移植前先 grep 同名 override； leanback `activity_file.xml` 焦点、长按 OK 跳转（folderMode）等已修点别回退。
 - 电视详情进页即播；电视小说/漫画目录多列自适应（NovelCatalogDialog 同构选集次级页）。
 
-## 10. 本地源（vesper / disguise 线）
+## 10. 本地源（vesper 线；disguise 线已废除）
 
 - **spider 行定版**（2026-11-06，v23/v13 验收）：生成配置的 `"spider"` 行——①手动指定 jar 优先照旧；②未指定时探测 xbpq251118.jar（生成目录 jar/ 优先、其次扫描目录同名文件），探到才写默认行 `"spider": "./jar/xbpq251118.jar"`；③探不到整行不写。沿革（两个极端都错过）：最早「存空 = 不写」坑了点过清除的用户（永远缺 spider）；2026-10-27 改「探测不到也硬写默认」又坑了本地配置根本没有 json 源、文件夹里也没这个 jar 的用户（指向不存在文件的 spider 拖累配置加载）。实现单点 = `LocalSourceHub.getDefaultSpiderJar()` 只返回探测结果。YQ 类站点必须 per-site 写 `"jar": "./jar/xyqxbpq.jar"`，顶层 spider 盖不住。
 - **路径绝不写死**：Liu 的配置路径与文件名都可变；一切路径从当前加载的配置 URL 通用推导，目录推导只认 URL 不认文件名。
@@ -110,7 +118,7 @@
 - 文件夹选择权限只走共享 PermissionUtil 的 WRITE_EXTERNAL_STORAGE，**绝不走 MANAGE_EXTERNAL_STORAGE**。
 - 本地 logo/壁纸：生成时探测 jar 文件夹 gif>jpg>png>webp（webp 是 2026-11-05 加的），都没有就不写 logo/wallpaper 两行、壳子用自带默认；配置壁纸采纳时须 `Setting.putWall(0)`（CustomWallView 先看 wall 偏好、默认 1=内置，不置 0 配置壁纸不显示）。
 - 本地小说：TXT（BOM→UTF-8→GBK 探测；章节正则 ≤42 字、≥3 章否则约 8000 字切块）、EPUB（二期，ZipFile 解析 TOC→NCX→标题回退，encryption.xml 存在即 DRM 明确报失败；MOBI/AZW3/PDF 不在范围）；书架导入只导文件夹本层、不递归；bookId = keepKey 或 `"local:"+path`；书签/进度按书存，不另造收藏/历史表。
-- 白名单认壳只在 disguise 线：spider jar 在 Init.init(Context) 自查包名/应用名/签名 DN，不过约 5 秒 killProcess；过法 = SourceIdentity 伪装上下文。主力五分支已回退伪装，不许再往其他线带。
+- （已废除）白名单认壳只在 disguise 线：spider jar 在 Init.init(Context) 自查包名/应用名/签名 DN，不过约 5 秒 killProcess；过法 = SourceIdentity 伪装上下文。主力五分支已回退伪装，不许再往其他线带。
 
 ## 11. TTS 与电视语音环境
 
