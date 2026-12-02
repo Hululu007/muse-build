@@ -1,5 +1,6 @@
 package com.muse.android.tv.model;
 
+import com.muse.android.tv.App;
 import com.muse.android.tv.Constant;
 import com.muse.android.tv.bean.Result;
 import com.muse.android.tv.bean.Site;
@@ -50,9 +51,11 @@ final class ViewModelSearchRunner {
         FluentFuture<Result> future = FluentFuture.from(Task.largeExecutor().submit(callable)).withTimeout(Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS, Task.scheduler());
         futures.add(future);
         future.addCallback(Task.callback(
-                result -> {
+                // 电视快搜批（Liu 2026-12-02 报）：逐站结果切回主线程逐条交付，并在主线程再核对批次；
+                // 原来走 LiveData.postValue，多站相近时间返回会被合并成只剩最后一条，前面站的结果丢失。
+                result -> App.post(() -> {
                     if (epoch.get() == current) onResult.accept(result);
-                }
+                })
         ), MoreExecutors.directExecutor());
     }
 }

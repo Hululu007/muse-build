@@ -141,6 +141,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private QualityAdapter mQualityAdapter;
     private ArrayAdapter mArrayAdapter;
     private PartAdapter mPartAdapter;
+    private boolean mQuickRequested;
     private QuickAdapter mQuickAdapter;
     private ViewGroup.LayoutParams mFrameParams;
     private CustomKeyDownVod mKeyDown;
@@ -508,7 +509,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.array.setAdapter(mArrayAdapter = new ArrayAdapter(this));
         mBinding.part.setHorizontalSpacing(ResUtil.dp2px(8));
         mBinding.part.setRowHeight(capsuleHeight(R.layout.adapter_part, mBinding.part));
-        mBinding.part.setAdapter(mPartAdapter = new PartAdapter(item -> mVod.search(item)));
+        mBinding.part.setAdapter(mPartAdapter = new PartAdapter(this::onPartClick));
         mBinding.quick.setHorizontalSpacing(ResUtil.dp2px(8));
         mBinding.quick.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mBinding.quick.setAdapter(mQuickAdapter = new QuickAdapter(this));
@@ -2030,9 +2031,38 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderSources(List<Vod> items) {
-        mQuickAdapter.addAll(items);
+        // 电视快搜批：交来的是完整列表，整表替换（原来追加，切源时会重复）
+        boolean wasGone = isGone(mBinding.quick);
+        mQuickAdapter.setItems(items);
         mBinding.quick.setVisibility(mQuickAdapter.isEmpty() ? View.GONE : View.VISIBLE);
+        if (mQuickRequested && wasGone && !mQuickAdapter.isEmpty()) revealQuick();
     }
+
+    // 电视快搜批（Liu 2026-12-02 报）：点分词芯片后先提示在搜，结果行出现时滚进可视区（快搜行在页面最底下，
+    // 分词行已贴屏幕底边，原来结果落在屏幕外又不给任何提示，看上去像点了没反应）；超时仍无结果再提示一次。
+    private void onPartClick(String item) {
+        mQuickRequested = true;
+        Notify.show("快搜中：" + item);
+        App.post(mQuickEmpty, 15000);
+        mVod.search(item);
+    }
+
+    private void revealQuick() {
+        mQuickRequested = false;
+        App.removeCallbacks(mQuickEmpty);
+        if (isFullscreen()) return;
+        mBinding.scroll.post(() -> {
+            int target = mBinding.quick.getBottom() + ResUtil.dp2px(16) - mBinding.scroll.getHeight();
+            if (target > mBinding.scroll.getScrollY()) mBinding.scroll.smoothScrollTo(0, target);
+        });
+        updateFocus();
+    }
+
+    private final Runnable mQuickEmpty = () -> {
+        if (!mQuickRequested) return;
+        mQuickRequested = false;
+        if (mQuickAdapter.isEmpty()) Notify.show("快搜没有找到其他源");
+    };
 
     @Override
     public void renderHistory(History history) {
@@ -2284,9 +2314,18 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         hideInfo();
     }
 
+    // 电视简介超链接批（Liu 2026-12-02 报）：简介原文带 [a=cr:…] 链接标记，原来直接把原文塞进弹窗，
+    // 显示成源码；改成跟导演/演员一样过 Sniffer.buildClickable，点链接走同一个搜索并关掉弹窗。
     private void onContent() {
         if (mBinding.content.getTag() == null) return;
-        ContentDialog.create().content(mBinding.content.getTag().toString()).show(this);
+        ContentDialog dialog = ContentDialog.create();
+        dialog.content(Sniffer.buildClickable(mBinding.content.getTag().toString(), result -> new ClickableSpan() {
+            @Override
+            public void onClick(@NonNull View view) {
+                if (dialog.isAdded()) dialog.dismissAllowingStateLoss();
+                clickableSpan(result).onClick(view);
+            }
+        })).show(this);
     }
 
     private void onKeep() {
