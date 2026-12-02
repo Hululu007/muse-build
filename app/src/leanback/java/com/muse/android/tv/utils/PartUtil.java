@@ -22,8 +22,13 @@ public class PartUtil {
         else if (text.contains(" ")) rawSplits = text.split(" ");
         else rawSplits = extractYear(text);
         items.add(text);
-        Arrays.stream(rawSplits).map(String::trim).map(s -> s.contains(" ") ? s.split(" ")[0].trim() : s).filter(s -> !s.isEmpty()).forEach(items::add);
+        Arrays.stream(rawSplits).map(String::trim).map(s -> s.contains(" ") ? s.split(" ")[0].trim() : s).filter(PartUtil::isUseful).forEach(items::add);
         return new ArrayList<>(items);
+    }
+
+    // 电视快搜批（Liu 2026-12-02 报）：纯标点/符号（如“-”）切出来的芯片没有搜索意义，丢掉
+    private static boolean isUseful(String s) {
+        return !s.isEmpty() && !s.matches("[\\p{P}\\p{S}\\s]+");
     }
 
     private static String[] extractSeason(String text) {
