@@ -5,6 +5,7 @@ import com.muse.android.tv.bean.Flag;
 import com.muse.android.tv.bean.Result;
 import com.muse.android.tv.bean.Site;
 import com.muse.android.tv.bean.Vod;
+import com.github.catvod.utils.Trans;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,18 +44,29 @@ class VodFallbackPolicy {
         state.setSearchKeyword(keyword);
         state.setAutoFallback(autoFallback);
         state.setSelectFirstSource(autoFallback);
+        state.setSources(new ArrayList<>());
         host.onSearchStarted(keyword);
         dataSource.searchContent(getSearchableSites(), keyword, true);
     }
 
+    // 电视快搜批（Liu 2026-12-02 报）：各站结果累加去重（原来每站回来都整表覆盖，
+    // 后回来的空站会把先回来的结果冲掉）；renderSources 每次交出完整列表，由界面整表替换。
     void onSearchResult(Result result) {
+        if (result == null) return;
         List<Vod> items = new ArrayList<>(result.getList());
         items.removeIf(this::mismatch);
-        state.setSources(items);
+        if (items.isEmpty()) return;
+        List<Vod> merged = new ArrayList<>(state.getSources());
+        for (Vod item : items) if (!contains(merged, item)) merged.add(item);
+        state.setSources(merged);
         if (state.isSelectFirstSource() && state.hasSources()) nextSource();
         else host.renderSources(state.getSources());
-        if (items.isEmpty()) return;
         host.onSearchResult();
+    }
+
+    private boolean contains(List<Vod> items, Vod target) {
+        for (Vod item : items) if (item.getSiteKey().equals(target.getSiteKey()) && item.getId().equals(target.getId())) return true;
+        return false;
     }
 
     private void fallbackToNextLineOrSource() {
@@ -99,9 +111,18 @@ class VodFallbackPolicy {
     }
 
     private boolean mismatch(Vod item) {
-        if (host.getVodId().equals(item.getId())) return true;
+        if (host.getVodId().equals(item.getId()) && (item.getSiteKey().isEmpty() || item.getSiteKey().equals(host.getVodKey()))) return true;
         if (state.hasFailedId(item.getId())) return true;
-        if (state.isAutoFallback()) return !item.getName().equals(state.getSearchKeyword());
-        return !item.getName().contains(state.getSearchKeyword());
+        // 搜索词发出前已做繁转简，比对时两边同样转简，免得繁体片名把各站结果全筛掉
+        String keyword = simplify(state.getSearchKeyword());
+        String name = simplify(item.getName());
+        if (state.isAutoFallback()) return !name.equals(keyword);
+        return !name.contains(keyword);
+    }
+
+    private static String simplify(String text) {
+        if (text == null) return "";
+        String result = Trans.t2s(text);
+        return result == null ? text.trim() : result.trim();
     }
 }

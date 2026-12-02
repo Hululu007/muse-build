@@ -2368,7 +2368,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void renderSources(List<Vod> items) {
-        mQuickAdapter.addAll(items);
+        // 快搜批（同步 leanback-push a1c2359，Liu 2026-12-02 验收）：交来的是完整列表，整表替换（原来追加会重复）
+        mQuickAdapter.setItems(items);
         mBinding.quick.setVisibility(mQuickAdapter.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
