@@ -1583,9 +1583,50 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "(function(){try{if(window.__museTrapOn)return;var __t0=(document.title||'').toLowerCase();if(__t0.indexOf('请稍候')>=0||__t0.indexOf('just a moment')>=0)return;window.__museTrapOn=1;function reg(h){var p=String(h||'').toLowerCase().split('.');return p.length>=2?p.slice(-2).join('.'):String(h||'').toLowerCase();}function foreignHref(h){try{var u=new URL(h,location.href);if(u.protocol!=='http:'&&u.protocol!=='https:')return false;return reg(u.hostname)!==reg(location.hostname);}catch(e){return false;}}function placeholder(h){h=String(h||'').trim().toLowerCase();return h===''||h.charAt(0)==='#'||h.indexOf('javascript:')===0;}function opensWindow(a){if(String(a.getAttribute('target')||'').toLowerCase()==='_blank')return true;if(typeof a.onclick==='function')return true;if(a.getAttribute('onclick'))return true;return false;}function guarded(el){var n=el,d=0;while(n&&n.nodeType===1&&d<8){var c=(typeof n.className==='string')?n.className:((n.className&&n.className.baseVal)||'');var id=((n.id||'')+' '+c).toLowerCase();if(/agedisclaimer|age[-_]?verif|age[-_]?gate|age[-_]?check|over18|under18|age[-_]?confirm|challenge|captcha|turnstile|cf-/.test(id))return true;if(n!==document.body&&n!==document.documentElement&&n.querySelector&&n.querySelector('video,iframe'))return true;n=n.parentElement;d++;}return false;}function blankEl(el){if((el.textContent||'').trim()!=='')return false;if(el.querySelector('img,video,iframe,svg,canvas,picture,object,embed,form,input,button,select,textarea,label'))return false;var cs=getComputedStyle(el);if(cs.backgroundImage&&cs.backgroundImage!=='none')return false;return true;}function coversViewport(el){var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute')return false;if(cs.display==='none'||cs.visibility==='hidden'||cs.pointerEvents==='none')return false;var r=el.getBoundingClientRect();var de=document.documentElement;var W=(de&&de.clientWidth)||window.innerWidth;var H=(de&&de.clientHeight)||window.innerHeight;if(!(W>0&&H>0))return false;return r.left<=1&&r.top<=1&&r.right>=W-1&&r.bottom>=H-1;}function trapWhy(a){if(!a||a.tagName!=='A'||!a.isConnected)return '';if(guarded(a))return '';if(!coversViewport(a))return '';if(!blankEl(a))return '';var h=a.getAttribute('href')||'';if(foreignHref(h))return '全屏透明外站链接';if(placeholder(h)&&opensWindow(a))return '全屏透明开窗链接';return '';}function note(a,why){try{window.__museTrapN=(window.__museTrapN||0)+1;if(window.__museTrapN>20)return;if(window.museClickGuard&&window.museClickGuard.mark)window.museClickGuard.mark(String(a.getAttribute('href')||''),String(location.href||''),why,'trap');}catch(e){}}function zap(a){var why=trapWhy(a);if(!why)return false;var p=a.parentElement;note(a,why);if(a.parentNode)a.parentNode.removeChild(a);try{if(p&&p!==document.body&&p!==document.documentElement&&p.children.length===0&&blankEl(p)&&coversViewport(p)&&!guarded(p))p.parentNode.removeChild(p);}catch(e){}return true;}function sweep(root){try{var l=(root&&root.tagName==='A')?[root]:((root||document).querySelectorAll?(root||document).querySelectorAll('a'):[]);for(var i=0;i<l.length;i++){try{zap(l[i]);}catch(e){}}}catch(e){}}sweep(document);setTimeout(function(){sweep(document);},1000);setTimeout(function(){sweep(document);},3000);if(window.MutationObserver&&document.documentElement){var ob=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='attributes'){if(m.target&&m.target.tagName==='A')sweep(m.target);continue;}var ns=m.addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(n&&n.nodeType===1)sweep(n);}}});ob.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','href','target','class']});setTimeout(function(){try{ob.disconnect();}catch(e){}},600000);}}catch(e){}})();"
     };
     // 1080 视口：电视浏览器按固定宽度布局，桌面站导航不再裹成多行（吃瓜/黑料/大赛上框占比大）。
-    // push tv v32：宽度改读设置「浏览器缩放」（1920/1600/1280，默认 1600），页面提交时现读。
-    private static String viewportJs() {
-        return VIEWPORT_JS_TPL.replace("__W__", String.valueOf(Setting.getWebViewport()));
+    // push tv v32：宽度改读设置「浏览器缩放」（1920/1600/1280，1.8.16 起默认 1920），页面提交时现读。
+    // push tv 1.8.17（Liu 2026-12-03 P站首次进浏览器只显示半截、带横向滚动条）：P站手机页自带 initial-scale=1.0，
+    // （推断，未在真机抓到内核日志）首次开浏览器内核慢，页面先按 1.0 定了缩放，之后才注入 width=1920；只改宽度不带 initial-scale 时内核不重置缩放，
+    // 于是 1920 宽的页面按 1.0 显示、只看到左半截还能横向拖。这里把“铺满 WebView 宽度”的缩放一起写进 initial-scale，
+    // 内核见到新的 initial-scale 会重置缩放；注入后与页面完成时再查一次是否铺满（ensureFitWidth 兜底）。
+    // 规则（Liu）：电视浏览器永远不横向滚动，左右固定、只上下滑。
+    private static String viewportJs(View view, float density) {
+        int w = Setting.getWebViewport();
+        String content = String.valueOf(w);
+        int vw = view == null ? 0 : view.getWidth();
+        if (vw > 0 && density > 0) {
+            float s = (vw / density) / w;
+            if (s > 0.05f && s < 10f) content += ", initial-scale=" + String.format(Locale.US, "%.4f", s);
+        }
+        return VIEWPORT_JS_TPL.replace("__W__", content);
+    }
+
+    // 1.8.17：查当前是否铺满（可视宽度 < 布局宽度 = 没缩到铺满，会出现横向滚动）；返回 "可视宽,布局宽"。
+    private static final String FIT_CHECK_JS = "(function(){try{var vv=window.visualViewport;var cw=document.documentElement.clientWidth;var vw=vv?vv.width:window.innerWidth;return vw+','+cw;}catch(e){return '';}})()";
+
+    /** 1.8.17：没铺满就按比例缩到铺满，并把横向位置归零（只纵向滚动）。已铺满时什么都不做。 */
+    private void ensureFitWidth(WebView view) {
+        if (view == null || isFinishing() || mCustomView != null) return;
+        try {
+            view.evaluateJavascript(FIT_CHECK_JS, value -> {
+                try {
+                    if (value == null || isFinishing() || mCustomView != null) return;
+                    String[] a = value.replace("\"", "").split(",");
+                    if (a.length < 2) return;
+                    float vw = Float.parseFloat(a[0]);
+                    float cw = Float.parseFloat(a[1]);
+                    if (vw > 0 && cw > 0 && vw < cw - 2) {
+                        float f = vw / cw;
+                        if (f >= 0.05f && f < 1f) {
+                            view.zoomBy(f);
+                            DebugLogStore.add("WebPlay", "fit width zoomBy " + f + " vw=" + vw + " cw=" + cw);
+                        }
+                    }
+                    if (view.getScrollX() != 0) view.scrollTo(0, view.getScrollY());
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
+        }
     }
 
     private static final String VIEWPORT_JS_TPL = "(function(){try{var ms=document.getElementsByTagName('meta');var m=null;for(var i=0;i<ms.length;i++){if(ms[i].getAttribute('name')==='viewport'){m=ms[i];break;}}if(!m){m=document.createElement('meta');m.setAttribute('name','viewport');document.head.appendChild(m);}m.setAttribute('content','width=__W__');}catch(e){}})();";
@@ -2349,6 +2390,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 if (isPopunderPath(request.getUrl().getPath())) {
                     return true;
                 }
+                // 2026-12-03 hsck：广告点击链接（/a?akey=&wkey=&aid=&wid=）主框跳转一律不放行。
+                if (isAdClickUrl(request.getUrl().toString())) {
+                    logAdJump("主框", request.getUrl().toString());
+                    return true;
+                }
                 // push v23 P2'：点按劫持守卫（放在 v61/v74 之前，只会多拦）——用户点的是本站 <a>，去向却是外站
                 // （广告脚本在同一次点击里改走 location.href）→ 拦；服务器 301/302（isRedirect）与 v92 中转豁免；
                 // 点外站链接/按钮/没点按一律不介入（发布页、防丢页自动跳不受影响）。拦下后打开用户实际点的本站链接。
@@ -2534,7 +2580,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // 1080 视口：页面提交时定一次视口宽度（设置值）；onPageFinished 会因子 frame 多次触发，反复注会多次重排、肉眼可见多次缩放。
                 if (!mViewportInjected) {
                     mViewportInjected = true;
-                    view.evaluateJavascript(viewportJs(), null);
+                    view.evaluateJavascript(viewportJs(view, getResources().getDisplayMetrics().density), v -> view.postDelayed(() -> ensureFitWidth(view), 300));
                 }
                 evalCleanJs(view);
             }
@@ -2550,6 +2596,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // push v25 (B)（电视 v19 适配）：兜底导航的目标页加载完成——之后才允许在无主片时交嗅流。
                 if (mBrowserClickPageResolve && mBrowserClickCallback != null && url.equals(mBrowserClickPage)) mBrowserClickPageDone = true;
                 evaluate(getScript(url), 0);
+                // 1.8.17：页面完成时再查一次是否铺满（首次开浏览器时注入可能晚于页面定缩放）。
+                ensureFitWidth(view);
                 // v97：不再立即显示——等 CLEAN_JS 回调再显示，否则分类页加载快会抢在首扫前闪出横幅墙（同 onPageCommitVisible）。
                 evalCleanJs(view);
                 // v77：直接进站也算“跳转完成”——入口页加载完，若是真实站（含 ≥2 站内正片链接），清 mJumpHost 激活 v76 规则；发布站页无站内正片链接，不触发。
@@ -2766,6 +2814,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private boolean isAdLoaderUrl(String url) {
         if (TextUtils.isEmpty(url)) return false;
         String u = url.toLowerCase(Locale.US);
+        // 2026-12-03 hsck 底部约炮大横幅/顶部横幅：站内混淆加载器（/nnn2/188.js 这类，window.idia）按「日期+时段」算 sha256 生成随机 .com 域名，
+        // 每 6 小时一换，名单永远追不上；但脚本地址的形态是加载器写死的骨架：/<13 位毫秒时间>.<活动 id>.<数字位>.<随机后缀>?rid=<同一个时间>。
+        // 按这个形态拦（与尺寸、屏幕、域名都无关）；rid 必须等于路径里的时间，正常站不会长这样。
+        if (DGA_AD_LOADER.matcher(url).matches()) return true;
+        if (isAdClickUrl(url)) return true;
         if (u.contains("douytmvbf")) return true; // v3 PLMM 底飘：d.douytmvbf.site 是底条广告脚本加载器(见 jump1_reinvest/report.md §2.2)；域名固定、后缀随机，按子串拦。
         // v94 按活动根除：域名/端口/活动编号全在轮换（8265→8210→1244），但路径模板 /cc|/d|/sc/<活动编号> 是活动的骨架——
         // 换了它等于重写加载器和服务器。路径是 /cc|/d|/sc/<数字> 且端口不是 80/443 就拦，下个活动换什么域名、端口、编号都不用再出包；
@@ -3202,6 +3255,19 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     }
 
 
+    /** 2026-12-03 hsck：随机域名广告加载器脚本地址形态 https://<9-10 位小写字母数字>.com/<时间>.<id>.<数字>.<后缀>?rid=<同一时间>。 */
+    private static final Pattern DGA_AD_LOADER = Pattern.compile("^https?://[a-z0-9]{8,12}\\.com/(\\d{12,14})\\.[A-Za-z0-9]{16,32}\\.\\d{1,6}\\.[a-z]{2,5}\\?rid=\\1$", Pattern.CASE_INSENSITIVE);
+    /** 2026-12-03 hsck：同一广告网络的点击链接 /a?akey=…&wkey=…&aid=…&wid=…（域名同样随机轮换），按路径+四个参数同时出现认，不看域名。 */
+    private static boolean isAdClickUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            if (!"/a".equals(uri.getPath())) return false;
+            return uri.getQueryParameter("akey") != null && uri.getQueryParameter("wkey") != null && uri.getQueryParameter("aid") != null && uri.getQueryParameter("wid") != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
     // 骚火（v7 net）：广告加载器域名按日轮换 cdnjs.<数字>.xyz（如 cdnjs.086123.xyz），名单列不进；按形态认。
     private static final Pattern CDNJS_ROTATING_AD = Pattern.compile("^cdnjs\\.\\d+\\.xyz$", Pattern.CASE_INSENSITIVE);
 
@@ -3276,6 +3342,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     private static String toMobileUa(String ua) {
         if (TextUtils.isEmpty(ua)) return ua;
+        // 1.8.19（Liu 2026-12-03 电视实测 1.8.17：P站又成了电视专版；1.8.18 电视专版确认键/点击都播不了，回手机版）：撤掉 1.8.17 的「原 UA 带 Mobile 就不改」——
+        // 电视 WebView 的 UA 同样带 Mobile，P站认的是 UA 里的设备型号，不是 Mobile；带不带 Mobile 都要换掉型号。
         Matcher m = TV_UA_DEVICE.matcher(ua);
         if (!m.find()) return ua; // 不是 Android 形态的 UA（如用户自设的桌面 UA）就不动
         String out = ua.substring(0, m.start()) + "(Linux; Android " + m.group(1) + "; K; wv)" + ua.substring(m.end());
@@ -3290,12 +3358,23 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String cur = s.getUserAgentString();
         if (wantsMobileUa(url)) {
             if (mSiteUaBase == null) mSiteUaBase = cur;
-            String want = toMobileUa(mSiteUaBase);
-            if (!TextUtils.equals(want, cur)) s.setUserAgentString(want);
+            setUaOnce(s, cur, toMobileUa(mSiteUaBase));
         } else if (mSiteUaBase != null) {
-            s.setUserAgentString(mSiteUaBase);
+            setUaOnce(s, cur, mSiteUaBase);
             mSiteUaBase = null;
         }
+    }
+
+    // 1.8.17：UA 只在确实不同时才设，且先停掉正在进行的加载——内核在加载中途换 UA 会强制整页重载
+    // （Chromium WebContentsImpl::SetUserAgentOverride：load in progress → Reload BYPASSING_CACHE），
+    // 和随后的 loadUrl 抢同一个页面，视口注入可能落在被替换的文档上。
+    private void setUaOnce(WebSettings s, String cur, String want) {
+        if (TextUtils.isEmpty(want) || TextUtils.equals(want, cur)) return;
+        try {
+            if (mBinding.web.getProgress() < 100) mBinding.web.stopLoading();
+        } catch (Exception ignored) {
+        }
+        s.setUserAgentString(want);
     }
 
     private void loadPage(String url, Map<String, String> header) {
@@ -3303,20 +3382,28 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             Notify.show(R.string.web_load_fail);
             return;
         }
-        // 先还原上一次按站点改过的 UA，再套用片源 header 里的 UA，最后按站点决定是否换手机形态。
-        if (mSiteUaBase != null) {
-            mBinding.web.getSettings().setUserAgentString(mSiteUaBase);
-            mSiteUaBase = null;
-        }
+        // 先算出最终 UA（还原站点改写 → 片源 header 的 UA → 按站点换手机形态），最后只设一次，避免加载中来回切 UA。
+        WebSettings ws = mBinding.web.getSettings();
+        String cur = ws.getUserAgentString();
+        String base = mSiteUaBase != null ? mSiteUaBase : cur;
+        mSiteUaBase = null;
         Map<String, String> extra = new HashMap<>();
         if (header != null) {
             for (Map.Entry<String, String> entry : header.entrySet()) {
-                if (HttpHeaders.USER_AGENT.equalsIgnoreCase(entry.getKey())) mBinding.web.getSettings().setUserAgentString(entry.getValue());
+                if (HttpHeaders.USER_AGENT.equalsIgnoreCase(entry.getKey())) base = entry.getValue();
                 else if (HttpHeaders.COOKIE.equalsIgnoreCase(entry.getKey())) CookieManager.getInstance().setCookie(url, entry.getValue());
                 else extra.put(entry.getKey(), entry.getValue());
             }
         }
-        applySiteUa(url);
+        String want = base;
+        if (wantsMobileUa(url)) {
+            String m = toMobileUa(base);
+            if (!TextUtils.equals(m, base)) {
+                mSiteUaBase = base;
+                want = m;
+            }
+        }
+        setUaOnce(ws, cur, want);
         mBinding.web.loadUrl(url, extra);
     }
 

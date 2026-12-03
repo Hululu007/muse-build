@@ -102,7 +102,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         setWebViewportText();
     }
 
-    // push tv v32：浏览器缩放（网页视口宽度 1920/1600/1280，默认 1600）；遥控器 OK 键循环切换，照「每站搜索条数」项做法
+    // push tv v32：浏览器缩放（网页视口宽度 1920/1600/1280，默认 1920——Liu 2026-12-03 由 1600 改）；遥控器 OK 键循环切换，照「每站搜索条数」项做法
     private void setWebViewportText() {
         mBinding.webViewportText.setText(String.valueOf(Setting.getWebViewport()));
     }
