@@ -19,7 +19,7 @@ android {
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
         versionCode 1
-        versionName "1.8.21"
+        versionName "1.8.22"
         // MPV native source revisions of the bundled webhtv mpv-libs asset set
         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
@@ -36,8 +36,8 @@ android {
         leanback {
             dimension "device"
             // 电视正式版不记运行日志（只留崩溃弹窗）；出电视诊断版时把这一行改成 "true"。
-            // 1.8.20 是诊断版（xhamster 齿轮变灰排查），临时改成 "true"；下个正式版改回 "false"。
-            buildConfigField "boolean", "DEBUG_LOG_AVAILABLE", "true"
+            // 1.8.20/1.8.21 诊断版曾临时改成 "true"；1.8.22 正常版改回 "false"（开采集时诊断脚本拖慢吃瓜致渲染崩溃）。
+            buildConfigField "boolean", "DEBUG_LOG_AVAILABLE", "false"
         }
     }
 
