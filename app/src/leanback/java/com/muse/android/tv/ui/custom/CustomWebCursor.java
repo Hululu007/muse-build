@@ -16,6 +16,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
@@ -29,18 +30,18 @@ import java.util.List;
  * 电视网页播放页「遥控光标」（虚拟鼠标，Liu 2026-12-03 令试做，推送线电视 1.8.14）。
  * <p>
  * 一层透明覆盖视图铺满整个页面（含顶栏），只画箭头，不吃任何真实触摸/鼠标事件；遥控器按键由
- * WebPlayActivity.dispatchKeyEvent 先交给这里：
+ * WebPlayActivity.dispatchKeyEvent 先交给这里（按 Liu 定的规则）：
  * <ul>
- * <li>方向键移动光标，按住越走越快；光标每动一下给网页发鼠标悬停（HOVER_MOVE，SOURCE_MOUSE），
- * 悬停才出的菜单（如 P 站清晰度）照样弹出。</li>
+ * <li>菜单键开/关光标（同一个键来回切，记住开关）。关掉后方向键回到原来的顶栏按钮焦点逻辑，跟以前完全一样。</li>
+ * <li>光标开着：方向键只动光标，顶栏焦点框不动，一个键只做一件事。每按一下固定走 24dp；按住连发 8 次后步长翻倍（48dp），
+ * 24 次后再翻倍（96dp）。</li>
+ * <li>光标每动一下给网页发鼠标悬停（HOVER_MOVE，SOURCE_MOUSE），悬停才出的菜单（如清晰度）照样弹出。</li>
  * <li>确认键 = 点击：光标在顶栏按钮（返回/刷新/切源/推送/线路/选集，只认可见可点的）上直接 performClick；
  * 在网页上就在光标处发一次触摸点按（网页收到的是正常的可信点击）。</li>
- * <li>光标推到网页下沿继续按 = 在光标处滚轮下滚（内层滚动区也能滚）；推到网页上沿：页面还能往上滚就滚，
- * 已到顶才进入顶栏——光标在顶栏里上下左右都不滚页面。左右边沿横向滚动。频道/翻页键在光标处上下滚。</li>
- * <li>菜单键或长按确认键开/关光标（记住开关）；关掉后方向键回到原来的顶栏按钮焦点逻辑，跟以前完全一样。</li>
- * <li>返回键一律不拦，原逻辑不变。真鼠标（飞鼠）一动光标就藏起来并跟到鼠标位置；再按方向键又出来。</li>
- * <li>网页全屏播放时默认不拦任何键（交给播放器）；全屏里按菜单键可临时开光标（退出全屏即复位）。</li>
- * <li>8 秒没操作光标自动隐藏，下一次方向键/确认键只让它重新出现、不动不点。</li>
+ * <li>网页上沿按上：光标下的滚动区（或整页）还能往上滚就在光标处滚轮上滚；已到顶才进入顶栏——进顶栏永不滚页面。
+ * 下沿按下、左右边沿按左右：在光标处滚轮滚一步（光标下是横向可滚的标签条就横滚，滚不动就停住）。频道/翻页键在光标处上下滚。</li>
+ * <li>返回键一律不拦，原逻辑不变。网页全屏播放时光标隐藏、所有按键交给播放器。</li>
+ * <li>真鼠标（飞鼠）一动光标就藏起来并跟到鼠标位置；再按方向键又出来。8 秒没操作光标自动隐藏，下一次按键只让它重新出现、不动不点。</li>
  * </ul>
  */
 @SuppressLint("ViewConstructor")
@@ -52,10 +53,18 @@ public class CustomWebCursor extends View {
 
     private static final String PREF = "web_vcursor";
     private static final long IDLE_HIDE_MS = 8000;
-    private static final long LONG_PRESS_MS = 800;
+    private static final float STEP_DP = 24f;
+    private static final String SCROLLABLE_JS = "(function(x,y,dx,dy){try{var vv=window.visualViewport;var s=vv?vv.scale:1;var d=window.devicePixelRatio||1;"
+            + "var cx=(vv?vv.offsetLeft:0)+x/(d*s),cy=(vv?vv.offsetTop:0)+y/(d*s);var e=document.elementFromPoint(cx,cy);"
+            + "for(;e&&e!==document.documentElement&&e!==document.body;e=e.parentElement){var cs=getComputedStyle(e);"
+            + "if(dy){var oy=cs.overflowY;if((oy=='auto'||oy=='scroll'||oy=='overlay')&&e.scrollHeight>e.clientHeight+1&&(dy<0?e.scrollTop>0:e.scrollTop+e.clientHeight<e.scrollHeight-1))return 1;}"
+            + "if(dx){var ox=cs.overflowX;if((ox=='auto'||ox=='scroll'||ox=='overlay')&&e.scrollWidth>e.clientWidth+1&&(dx<0?e.scrollLeft>0:e.scrollLeft+e.clientWidth<e.scrollWidth-1))return 1;}}"
+            + "var se=document.scrollingElement||document.documentElement;"
+            + "if(dy)return (dy<0?se.scrollTop>0:se.scrollTop+innerHeight<se.scrollHeight-1)?1:0;"
+            + "if(dx)return (dx<0?se.scrollLeft>0:se.scrollLeft+innerWidth<se.scrollWidth-1)?1:0;}catch(err){}return 0;})(%d,%d,%d,%d)";
 
     private final View mBar;
-    private final View mWeb;
+    private final WebView mWeb;
     private final View mFull;
     private final Host mHost;
     private final List<View> mBarFocusables = new ArrayList<>();
@@ -76,7 +85,7 @@ public class CustomWebCursor extends View {
     };
 
     private boolean mEnabled;
-    private boolean mFullOn;
+    private boolean mTopCheckPending;
     private boolean mShown;
     private boolean mMouseHidden;
     private boolean mPlaced;
@@ -85,19 +94,17 @@ public class CustomWebCursor extends View {
     private boolean mHasHi;
     private boolean mFlash;
     private boolean mOkDown;
-    private boolean mOkLong;
-    private boolean mSwallowOkUp;
     private float mX;
     private float mY;
 
-    public static CustomWebCursor attach(ViewGroup root, View bar, View web, View full, Host host) {
+    public static CustomWebCursor attach(ViewGroup root, View bar, WebView web, View full, Host host) {
         CustomWebCursor cursor = new CustomWebCursor(root.getContext(), bar, web, full, host);
         root.addView(cursor, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         cursor.applyFocusMode(false);
         return cursor;
     }
 
-    private CustomWebCursor(Context context, View bar, View web, View full, Host host) {
+    private CustomWebCursor(Context context, View bar, WebView web, View full, Host host) {
         super(context);
         mBar = bar;
         mWeb = web;
@@ -149,7 +156,7 @@ public class CustomWebCursor extends View {
     // ---------------------------------------------------------------- 状态
 
     private boolean isActive() {
-        return mHost.isFullscreen() ? mFullOn : mEnabled;
+        return mEnabled && !mHost.isFullscreen();
     }
 
     /** 光标开着（非全屏）时顶栏按钮不可聚焦，方向键不会再走原生焦点；关掉时恢复布局里的可聚焦并把焦点落回第一个可见按钮（同进页时的返回键）。 */
@@ -167,26 +174,21 @@ public class CustomWebCursor extends View {
     }
 
     private void toggle() {
-        boolean full = mHost.isFullscreen();
-        if (full) {
-            mFullOn = !mFullOn;
-        } else {
-            mEnabled = !mEnabled;
-            Prefers.put(PREF, mEnabled);
-            applyFocusMode(true);
-        }
-        if (isActive()) {
+        mEnabled = !mEnabled;
+        Prefers.put(PREF, mEnabled);
+        applyFocusMode(true);
+        if (mEnabled) {
             reveal();
-            Notify.show("遥控光标：开（方向键移动，确认键点击，菜单键或长按确认关闭）");
+            Notify.show("遥控光标：开（方向键移动，确认键点击，菜单键关闭）");
         } else {
             hideNow();
-            Notify.show(full ? "遥控光标：关（按键交还播放器）" : "遥控光标：关（方向键回到顶栏按钮，菜单键或长按确认开启）");
+            Notify.show("遥控光标：关（方向键回到顶栏按钮，菜单键开启）");
         }
     }
 
-    /** 网页进/出全屏时调用：全屏临时开关复位，光标先藏起来。 */
+    /** 网页进/出全屏时调用：光标先藏起来（全屏期间不画、不拦键）。 */
     public void onFullscreen(boolean fullscreen) {
-        mFullOn = false;
+        mTopCheckPending = false;
         hideNow();
     }
 
@@ -310,52 +312,26 @@ public class CustomWebCursor extends View {
     public boolean onKey(KeyEvent e) {
         int code = e.getKeyCode();
         int action = e.getAction();
+        // 返回键不拦；网页全屏播放时一律交给播放器（菜单键也不拦）。
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) return false;
-        boolean ok = isOk(code);
-        if (ok && mSwallowOkUp) {
-            if (action == KeyEvent.ACTION_UP) mSwallowOkUp = false;
-            return true;
-        }
+        if (mHost.isFullscreen()) return false;
         if (code == KeyEvent.KEYCODE_MENU) {
             if (action == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) toggle();
             return true;
         }
-        boolean longOk = ok && action == KeyEvent.ACTION_DOWN && e.getRepeatCount() > 0 && (e.isLongPress() || e.getEventTime() - e.getDownTime() >= LONG_PRESS_MS);
-        if (!isActive()) {
-            // 光标关着：只拦「长按确认 = 开光标」，其余按键原样走原来的顶栏焦点 / 全屏播放器逻辑。
-            if (longOk && !mHost.isFullscreen()) {
-                Context c = getContext();
-                if (c instanceof Activity activity && activity.getCurrentFocus() != null) activity.getCurrentFocus().setPressed(false);
-                mSwallowOkUp = true;
-                toggle();
-                return true;
-            }
-            return false;
-        }
+        if (!mEnabled) return false;
         if (focusIsEditable()) return false;
-        if (ok) {
+        if (isOk(code)) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (e.getRepeatCount() == 0) {
-                    mOkDown = true;
-                    mOkLong = false;
-                } else if (longOk && mOkDown && !mOkLong) {
-                    mOkLong = true;
-                    mOkDown = false;
-                    mSwallowOkUp = true;
-                    toggle();
-                }
+                if (e.getRepeatCount() == 0) mOkDown = true;
                 return true;
             }
-            if (action == KeyEvent.ACTION_UP) {
-                boolean click = mOkDown && !mOkLong;
+            if (action == KeyEvent.ACTION_UP && mOkDown) {
                 mOkDown = false;
-                mOkLong = false;
-                if (click) {
-                    if (!mShown && !mMouseHidden) reveal();
-                    else {
-                        if (!mShown) reveal();
-                        click();
-                    }
+                if (!mShown && !mMouseHidden) reveal();
+                else {
+                    if (!mShown) reveal();
+                    click();
                 }
             }
             return true;
@@ -405,43 +381,59 @@ public class CustomWebCursor extends View {
     }
 
     private void move(int dx, int dy, int repeat) {
-        float accel = Math.min(1f + repeat * 0.35f, 7f);
-        float step = dp(6f) * accel;
-        float wheelAmount = Math.min(accel, 3f);
+        // 固定步长 24dp；按住连发 8 次后 ×2，24 次后 ×4。
+        int tier = repeat >= 24 ? 4 : repeat >= 8 ? 2 : 1;
+        float step = dp(STEP_DP) * tier;
+        float wheelAmount = tier;
         Rect web = targetRect();
         boolean wasInBar = inBar(mY);
         if (dy < 0) {
-            float ny = mY - step;
-            if (!wasInBar && ny < web.top) {
-                if (mY > web.top) {
-                    ny = web.top; // 先停在网页上沿
-                } else if (!barShown() || mWeb.canScrollVertically(-1)) {
-                    wheel(0, wheelAmount); // 页面还能往上滚：滚页面，光标不动
-                    ny = mY;
+            if (wasInBar || mY - step >= web.top) {
+                mY -= step; // 顶栏里或网页中间：照常上移（顶栏里永不滚页面）
+            } else if (mY > web.top) {
+                mY = web.top; // 先停在网页上沿
+            } else if (!barShown()) {
+                wheel(0, wheelAmount);
+            } else if (mWeb.canScrollVertically(-1)) {
+                wheel(0, wheelAmount); // 整页还能往上滚：滚页面，光标不动
+            } else {
+                // 整页已到顶：再问光标下的内层滚动区（很多手机站滚的是内层容器），还能上滚就滚，否则进顶栏。
+                if (!mTopCheckPending) {
+                    mTopCheckPending = true;
+                    final float amount = wheelAmount;
+                    final float stepFinal = step;
+                    canScrollAt(0, -1, can -> {
+                        mTopCheckPending = false;
+                        if (mHost.isFullscreen() || !mEnabled) return;
+                        if (can) wheel(0, amount);
+                        else mY -= stepFinal;
+                        clamp();
+                        hover();
+                        invalidate();
+                    });
                 }
-                // 页面已到顶且有顶栏：照常往上走进顶栏（不滚页面）
             }
-            mY = ny;
         } else if (dy > 0) {
             float ny = mY + step;
             if (ny > web.bottom - 1) {
                 ny = web.bottom - 1;
-                if (!wasInBar && mY >= web.bottom - 1) wheel(0, -wheelAmount); // 已在网页下沿：滚页面
+                // 已在网页下沿：在光标处滚轮下滚（光标下的内层滚动区优先，滚不动就停住）
+                if (!wasInBar && mY >= web.bottom - 1) wheel(0, -wheelAmount);
             }
             mY = ny;
-        } else if (dx < 0) {
-            float nx = mX - step;
-            if (nx < 0) {
-                nx = 0;
-                if (!wasInBar && mX <= 0 && !inBar(mY)) wheel(-wheelAmount, 0);
-            }
-            mX = nx;
-        } else if (dx > 0) {
-            float nx = mX + step;
+        } else if (dx != 0) {
+            float nx = mX + dx * step;
             int w = getWidth();
-            if (nx > w - 1) {
-                nx = w - 1;
-                if (!wasInBar && mX >= w - 1 && !inBar(mY)) wheel(wheelAmount, 0);
+            if (nx < 0 || nx > w - 1) {
+                boolean atEdge = dx < 0 ? mX <= 0 : mX >= w - 1;
+                nx = dx < 0 ? 0 : w - 1;
+                // 已在左右边沿且在网页上：光标下是横向可滚的（如 P 站标签条）就横滚一步，否则停住
+                if (atEdge && !wasInBar) {
+                    final float amount = dx * wheelAmount;
+                    canScrollAt(dx, 0, can -> {
+                        if (can && mEnabled && !mHost.isFullscreen()) wheel(amount, 0);
+                    });
+                }
             }
             mX = nx;
         }
@@ -449,6 +441,22 @@ public class CustomWebCursor extends View {
         hover();
         scheduleIdle();
         invalidate();
+    }
+
+    private interface BoolCallback {
+        void on(boolean value);
+    }
+
+    /** 光标处的元素（或其最近的滚动祖先，最后是整页）在该方向还能不能滚；dx/dy 取 -1/0/1。 */
+    private void canScrollAt(int dx, int dy, BoolCallback cb) {
+        Rect r = rectOf(mWeb, mTmpRect);
+        int lx = (int) Math.max(0, Math.min(r.width() - 1, mX - r.left));
+        int ly = (int) Math.max(0, Math.min(r.height() - 1, mY - r.top));
+        try {
+            mWeb.evaluateJavascript(String.format(java.util.Locale.US, SCROLLABLE_JS, lx, ly, dx, dy), value -> cb.on("1".equals(value)));
+        } catch (Exception e) {
+            cb.on(false);
+        }
     }
 
     private void click() {
