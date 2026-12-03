@@ -1063,7 +1063,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "');for(var i=0;i<hs.length;i++){var a=hs[i];if(!a.isConnected)continue;if(inAgeGate(a))continue;var href=a.get",
         "Attribute('href')||'';if(!href)continue;if(foreign(href))a.style.display='none';}}\nfunction noteHide(rule,el){",
         "try{if(el&&el.parentElement)__museShellReg(el.parentElement);}catch(e){}try{if(!window.__museHideLog)window.__",
-        "museHideLog=[];if(window.__museHideLog.length<20){var cn=(el.className&&",
+        "museHideLog=[];try{if(window.__museDiagNote)window.__museDiagNote(rule,el);}catch(x){}if(window.__museHideLog.length<20){var cn=(el.className&&",
         "el.className.baseVal!==undefined)?el.className.baseVal:(el.className||'');window.__museHideLog.push(rule+':'+(",
         "el.tagName||'')+'.'+String(cn).slice(0,30));}}catch(e){}}\n/*push v30 R32-1*/function lfReg(h){h=String(h||'').",
         "toLowerCase().replace(/^www\\./,'');var p=h.split('.');return p.length>2?p.slice(-2).join('.'):h;}function kill",
@@ -1256,9 +1256,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "getBoundingClientRect();if(rw.width>=window.innerWidth*0.4||rw.height>=window.innerHeight*0.5){w.style.display",
         "='none';hid=true;}break;}w=w.parentElement;}if(!hid)kill(im);}}}}var dvs=document.querySelectorAll('div');for(",
         "var k=0;k<dvs.length;k++){var d=dvs[k];if(!d.isConnected)continue;if(inAgeGate(d))continue;if(inSameHostLink(d",
-        "))continue;if(isContent(d))continue;if(d.querySelector&&d.querySelector('video'))continue;if(__museInPlayer(d)||__musePlayerMenu(d))continue;if(isClickTrap(d)){k",
-        "ill(d);continue;}if(isChallenge(d))continue;if(isModal(d)||isOpaqueModal(d)||isBigOverlay(d))d.style.display='",
-        "none';}var all=document.querySelectorAll('div,section,aside,ins,iframe');for(var m=0;m<all.length;m++){var el=",
+        "))continue;if(isContent(d))continue;if(d.querySelector&&d.querySelector('video'))continue;if(__museInPlayer(d)||__musePlayerMenu(d))continue;if(isClickTrap(d)){if(window.__museDiagNote)window.__museDiagNote('isClickTrap',d);k",
+        "ill(d);continue;}if(isChallenge(d))continue;var __mr=isModal(d)?'isModal':(isOpaqueModal(d)?'isOpaqueModal':(isBigOverlay(d)?'isBigOverlay':''));if(__mr){if(window.__museDiagNote)window.__museDiagNote(__mr,d);d.style.display='",
+        "none';}}var all=document.querySelectorAll('div,section,aside,ins,iframe');for(var m=0;m<all.length;m++){var el=",
         "all[m];if(!el.isConnected)continue;if(inAgeGate(el))continue;if(isChallenge(el))continue;if(inSameHostLink(el)",
         ")continue;if(isContent(el))continue;if(el.querySelector&&el.querySelector('video'))continue;if(__musePlayerMenu(el))continue;var hr=null;if(isA",
         "dIframe(el))hr='isAdIframe';else if(isFixedBottomIframe(el))hr='isFixedBottomIframe';else if(isBottomBar(el))h",
@@ -2945,8 +2945,90 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     /** v76：跑 CLEAN_JS 前先把跳转状态（真实站落地与否）告诉页面，供假链接/广告墙规则用。 */
     private void evalCleanJs(WebView view) {
         String flag = "window.__museJumpDone=" + (TextUtils.isEmpty(mJumpHost) ? "true" : "false") + ";";
-        view.evaluateJavascript(flag + CLICK_MARK_JS + CLEAN_JS, value -> view.setVisibility(View.VISIBLE));
+        // 1.8.20 诊断版：调试日志开着时先装记录钩子，并给脚本标名 muse-clean.js（调用栈里据此分清是壳子的清理还是站方脚本）。
+        boolean diag = DebugLogStore.isEnabled();
+        view.evaluateJavascript(flag + (diag ? DIAG_JS : "") + CLICK_MARK_JS + CLEAN_JS + (diag ? "\n//# sourceURL=muse-clean.js" : ""), value -> view.setVisibility(View.VISIBLE));
+        if (diag) {
+            view.removeCallbacks(mDiagPoll);
+            view.postDelayed(mDiagPoll, 2000);
+        }
     }
+
+    /** 1.8.20 诊断版（xhamster 齿轮变灰排查，Liu 2026-12-03）：只记录、不改页面行为——记下清理脚本删/藏了哪些元素（含调用函数名）、
+     * 页面滚动锁变化、xhamster 上的点击与新增浮层，由 mDiagPoll 每 2 秒取出写进调试日志「清理日志」。只在调试日志开启时注入。 */
+    private static final String DIAG_JS = String.join("",
+        "(function(){try{if(window.__museDiag)return;window.__museDiag=1;var T0=Date.now(),Q=[],DROP=0,XH=(location.hos",
+        "tname||'').indexOf('xhamster')>=0;function add(s){Q.push('+'+(Date.now()-T0)+'ms '+s);if(Q.length>300){Q.shift",
+        "();DROP++;}}window.__museDiagTake=function(){var o=Q.splice(0,80);if(DROP){o.unshift('(丢弃'+DROP+'条)');DROP=0;}",
+        "return o;};function who(k){try{var st=String(new Error().stack||'').split('\\n'),o=[];for(var i=k||3;i<st.lengt",
+        "h&&o.length<4;i++){var l=st[i];var m=/at (?:new )?([^ (]+)? ?\\(?(.*?)(?::\\d+:\\d+)?\\)?$/.exec(l.trim());if(!m)c",
+        "ontinue;var src=m[2]||'';var tag=src.indexOf('muse-clean')>=0?'M':(src?'S':'?');o.push((m[1]||'anon')+'@'+tag)",
+        ";}return o.join('<');}catch(e){return '?';}}function mine(w){return w.indexOf('@M')>=0;}function vw(){return M",
+        "ath.max(1,window.innerWidth||1);}function vh(){return Math.max(1,window.innerHeight||1);}function desc(el){try",
+        "{if(!el||el.nodeType!==1)return String(el&&el.nodeName);var cn=el.className;cn=(cn&&cn.baseVal!==undefined)?cn",
+        ".baseVal:(cn||'');var s=String(el.tagName||'').toLowerCase()+(el.id?'#'+String(el.id).slice(0,24):'')+(cn?'.'+",
+        "String(cn).trim().replace(/\\s+/g,'.').slice(0,48):'');var t=String(el.textContent||'').replace(/\\s+/g,' ').tri",
+        "m().slice(0,30);var cs=null;try{cs=getComputedStyle(el);}catch(x){}var r=null;try{r=el.getBoundingClientRect()",
+        ";}catch(x){}var p='';if(cs)p=' pos='+cs.position+' z='+cs.zIndex+' disp='+cs.display;if(r)p+=' sz='+Math.round",
+        "(r.width*100/vw())+'%x'+Math.round(r.height*100/vh())+'% at='+Math.round(r.left*100/vw())+','+Math.round(r.top",
+        "*100/vh());return s+(t?' \"'+t+'\"':'')+p;}catch(e){return '?';}}function big(el){try{var cs=getComputedStyle(el",
+        ");if(cs.position==='fixed'||cs.position==='absolute'||cs.position==='sticky')return true;var r=el.getBoundingC",
+        "lientRect();return r.width*r.height>=0.05*vw()*vh();}catch(e){return false;}}function menuish(el){try{var t=el",
+        ".textContent||'';return t.indexOf('画质')>=0||t.indexOf('字幕')>=0||t.indexOf('Quality')>=0;}catch(e){return false",
+        ";}}function want(el,w){if(!el||el.nodeType!==1)return false;if(mine(w))return true;if(!XH)return false;return ",
+        "big(el)||menuish(el);}window.__museDiagNote=function(rule,el){try{add('规则 '+rule+' → '+desc(el));}catch(e){}};",
+        "var EP=Element.prototype,NP=Node.prototype;var oRm=EP.remove;if(oRm)EP.remove=function(){try{if(this.isConnect",
+        "ed){var w=who();if(want(this,w))add('删除 '+desc(this)+' 由 '+w);}}catch(e){}return oRm.apply(this,arguments);};v",
+        "ar oRc=NP.removeChild;NP.removeChild=function(c){try{if(c&&c.isConnected){var w=who();if(want(c,w))add('删除子 '+",
+        "desc(c)+' 由 '+w);}}catch(e){}return oRc.apply(this,arguments);};var oRp=NP.replaceChild;NP.replaceChild=functi",
+        "on(n,c){try{if(c&&c.isConnected){var w=who();if(want(c,w))add('替换 '+desc(c)+' 由 '+w);}}catch(e){}return oRp.ap",
+        "ply(this,arguments);};var owner=new WeakMap();var sd=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'st",
+        "yle');if(sd&&sd.get){Object.defineProperty(HTMLElement.prototype,'style',{configurable:true,enumerable:sd.enum",
+        "erable,get:function(){var s=sd.get.call(this);try{owner.set(s,this);}catch(e){}return s;},set:sd.set?function(",
+        "v){return sd.set.call(this,v);}:undefined});}function hid(prop,val){prop=String(prop||'').toLowerCase();val=St",
+        "ring(val||'').toLowerCase();return (prop==='display'&&val.indexOf('none')>=0)||(prop==='visibility'&&val.index",
+        "Of('hidden')>=0)||(prop==='opacity'&&/^0(\\.0*)?$/.test(val.trim()));}function onHide(st,prop,val){try{var el=o",
+        "wner.get(st);if(!el||!el.isConnected)return;var w=who(4);if(want(el,w))add('隐藏 '+prop+'='+val+' '+desc(el)+' 由",
+        " '+w);}catch(e){}}var CP=CSSStyleDeclaration.prototype;var oSp=CP.setProperty;CP.setProperty=function(p,v){if(",
+        "hid(p,v))onHide(this,p,v);return oSp.apply(this,arguments);};var lastLock='';function lock(){try{var h=documen",
+        "t.documentElement,b=document.body;if(!h||!b)return;var a=getComputedStyle(h),c=getComputedStyle(b);var s='html",
+        "='+a.overflowY+'/'+a.position+' body='+c.overflowY+'/'+c.position+' bodyCls='+String(b.className||'').slice(0,",
+        "40);if(s!==lastLock){lastLock=s;add('滚动 '+s);}}catch(e){}}if(window.MutationObserver){var lo=new MutationObser",
+        "ver(lock);var hookLo=function(){try{lo.observe(document.documentElement,{attributes:true,attributeFilter:['sty",
+        "le','class']});if(document.body)lo.observe(document.body,{attributes:true,attributeFilter:['style','class']});",
+        "lock();}catch(e){}};if(document.body)hookLo();else document.addEventListener('DOMContentLoaded',hookLo);if(XH)",
+        "{var so=new MutationObserver(function(ms){try{for(var i=0;i<ms.length;i++){var m=ms[i],el=m.target;if(el.nodeT",
+        "ype!==1||el===document.body||el===document.documentElement)continue;var ov=String(m.oldValue||'');var nv=Strin",
+        "g(el.getAttribute('style')||'');var was=/display\\s*:\\s*none|visibility\\s*:\\s*hidden/i.test(ov),now=/display\\s*",
+        ":\\s*none|visibility\\s*:\\s*hidden/i.test(nv);if(now&&!was){var sv=nv;add('隐藏(样式) '+desc(el)+' style='+sv.slice(",
+        "0,60));}}}catch(e){}});try{so.observe(document.documentElement,{attributes:true,attributeFilter:['style'],attr",
+        "ibuteOldValue:true,subtree:true});}catch(e){}var ao=new MutationObserver(function(ms){try{for(var i=0;i<ms.len",
+        "gth;i++){var ns=ms[i].addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(n.nodeType!==1)continue;if(big(n)",
+        "||menuish(n))add('新增 '+desc(n));}}}catch(e){}});try{ao.observe(document.documentElement,{childList:true,subtre",
+        "e:true});}catch(e){}}}if(XH){var ck=function(e){try{var t=e.target;var p=t;var path=[];for(var i=0;p&&p.nodeTy",
+        "pe===1&&i<3;i++){path.push(String(p.tagName||'').toLowerCase()+(p.className&&p.className.baseVal===undefined&&",
+        "p.className?'.'+String(p.className).trim().split(/\\s+/)[0]:''));p=p.parentElement;}add('点击 '+e.type+(e.isTrust",
+        "ed?'':'(合成)')+' '+path.join('<')+' x='+Math.round(e.clientX*100/vw())+'% y='+Math.round(e.clientY*100/vh())+'%",
+        "');}catch(x){}};window.addEventListener('click',ck,true);}add('诊断启动 '+location.hostname+location.pathname.slic",
+        "e(0,40)+' vw='+vw()+' vh='+vh());}catch(e){}})();");
+
+    /** 1.8.20 诊断版：每 2 秒把页面里攒下的清理记录取出写进调试日志；日志关了或页面销毁就停。 */
+    private final Runnable mDiagPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (mBinding == null || mBinding.web == null || isFinishing() || !DebugLogStore.isEnabled()) return;
+            WebView w = mBinding.web;
+            w.evaluateJavascript("(function(){try{return window.__museDiagTake?window.__museDiagTake():[];}catch(e){return [];}})()", v -> {
+                try {
+                    if (v == null || !v.startsWith("[")) return;
+                    JSONArray a = new JSONArray(v);
+                    for (int i = 0; i < a.length(); i++) DebugLogStore.add(LogCategory.AD, "WebPlay", "清理日志 " + a.optString(i), false);
+                } catch (Exception ignored) {
+                }
+            });
+            w.postDelayed(this, 2000);
+        }
+    };
 
     /** push v23 P2'：点按意图记录脚本——window 捕获阶段（早于站方在 document 上的捕获监听、早于广告脚本的 window.open）
      * 记下真实点按（isTrusted）所点的本站 <a> 地址交给 Java；href 为空/# 锚点/javascript:/指向本页的，按「非链接点按」记空。
@@ -4883,6 +4965,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mPushPreloadPoll = null;
         if (sLiveBrowser != null && sLiveBrowser.get() == this) sLiveBrowser = null;
         cancelPushProbeRetry();
+        if (mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mDiagPoll);
         if (mBinding != null) {
             mBinding.web.loadUrl("about:blank");
             mBinding.web.destroy();
