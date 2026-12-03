@@ -12,6 +12,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -44,6 +45,7 @@ import com.muse.android.tv.databinding.ActivityWebPlayBinding;
 import com.muse.android.tv.setting.Setting;
 import com.muse.android.tv.ui.adapter.EpisodeAdapter;
 import com.muse.android.tv.ui.base.BaseActivity;
+import com.muse.android.tv.ui.custom.CustomWebCursor;
 import com.muse.android.tv.ui.dialog.EpisodeDialog;
 import com.muse.android.tv.utils.Notify;
 import com.muse.android.tv.utils.Sniffer;
@@ -1988,6 +1990,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private int mValidatorLogs = 0;
     private int mPosition;
     private boolean mBarsVisible = true;
+    // 推送线电视 1.8.14（Liu 2026-12-03 令试做）：遥控光标（虚拟鼠标），见 CustomWebCursor。
+    private CustomWebCursor mCursor;
 
     /** 一条线路：名 + 该线路的集列表（名/标识），页内切线路时整组换。 */
     private static class WebFlag {
@@ -2139,6 +2143,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mBinding.switchSite.setVisibility(intent.getBooleanExtra("homeEntry", false) ? View.VISIBLE : View.GONE);
         // 电视版：进页先把焦点落在顶栏返回键上，遥控器不用先找焦点；WebView 不抢焦点（布局里 focusable=false）。
         mBinding.back.requestFocus();
+        // 1.8.14：遥控光标覆盖层铺满整页（含顶栏）；开着时顶栏按钮不走 D-pad 焦点，关掉（菜单键/长按确认）恢复上面这套焦点逻辑。
+        mCursor = CustomWebCursor.attach(mBinding.getRoot(), mBinding.topBar, mBinding.web, mBinding.fullscreen, () -> mCustomView != null);
         mBinding.getRoot().post(this::applyBarOffset);
         String url = intent.getStringExtra("url");
         if (!TextUtils.isEmpty(url)) {
@@ -2714,6 +2720,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 mBinding.fullscreen.addView(view);
                 mBinding.fullscreen.setVisibility(View.VISIBLE);
                 mBinding.topBar.setVisibility(View.GONE);
+                if (mCursor != null) mCursor.onFullscreen(true);
                 // 网页全屏一律横屏，不看系统自动旋转开关；退出全屏再恢复
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                 getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
@@ -2729,6 +2736,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 if (mCustomCallback != null) mCustomCallback.onCustomViewHidden();
                 mCustomView = null;
                 mCustomCallback = null;
+                if (mCursor != null) mCursor.onFullscreen(false);
                 showBars();
             }
         };
@@ -4748,6 +4756,25 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         return false;
     }
 
+    // 1.8.14 遥控光标：按键先给光标（返回键不拦，原 onBackInvoked 照旧）；真鼠标/触摸一动光标就藏起来。
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (mCursor != null && mCursor.onKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (mCursor != null) mCursor.onRealPointer(ev);
+        return super.dispatchGenericMotionEvent(ev);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (mCursor != null) mCursor.onRealPointer(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
     @Override
     protected void onBackInvoked() {
         if (mCustomView != null) mChromeClient.onHideCustomView();
@@ -4796,6 +4823,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mPushPreloadPoll = null;
         if (sLiveBrowser != null && sLiveBrowser.get() == this) sLiveBrowser = null;
         cancelPushProbeRetry();
+        if (mCursor != null) mCursor.release();
         if (mBinding != null) {
             mBinding.web.loadUrl("about:blank");
             mBinding.web.destroy();
