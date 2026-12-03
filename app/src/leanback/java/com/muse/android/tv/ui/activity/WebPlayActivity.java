@@ -12,6 +12,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -1989,6 +1990,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private Runnable mForceShowWeb;
     private WebChromeClient mChromeClient;
     private View mCustomView;
+    // push TV 1.8.18：网页模式（菜单键切换；每次打开浏览器都从工具栏模式开始，不存设置）。
+    private boolean mWebKeyMode;
     private WebChromeClient.CustomViewCallback mCustomCallback;
     private ArrayList<String> mNames = new ArrayList<>();
     private ArrayList<String> mIds = new ArrayList<>();
@@ -2611,7 +2614,6 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     if ("1".equals(blankVal) && !mBlankRecovered && !TextUtils.isEmpty(mAnchorUrl) && !mAnchorUrl.equals(url)) {
                         mBlankRecovered = true;
                         DebugLogStore.add("WebPlay", "blank page, reload anchor url=" + mAnchorUrl);
-                        applySiteUa(mAnchorUrl);
                         view.loadUrl(mAnchorUrl);
                     }
                 });
@@ -2704,7 +2706,6 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                             DebugLogStore.add(LogCategory.AD, "WebPlay", "push v28 放行新窗口 目标=" + url + " 手势=" + isUserGesture
                                     + " 点=" + (clickSnap == null ? "-" : (clickSnap[0].isEmpty() ? "元素" : clickSnap[0])), false);
                             mFollowJumpHost = true;
-                            applySiteUa(url);
                             view.loadUrl(url);
                         } else {
                             // push v49/v33：拦下的外站新窗口（window.open / target=_blank）记广告拦截日志。
@@ -3092,7 +3093,6 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String want = clickNoHash(href);
         if (want.equals(clickNoHash(view.getUrl())) || want.equals(clickNoHash(mClickLastStarted))) return;
         view.post(() -> {
-            applySiteUa(href);
             view.loadUrl(href);
         });
     }
@@ -3323,89 +3323,19 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         else mBinding.web.evaluateJavascript(js, value -> evaluate(script, index + 1));
     }
 
-    // push TV 1.8.13（Liu 2026-12-03 报）：P站在电视上被识别成“智能电视”，服务端下发 TV 版页面（左侧图标栏 + ESC/S 按键提示，
-    // 为遥控方向键设计，鼠标点播放键没反应）。原因是电视 WebView 默认 UA 带电视型号（如 BRAVIA）且没有 "Mobile"。
-    // 只对 pornhub 域名把 UA 换成手机形态（型号换成通用 "K"、补 "Mobile"），拿到和手机一样的页面；其它站点 UA 不动。
-    private static final Pattern TV_UA_DEVICE = Pattern.compile("\\(Linux; Android ([0-9.]+);[^)]*\\)");
-    private String mSiteUaBase;
-
-    private static boolean wantsMobileUa(String url) {
-        try {
-            String host = Uri.parse(url).getHost();
-            if (host == null) return false;
-            host = host.toLowerCase(Locale.ROOT);
-            return host.equals("pornhub.com") || host.endsWith(".pornhub.com");
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private static String toMobileUa(String ua) {
-        if (TextUtils.isEmpty(ua)) return ua;
-        // 1.8.17（Liu 2026-12-03 实测：手机装电视版，1.8.13 前 P站正常，1.8.13 起左右滑）：原 UA 已带 Mobile（手机）就原样不动。
-        // 改写后的 UA 不再包含 WebView 默认 UA，内核随之停发 UA Client Hints（navigator.userAgentData / Sec-CH-UA-*），
-        // 环境和原生不一致；手机本来就拿手机页，无需改写。只有电视（无 Mobile）才改。
-        if (ua.contains(" Mobile")) return ua;
-        Matcher m = TV_UA_DEVICE.matcher(ua);
-        if (!m.find()) return ua; // 不是 Android 形态的 UA（如用户自设的桌面 UA）就不动
-        String out = ua.substring(0, m.start()) + "(Linux; Android " + m.group(1) + "; K; wv)" + ua.substring(m.end());
-        if (!out.contains(" Mobile ") && out.contains(" Safari/")) out = out.replace(" Safari/", " Mobile Safari/");
-        return out;
-    }
-
-    /** 按将要打开的地址切 UA：pornhub 用手机形态 UA，离开后恢复原 UA。必须在 loadUrl 之前调用。 */
-    private void applySiteUa(String url) {
-        if (mBinding == null || mBinding.web == null) return;
-        WebSettings s = mBinding.web.getSettings();
-        String cur = s.getUserAgentString();
-        if (wantsMobileUa(url)) {
-            if (mSiteUaBase == null) mSiteUaBase = cur;
-            setUaOnce(s, cur, toMobileUa(mSiteUaBase));
-        } else if (mSiteUaBase != null) {
-            setUaOnce(s, cur, mSiteUaBase);
-            mSiteUaBase = null;
-        }
-    }
-
-    // 1.8.17：UA 只在确实不同时才设，且先停掉正在进行的加载——内核在加载中途换 UA 会强制整页重载
-    // （Chromium WebContentsImpl::SetUserAgentOverride：load in progress → Reload BYPASSING_CACHE），
-    // 和随后的 loadUrl 抢同一个页面，视口注入可能落在被替换的文档上。
-    private void setUaOnce(WebSettings s, String cur, String want) {
-        if (TextUtils.isEmpty(want) || TextUtils.equals(want, cur)) return;
-        try {
-            if (mBinding.web.getProgress() < 100) mBinding.web.stopLoading();
-        } catch (Exception ignored) {
-        }
-        s.setUserAgentString(want);
-    }
-
     private void loadPage(String url, Map<String, String> header) {
         if (!UrlUtil.isWebUrl(url)) {
             Notify.show(R.string.web_load_fail);
             return;
         }
-        // 先算出最终 UA（还原站点改写 → 片源 header 的 UA → 按站点换手机形态），最后只设一次，避免加载中来回切 UA。
-        WebSettings ws = mBinding.web.getSettings();
-        String cur = ws.getUserAgentString();
-        String base = mSiteUaBase != null ? mSiteUaBase : cur;
-        mSiteUaBase = null;
         Map<String, String> extra = new HashMap<>();
         if (header != null) {
             for (Map.Entry<String, String> entry : header.entrySet()) {
-                if (HttpHeaders.USER_AGENT.equalsIgnoreCase(entry.getKey())) base = entry.getValue();
+                if (HttpHeaders.USER_AGENT.equalsIgnoreCase(entry.getKey())) mBinding.web.getSettings().setUserAgentString(entry.getValue());
                 else if (HttpHeaders.COOKIE.equalsIgnoreCase(entry.getKey())) CookieManager.getInstance().setCookie(url, entry.getValue());
                 else extra.put(entry.getKey(), entry.getValue());
             }
         }
-        String want = base;
-        if (wantsMobileUa(url)) {
-            String m = toMobileUa(base);
-            if (!TextUtils.equals(m, base)) {
-                mSiteUaBase = base;
-                want = m;
-            }
-        }
-        setUaOnce(ws, cur, want);
         mBinding.web.loadUrl(url, extra);
     }
 
@@ -4355,7 +4285,6 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 finishBrowserEpisodeClick(seq, false, null, null);
                 return;
             }
-            applySiteUa(pageUrl);
             mBinding.web.loadUrl(pageUrl);
             scheduleBrowserClickPoll(seq);
         });
@@ -4835,6 +4764,41 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private static boolean hasPushHeader(Map<String, String> headers, String name) {
         for (String key : headers.keySet()) if (key.equalsIgnoreCase(name)) return true;
         return false;
+    }
+
+    /**
+     * push TV 1.8.18（Liu 2026-12-03）：菜单键切换「工具栏模式 / 网页模式」。浏览器本身仍按鼠标设计，不做遥控适配；
+     * 只为 P站这类自带电视版页面（只认遥控确认键、不认鼠标点播放）留一条按键直通网页的路。
+     * 工具栏模式（默认）：和以前一样，焦点在顶栏按钮，WebView 不可聚焦。
+     * 网页模式：顶栏按钮不可聚焦（焦点框消失），WebView 可聚焦并拿焦点，确认键与方向键原样交给网页
+     * （Chromium 把 DPAD_CENTER 映射为 VKEY_RETURN，网页收到的就是回车）。
+     * 返回键两种模式都不动；全屏播放时一律不拦。
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU && mCustomView == null && mBinding != null) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) setWebKeyMode(!mWebKeyMode);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void setWebKeyMode(boolean web) {
+        mWebKeyMode = web;
+        View[] bar = {mBinding.back, mBinding.refresh, mBinding.switchSite, mBinding.pushPlay};
+        for (View v : bar) {
+            v.setFocusable(!web);
+            v.setFocusableInTouchMode(!web);
+        }
+        mBinding.web.setFocusable(web);
+        mBinding.web.setFocusableInTouchMode(web);
+        if (web) {
+            mBinding.web.requestFocus();
+            Notify.show("网页模式：确认/方向键给网页，菜单键切回");
+        } else {
+            mBinding.back.requestFocus();
+            Notify.show("工具栏模式");
+        }
     }
 
     @Override
