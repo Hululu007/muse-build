@@ -973,7 +973,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "hile(n&&p<6){if(/agedisclaimer|age[-_]?verif|age[-_]?verification|age[-_]?gate|age[-_]?check|over18|under18|ag",
         // 同步 main 89dd89e（2026-12-03）：kill() 遇到页顶在流占位容器（如 P 站 .bottomNav，padding-top:60px 给绝对定位头部让位）只清空子元素、保留容器，避免内容上移被置顶标签条压住播放器上部。
         "e[-_]?confirm/.test(ageIdc(n)))return true;n=n.parentElement;p++;}return false;}function __museSpacer(el){try{if(!el||el.nodeType!==1||el===document.body||el===document.documentElement)return false;var cs=getComputedStyle(el);if(cs.position!=='static'&&cs.position!=='relative')return false;if((parseFloat(cs.paddingTop)||0)<24)return false;if(el.querySelector('video,iframe'))return false;var r=el.getBoundingClientRect();return r.top+(window.scrollY||0)<8&&r.width>=window.innerWidth*0.9;}catch(e){return false;}}function __museEmptySpacer(el){try{while(el.firstChild)el.removeChild(el.firstChild);el.setAttribute('data-muse-spacer','1');}catch(e){}}function kill(el){if(el&&el.pa",
-        "rentNode){if(typeof __musePlayerMenu==='function'&&__musePlayerMenu(el))return;if(__museSpacer(el)){__museEmptySpacer(el);return;}var __museKp=el.parentNode;el.parentNode.removeChild(el);__museShellReg(__museKp);}}function __museS",
+        "rentNode){if(__museSpacer(el)){__museEmptySpacer(el);return;}var __museKp=el.parentNode;el.parentNode.removeChild(el);__museShellReg(__museKp);}}function __museS",
         "hellReg(n){try{if(!n||n.nodeType!==1||!n.isConnected)return;var f=fixedAnc(n);if(!f)return;var L=window.__muse",
         "ShellCand||(window.__museShellCand=[]);if(L.indexOf(f)<0&&L.length<300)L.push(f);}catch(e){}}function __museCl",
         "oseTxt(t){return t==='×'||t==='✕'||t==='✖'||t==='X'||t==='x'||t==='关闭'||t==='close'||t==='Close';}function __m",
@@ -1014,7 +1014,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "!el.querySelector)return false;if(el.tagName==='VIDEO'?el.hasAttribute('controls'):!!el.querySelector('video[c",
         "ontrols]'))return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museInPlayer(el){var n=el,d=0",
         ";while(n&&n!==document.body&&n!==document.documentElement&&d<8){if(__musePlayerBox(n))return true;n=n.parentEl",
-        "ement;d++;}return false;}function __museMenuTxt(n){var t=n.textContent||'';return t.indexOf('画质')>=0&&(t.indexOf('速度')>=0||t.indexOf('字幕')>=0||t.indexOf('自动')>=0);}function __museMenuRoots(){var now=Date.now();var c=window.__museMenuRC;if(c&&now-c.t<400)return c.r;var r=[];try{var x=document.evaluate('//text()[contains(.,\\x27画质\\x27)]',document.body||document.documentElement,null,7,null);for(var i=0;i<x.snapshotLength&&i<30;i++){var n=x.snapshotItem(i).parentElement,best=null,d=0;while(n&&n!==document.body&&n!==document.documentElement&&d<12){if(n.querySelector('video,iframe'))break;if(n.querySelectorAll('a[href]').length>5)break;if(__museMenuTxt(n)){var ps='';try{ps=getComputedStyle(n).position;}catch(e){}if(ps==='fixed'||ps==='absolute')best=n;}n=n.parentElement;d++;}if(best&&r.indexOf(best)<0)r.push(best);}}catch(e){}window.__museMenuRC={t:now,r:r};return r;}function __musePlayerMenu(el){try{if((location.hostname||'').indexOf('xhamster')<0)return false;if(!el||el.nodeType!==1)return false;var r=__museMenuRoots();for(var i=0;i<r.length;i++){if(r[i]===el||r[i].contains(el))return true;}var p=el.parentElement;if(r.length&&p&&p!==document.body&&p!==document.documentElement&&!(el.textContent||'').trim()){for(var j=0;j<r.length;j++){if(p.contains(r[j]))return true;}}if(el.querySelector&&el.querySelector('video,iframe'))return false;return __museMenuTxt(el);}catch(e){return false;}}function __musePlayerMenuOpen(){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var dvs=document.querySelectorAll('div,section,aside');for(var i=0;i<dvs.length;i++){var d=dvs[i];var cs;try{cs=getComputedStyle(d);}catch(e){continue;}if(cs.display==='none'||cs.visibility==='hidden')continue;if(cs.position!=='fixed'&&cs.position!=='absolute')continue;var r=d.getBoundingClientRect();if(r.width<2||r.height<2)continue;if(__musePlayerMenu(d))return true;}return false;}catch(e){return false;}}function __museFlowAbs(el){if(!el||el.nodeType!==1)return false;var ps='';try{ps=getC",
+        "ement;d++;}return false;}function __musePlayerMenu(el){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var t=el.textContent||'';return t.indexOf('画质')>=0&&(t.indexOf('速度')>=0||t.indexOf('字幕')>=0||t.indexOf('自动')>=0);}catch(e){return false;}}function __musePlayerMenuOpen(){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var dvs=document.querySelectorAll('div,section,aside');for(var i=0;i<dvs.length;i++){var d=dvs[i];var cs;try{cs=getComputedStyle(d);}catch(e){continue;}if(cs.display==='none'||cs.visibility==='hidden')continue;if(cs.position!=='fixed'&&cs.position!=='absolute')continue;var r=d.getBoundingClientRect();if(r.width<2||r.height<2)continue;if(__musePlayerMenu(d))return true;}return false;}catch(e){return false;}}function __museFlowAbs(el){if(!el||el.nodeType!==1)return false;var ps='';try{ps=getC",
         "omputedStyle(el).position;}catch(e){}return ps==='absolute'&&!__museFixedAnc(el);}function isFixedBottomAd(el)",
         "{if(!__museFbaOrig(el))return false;return !__museKeep(el);}function isFixedBottomBareMedia(el){if(!__museFbmO",
         "rig(el))return false;if(__museFlowAbs(el)||__museInPlayer(el)||inSameHostLink(el))return false;return true;}fu",
@@ -1024,7 +1024,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "se;if(ps==='absolute'&&d<=2)abs=true;n=n.parentElement;d++;}return abs;}function __musePlayerAny(el){if(!el||e",
         "l.nodeType!==1)return false;if(el.tagName==='VIDEO')return true;if(el.querySelector&&el.querySelector('video')",
         ")return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museKeep(el){try{return __museFlowPos(e",
-        "l)||__musePlayerAny(el)||isNavMenu(el)||(typeof __musePlayerMenu==='function'&&__musePlayerMenu(el));}catch(e){return false;}}function isFixedBottomIframe(el){if(!__museO_i",
+        "l)||__musePlayerAny(el)||isNavMenu(el);}catch(e){return false;}}function isFixedBottomIframe(el){if(!__museO_i",
         "sFixedBottomIframe(el))return false;return !__museKeep(el);}function isBottomBar(el){if(!__museO_isBottomBar(e",
         "l))return false;return !__museKeep(el);}function isFloatAd(el){if(!__museO_isFloatAd(el))return false;return !",
         "__museKeep(el);}function isGenericBottomBanner(el){if(!__museO_isGenericBottomBanner(el))return false;return !",
@@ -1063,7 +1063,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "');for(var i=0;i<hs.length;i++){var a=hs[i];if(!a.isConnected)continue;if(inAgeGate(a))continue;var href=a.get",
         "Attribute('href')||'';if(!href)continue;if(foreign(href))a.style.display='none';}}\nfunction noteHide(rule,el){",
         "try{if(el&&el.parentElement)__museShellReg(el.parentElement);}catch(e){}try{if(!window.__museHideLog)window.__",
-        "museHideLog=[];try{if(window.__museDiagNote)window.__museDiagNote(rule,el);}catch(x){}if(window.__museHideLog.length<20){var cn=(el.className&&",
+        "museHideLog=[];if(window.__museHideLog.length<20){var cn=(el.className&&",
         "el.className.baseVal!==undefined)?el.className.baseVal:(el.className||'');window.__museHideLog.push(rule+':'+(",
         "el.tagName||'')+'.'+String(cn).slice(0,30));}}catch(e){}}\n/*push v30 R32-1*/function lfReg(h){h=String(h||'').",
         "toLowerCase().replace(/^www\\./,'');var p=h.split('.');return p.length>2?p.slice(-2).join('.'):h;}function kill",
@@ -1214,7 +1214,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "ry{var ms=document.querySelectorAll('.modal');for(var i=0;i<ms.length;i++){var m=ms[i];if(m.classList.contains",
         "('in')||m.classList.contains('show'))return true;var ds='';try{ds=getComputedStyle(m).display;}catch(e){ds=m.s",
         "tyle.display||'';}if(ds&&ds!=='none')return true;}}catch(e){}return false;}function sspUnlock(){try{if(sspModa",
-        "lOpen())return;if(__musePlayerMenuOpen())return;var bd=document.querySelectorAll('.modal-backdrop');for(var i=0;i<bd.length;i++)kill(bd[i]);var",
+        // 1.8.23：xhamster 上 sspUnlock 不做（与手机版实际行为一致：手机此处抛错被 try 吞掉）。
+        "lOpen())return;if((location.hostname||'').indexOf('xhamster')>=0)return;if(__musePlayerMenuOpen())return;var bd=document.querySelectorAll('.modal-backdrop');for(var i=0;i<bd.length;i++)kill(bd[i]);var",
         " b=document.body;if(b&&!document.querySelector('.dx-drawer--open')){if(b.classList)b.classList.remove('modal-o",
         "pen');if(b.style){b.style.overflow='';b.style.paddingRight='';}}}catch(e){}}function killSspSlots(){sspCss();v",
         "ar n=0,mk=0;var q=[];try{q=document.querySelectorAll('.ssp-layout,[data-ssp-layout-role],[data-ssp-slot-key],.",
@@ -1254,11 +1255,12 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "r2.width>=window.innerWidth*0.4||r2.height>=window.innerHeight*0.5){var w=im.parentElement,hid=false;while(w&&",
         "w!==document.body){var csw=getComputedStyle(w);if(csw.position==='fixed'||csw.position==='absolute'){var rw=w.",
         "getBoundingClientRect();if(rw.width>=window.innerWidth*0.4||rw.height>=window.innerHeight*0.5){w.style.display",
-        "='none';hid=true;}break;}w=w.parentElement;}if(!hid)kill(im);}}}}var dvs=document.querySelectorAll('div');for(",
+        // 1.8.23（Liu 2026-12-03）：xhamster 按手机版实际行为处理——手机版 sweep 到这里就因守卫函数嵌套而中断，后面的覆盖层/底部广告大循环等都不跑；电视这里只对 xhamster 直接返回，其他站保持 1.8.19。
+        "='none';hid=true;}break;}w=w.parentElement;}if(!hid)kill(im);}}}}if((location.hostname||'').indexOf('xhamster')>=0)return;var dvs=document.querySelectorAll('div');for(",
         "var k=0;k<dvs.length;k++){var d=dvs[k];if(!d.isConnected)continue;if(inAgeGate(d))continue;if(inSameHostLink(d",
-        "))continue;if(isContent(d))continue;if(d.querySelector&&d.querySelector('video'))continue;if(__museInPlayer(d)||__musePlayerMenu(d))continue;if(isClickTrap(d)){if(window.__museDiagNote)window.__museDiagNote('isClickTrap',d);k",
-        "ill(d);continue;}if(isChallenge(d))continue;var __mr=isModal(d)?'isModal':(isOpaqueModal(d)?'isOpaqueModal':(isBigOverlay(d)?'isBigOverlay':''));if(__mr){if(window.__museDiagNote)window.__museDiagNote(__mr,d);d.style.display='",
-        "none';}}var all=document.querySelectorAll('div,section,aside,ins,iframe');for(var m=0;m<all.length;m++){var el=",
+        "))continue;if(isContent(d))continue;if(d.querySelector&&d.querySelector('video'))continue;if(__museInPlayer(d)||__musePlayerMenu(d))continue;if(isClickTrap(d)){k",
+        "ill(d);continue;}if(isChallenge(d))continue;if(isModal(d)||isOpaqueModal(d)||isBigOverlay(d))d.style.display='",
+        "none';}var all=document.querySelectorAll('div,section,aside,ins,iframe');for(var m=0;m<all.length;m++){var el=",
         "all[m];if(!el.isConnected)continue;if(inAgeGate(el))continue;if(isChallenge(el))continue;if(inSameHostLink(el)",
         ")continue;if(isContent(el))continue;if(el.querySelector&&el.querySelector('video'))continue;if(__musePlayerMenu(el))continue;var hr=null;if(isA",
         "dIframe(el))hr='isAdIframe';else if(isFixedBottomIframe(el))hr='isFixedBottomIframe';else if(isBottomBar(el))h",
@@ -1273,11 +1275,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "=",
         "links[q];if(!lk.isCon",
         "nected)continue;if(inAgeGate(lk))continue;if(isAdImageLink(lk)||isBottomPornAd(lk)){lk.style.display='none';co",
-        "ntinue;}if(foreign(lk.href)||isAdUrl(lk.href)){var fbr=fixedBottomAdRoot(lk);if(fbr&&!__musePlayerMenu(fbr)){noteHide('isFixedBottomAd",
+        "ntinue;}if(foreign(lk.href)||isAdUrl(lk.href)){var fbr=fixedBottomAdRoot(lk);if(fbr){noteHide('isFixedBottomAd",
         "',fbr);fbr.style.display='none';}}}var cbs=document.querySelectorAll('[class*=\"close\"],[id*=\"close\"]');for(var",
         " n=0;n<cbs.length;n++){var cb=cbs[n];if(!isAdClose((cb.className&&cb.className.baseVal!==undefined?cb.classNam",
         "e.baseVal:cb.className||'')+' '+(cb.id||'')))continue;var slot=cb.closest('div,section,aside,ins');if(slot&&sl",
-        "ot!==document.body&&!slot.querySelector('video')&&!__musePlayerMenu(slot))slot.style.display='none';}hideMixedForeignCards();hideNoidDi",
+        "ot!==document.body&&!slot.querySelector('video'))slot.style.display='none';}hideMixedForeignCards();hideNoidDi",
         "v();hideHeadingPromoLinks();}function isNavMenu(el){if(!el||!el.querySelectorAll)return false;if(el.tagName===",
         "'NAV')return true;if(el.closest){try{var nv=el.closest('nav,[role=\"navigation\"]');if(nv)return true;}catch(e){",
         "}}var as=el.querySelectorAll('a[href]');if(as.length<3)return false;var same=0;for(var i=0;i<as.length;i++){if",
@@ -2284,15 +2286,6 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private WebViewClient webViewClient() {
         return new WebViewClient() {
 
-            // 1.8.21：网页渲染进程崩溃或被系统回收内存杀掉时，安卓默认把整个 App 一起结束（吃瓜页闪退回桌面即此）。
-            // 这里接住：记日志、拆掉已死的 WebView、重开浏览器页载入当前页；返回 true 表示已处理，App 不退。
-            @Override
-            @android.annotation.TargetApi(26)
-            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                handleRenderGone(view, detail, true);
-                return true;
-            }
-
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String host = request.getUrl().getHost();
@@ -2734,14 +2727,6 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                         // 兜底:若 shouldOverrideUrlLoading 未被调用,在这里拦截。
                         handleNewWindowUrl(url, false);
                     }
-
-                    // 1.8.21：临时新窗口 WebView 也要接住渲染进程退出（渲染进程全 App 共用，不接也会带崩 App）；只销毁它自己。
-                    @Override
-                    @android.annotation.TargetApi(26)
-                    public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail detail) {
-                        handleRenderGone(v, detail, false);
-                        return true;
-                    }
                 });
                 WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
                 transport.setWebView(tempWebView);
@@ -2962,90 +2947,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     /** v76：跑 CLEAN_JS 前先把跳转状态（真实站落地与否）告诉页面，供假链接/广告墙规则用。 */
     private void evalCleanJs(WebView view) {
         String flag = "window.__museJumpDone=" + (TextUtils.isEmpty(mJumpHost) ? "true" : "false") + ";";
-        // 1.8.20 诊断版：调试日志开着时先装记录钩子，并给脚本标名 muse-clean.js（调用栈里据此分清是壳子的清理还是站方脚本）。
-        boolean diag = DebugLogStore.isEnabled();
-        view.evaluateJavascript(flag + (diag ? DIAG_JS : "") + CLICK_MARK_JS + CLEAN_JS + (diag ? "\n//# sourceURL=muse-clean.js" : ""), value -> view.setVisibility(View.VISIBLE));
-        if (diag) {
-            view.removeCallbacks(mDiagPoll);
-            view.postDelayed(mDiagPoll, 2000);
-        }
+        view.evaluateJavascript(flag + CLICK_MARK_JS + CLEAN_JS, value -> view.setVisibility(View.VISIBLE));
     }
-
-    /** 1.8.20 诊断版（xhamster 齿轮变灰排查，Liu 2026-12-03）：只记录、不改页面行为——记下清理脚本删/藏了哪些元素（含调用函数名）、
-     * 页面滚动锁变化、xhamster 上的点击与新增浮层，由 mDiagPoll 每 2 秒取出写进调试日志「清理日志」。只在调试日志开启时注入。 */
-    private static final String DIAG_JS = String.join("",
-        "(function(){try{if(window.__museDiag)return;window.__museDiag=1;var T0=Date.now(),Q=[],DROP=0,XH=(location.hos",
-        "tname||'').indexOf('xhamster')>=0;function add(s){Q.push('+'+(Date.now()-T0)+'ms '+s);if(Q.length>300){Q.shift",
-        "();DROP++;}}window.__museDiagTake=function(){var o=Q.splice(0,80);if(DROP){o.unshift('(丢弃'+DROP+'条)');DROP=0;}",
-        "return o;};function who(k){try{var st=String(new Error().stack||'').split('\\n'),o=[];for(var i=k||3;i<st.lengt",
-        "h&&o.length<4;i++){var l=st[i];var m=/at (?:new )?([^ (]+)? ?\\(?(.*?)(?::\\d+:\\d+)?\\)?$/.exec(l.trim());if(!m)c",
-        "ontinue;var src=m[2]||'';var tag=src.indexOf('muse-clean')>=0?'M':(src?'S':'?');o.push((m[1]||'anon')+'@'+tag)",
-        ";}return o.join('<');}catch(e){return '?';}}function mine(w){return w.indexOf('@M')>=0;}function vw(){return M",
-        "ath.max(1,window.innerWidth||1);}function vh(){return Math.max(1,window.innerHeight||1);}function desc(el){try",
-        "{if(!el||el.nodeType!==1)return String(el&&el.nodeName);var cn=el.className;cn=(cn&&cn.baseVal!==undefined)?cn",
-        ".baseVal:(cn||'');var s=String(el.tagName||'').toLowerCase()+(el.id?'#'+String(el.id).slice(0,24):'')+(cn?'.'+",
-        "String(cn).trim().replace(/\\s+/g,'.').slice(0,48):'');var t=String(el.textContent||'').replace(/\\s+/g,' ').tri",
-        "m().slice(0,30);var cs=null;try{cs=getComputedStyle(el);}catch(x){}var r=null;try{r=el.getBoundingClientRect()",
-        ";}catch(x){}var p='';if(cs)p=' pos='+cs.position+' z='+cs.zIndex+' disp='+cs.display;if(r)p+=' sz='+Math.round",
-        "(r.width*100/vw())+'%x'+Math.round(r.height*100/vh())+'% at='+Math.round(r.left*100/vw())+','+Math.round(r.top",
-        "*100/vh());return s+(t?' \"'+t+'\"':'')+p;}catch(e){return '?';}}function big(el){try{var cs=getComputedStyle(el",
-        ");if(cs.position==='fixed'||cs.position==='absolute'||cs.position==='sticky')return true;var r=el.getBoundingC",
-        "lientRect();return r.width*r.height>=0.05*vw()*vh();}catch(e){return false;}}function menuish(el){try{var t=el",
-        ".textContent||'';return t.indexOf('画质')>=0||t.indexOf('字幕')>=0||t.indexOf('Quality')>=0;}catch(e){return false",
-        ";}}function want(el,w){if(!el||el.nodeType!==1)return false;if(mine(w))return true;if(!XH)return false;return ",
-        "big(el)||menuish(el);}window.__museDiagNote=function(rule,el){try{add('规则 '+rule+' → '+desc(el));}catch(e){}};",
-        "var EP=Element.prototype,NP=Node.prototype;var oRm=EP.remove;if(oRm)EP.remove=function(){try{if(this.isConnect",
-        "ed){var w=who();if(want(this,w))add('删除 '+desc(this)+' 由 '+w);}}catch(e){}return oRm.apply(this,arguments);};v",
-        "ar oRc=NP.removeChild;NP.removeChild=function(c){try{if(c&&c.isConnected){var w=who();if(want(c,w))add('删除子 '+",
-        "desc(c)+' 由 '+w);}}catch(e){}return oRc.apply(this,arguments);};var oRp=NP.replaceChild;NP.replaceChild=functi",
-        "on(n,c){try{if(c&&c.isConnected){var w=who();if(want(c,w))add('替换 '+desc(c)+' 由 '+w);}}catch(e){}return oRp.ap",
-        "ply(this,arguments);};var owner=new WeakMap();var sd=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'st",
-        "yle');if(sd&&sd.get){Object.defineProperty(HTMLElement.prototype,'style',{configurable:true,enumerable:sd.enum",
-        "erable,get:function(){var s=sd.get.call(this);try{owner.set(s,this);}catch(e){}return s;},set:sd.set?function(",
-        "v){return sd.set.call(this,v);}:undefined});}function hid(prop,val){prop=String(prop||'').toLowerCase();val=St",
-        "ring(val||'').toLowerCase();return (prop==='display'&&val.indexOf('none')>=0)||(prop==='visibility'&&val.index",
-        "Of('hidden')>=0)||(prop==='opacity'&&/^0(\\.0*)?$/.test(val.trim()));}function onHide(st,prop,val){try{var el=o",
-        "wner.get(st);if(!el||!el.isConnected)return;var w=who(4);if(want(el,w))add('隐藏 '+prop+'='+val+' '+desc(el)+' 由",
-        " '+w);}catch(e){}}var CP=CSSStyleDeclaration.prototype;var oSp=CP.setProperty;CP.setProperty=function(p,v){if(",
-        "hid(p,v))onHide(this,p,v);return oSp.apply(this,arguments);};var lastLock='';function lock(){try{var h=documen",
-        "t.documentElement,b=document.body;if(!h||!b)return;var a=getComputedStyle(h),c=getComputedStyle(b);var s='html",
-        "='+a.overflowY+'/'+a.position+' body='+c.overflowY+'/'+c.position+' bodyCls='+String(b.className||'').slice(0,",
-        "40);if(s!==lastLock){lastLock=s;add('滚动 '+s);}}catch(e){}}if(window.MutationObserver){var lo=new MutationObser",
-        "ver(lock);var hookLo=function(){try{lo.observe(document.documentElement,{attributes:true,attributeFilter:['sty",
-        "le','class']});if(document.body)lo.observe(document.body,{attributes:true,attributeFilter:['style','class']});",
-        "lock();}catch(e){}};if(document.body)hookLo();else document.addEventListener('DOMContentLoaded',hookLo);if(XH)",
-        "{var so=new MutationObserver(function(ms){try{for(var i=0;i<ms.length;i++){var m=ms[i],el=m.target;if(el.nodeT",
-        "ype!==1||el===document.body||el===document.documentElement)continue;var ov=String(m.oldValue||'');var nv=Strin",
-        "g(el.getAttribute('style')||'');var was=/display\\s*:\\s*none|visibility\\s*:\\s*hidden/i.test(ov),now=/display\\s*",
-        ":\\s*none|visibility\\s*:\\s*hidden/i.test(nv);if(now&&!was){var sv=nv;add('隐藏(样式) '+desc(el)+' style='+sv.slice(",
-        "0,60));}}}catch(e){}});try{so.observe(document.documentElement,{attributes:true,attributeFilter:['style'],attr",
-        "ibuteOldValue:true,subtree:true});}catch(e){}var ao=new MutationObserver(function(ms){try{for(var i=0;i<ms.len",
-        "gth;i++){var ns=ms[i].addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(n.nodeType!==1)continue;if(big(n)",
-        "||menuish(n))add('新增 '+desc(n));}}}catch(e){}});try{ao.observe(document.documentElement,{childList:true,subtre",
-        "e:true});}catch(e){}}}if(XH){var ck=function(e){try{var t=e.target;var p=t;var path=[];for(var i=0;p&&p.nodeTy",
-        "pe===1&&i<3;i++){path.push(String(p.tagName||'').toLowerCase()+(p.className&&p.className.baseVal===undefined&&",
-        "p.className?'.'+String(p.className).trim().split(/\\s+/)[0]:''));p=p.parentElement;}add('点击 '+e.type+(e.isTrust",
-        "ed?'':'(合成)')+' '+path.join('<')+' x='+Math.round(e.clientX*100/vw())+'% y='+Math.round(e.clientY*100/vh())+'%",
-        "');}catch(x){}};window.addEventListener('click',ck,true);}add('诊断启动 '+location.hostname+location.pathname.slic",
-        "e(0,40)+' vw='+vw()+' vh='+vh());}catch(e){}})();");
-
-    /** 1.8.20 诊断版：每 2 秒把页面里攒下的清理记录取出写进调试日志；日志关了或页面销毁就停。 */
-    private final Runnable mDiagPoll = new Runnable() {
-        @Override
-        public void run() {
-            if (mBinding == null || mBinding.web == null || isFinishing() || !DebugLogStore.isEnabled()) return;
-            WebView w = mBinding.web;
-            w.evaluateJavascript("(function(){try{return window.__museDiagTake?window.__museDiagTake():[];}catch(e){return [];}})()", v -> {
-                try {
-                    if (v == null || !v.startsWith("[")) return;
-                    JSONArray a = new JSONArray(v);
-                    for (int i = 0; i < a.length(); i++) DebugLogStore.add(LogCategory.AD, "WebPlay", "清理日志 " + a.optString(i), false);
-                } catch (Exception ignored) {
-                }
-            });
-            w.postDelayed(this, 2000);
-        }
-    };
 
     /** push v23 P2'：点按意图记录脚本——window 捕获阶段（早于站方在 document 上的捕获监听、早于广告脚本的 window.open）
      * 记下真实点按（isTrusted）所点的本站 <a> 地址交给 Java；href 为空/# 锚点/javascript:/指向本页的，按「非链接点按」记空。
@@ -4942,87 +4845,10 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         else finish();
     }
 
-    // ===== 1.8.21：渲染进程退出处理 =====
-    // 60 秒内第 3 次退出就不再自动重开（防止崩溃循环），只关网页回 App，App 本身不退。
-    private static final long[] sRenderGoneTimes = new long[3];
-    private static int sRenderGoneIdx = 0;
-    private boolean mRenderGone = false;
-
-    @android.annotation.TargetApi(26)
-    private void handleRenderGone(WebView view, android.webkit.RenderProcessGoneDetail detail, boolean mainClient) {
-        boolean crash = false;
-        int prio = -1;
-        try {
-            if (detail != null) {
-                crash = detail.didCrash();
-                prio = detail.rendererPriorityAtExit();
-            }
-        } catch (Throwable ignored) {
-        }
-        String mem = "";
-        try {
-            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-            if (am != null) {
-                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
-                am.getMemoryInfo(mi);
-                mem = " 可用内存=" + (mi.availMem >> 20) + "MB 低内存=" + mi.lowMemory + " 阈值=" + (mi.threshold >> 20) + "MB";
-            }
-        } catch (Throwable ignored) {
-        }
-        boolean isMain = mainClient && mBinding != null && view == mBinding.web;
-        String url = mPushPageUrl;
-        if (TextUtils.isEmpty(url) && getIntent() != null) url = getIntent().getStringExtra("url");
-        try {
-            DebugLogStore.add(LogCategory.RUN, "WebPlay", "渲染进程退出 didCrash=" + crash + " priority=" + prio
-                    + (crash ? "（渲染崩溃）" : "（被系统回收）") + " 主页面=" + isMain + mem + " url=" + url, true);
-        } catch (Throwable ignored) {
-        }
-        // 已死的 WebView 不能再用：移出界面并销毁（之后对它的调用都是空操作，不会崩）。
-        try {
-            if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) view.getParent()).removeView(view);
-        } catch (Throwable ignored) {
-        }
-        try {
-            view.destroy();
-        } catch (Throwable ignored) {
-        }
-        if (!isMain || mRenderGone) return;
-        mRenderGone = true;
-        long now = SystemClock.elapsedRealtime();
-        sRenderGoneTimes[sRenderGoneIdx % sRenderGoneTimes.length] = now;
-        sRenderGoneIdx++;
-        int recent = 0;
-        for (long t : sRenderGoneTimes) if (t > 0 && now - t <= 60000) recent++;
-        if (isFinishing()) return;
-        if (recent >= 3) {
-            try {
-                DebugLogStore.add(LogCategory.RUN, "WebPlay", "渲染进程 60 秒内退出 " + recent + " 次，停止自动重载，关闭网页", true);
-            } catch (Throwable ignored) {
-            }
-            Notify.show("网页渲染进程多次崩溃，已停止自动重载");
-            finish();
-            return;
-        }
-        // 用同一入口参数重开浏览器页（新 WebView），载入出事时的当前页。
-        Notify.show("网页渲染进程退出，正在重新载入");
-        try {
-            Intent it = new Intent(getIntent());
-            if (UrlUtil.isWebUrl(url)) it.putExtra("url", url);
-            startActivity(it);
-            overridePendingTransition(0, 0);
-        } catch (Throwable e) {
-            try {
-                DebugLogStore.add(LogCategory.RUN, "WebPlay", "渲染进程退出后重开网页失败 " + e, true);
-            } catch (Throwable ignored) {
-            }
-        }
-        finish();
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
-        if (!mRenderGone) mBinding.web.onResume();
+        mBinding.web.onResume();
     }
 
     // 2026-11-30 批3-2：页面不可见（onStop）时暂停页内正在播的 video/audio（主框 + 可访问的同源子框）。
@@ -5030,7 +4856,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private static final String PAUSE_MEDIA_JS = "(function(){var n=0;function p(d){try{var ms=d.querySelectorAll('video,audio');for(var i=0;i<ms.length;i++){var m=ms[i];if(!m.paused){try{m.pause();n++;}catch(e){}}}var fs=d.querySelectorAll('iframe,frame');for(var j=0;j<fs.length;j++){var cd=null;try{cd=fs[j].contentDocument;}catch(e){}if(cd)p(cd);}}catch(e){}}p(document);return n;})()";
 
     private void pauseWebMediaOnHide() {
-        if (mBinding == null || mBinding.web == null || mRenderGone) return;
+        if (mBinding == null || mBinding.web == null) return;
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode()) return;
         try {
             mBinding.web.evaluateJavascript(PAUSE_MEDIA_JS, null);
@@ -5046,7 +4872,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     @Override
     protected void onPause() {
-        if (!mRenderGone) mBinding.web.onPause();
+        mBinding.web.onPause();
         super.onPause();
     }
 
@@ -5059,8 +4885,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mPushPreloadPoll = null;
         if (sLiveBrowser != null && sLiveBrowser.get() == this) sLiveBrowser = null;
         cancelPushProbeRetry();
-        if (mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mDiagPoll);
-        if (mBinding != null && !mRenderGone) {
+        if (mBinding != null) {
             mBinding.web.loadUrl("about:blank");
             mBinding.web.destroy();
         }
