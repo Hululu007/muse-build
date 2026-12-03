@@ -2368,6 +2368,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 if (isPopunderPath(request.getUrl().getPath())) {
                     return true;
                 }
+                // 2026-12-03 hsck：广告点击链接（/a?akey=&wkey=&aid=&wid=）主框跳转一律不放行。
+                if (isAdClickUrl(request.getUrl().toString())) {
+                    logAdJump("主框", request.getUrl().toString());
+                    return true;
+                }
                 // push v23 P2'：点按劫持守卫（放在 v61/v74 之前，只会多拦）——用户点的是本站 <a>，去向却是外站
                 // （广告脚本在同一次点击里改走 location.href）→ 拦；服务器 301/302（isRedirect）与 v92 中转豁免；
                 // 点外站链接/按钮/没点按一律不介入（发布页、防丢页自动跳不受影响）。拦下后打开用户实际点的本站链接。
@@ -2802,6 +2807,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private boolean isAdLoaderUrl(String url) {
         if (TextUtils.isEmpty(url)) return false;
         String u = url.toLowerCase(Locale.US);
+        // 2026-12-03 hsck 底部约炮大横幅/顶部横幅：站内混淆加载器（/nnn2/188.js 这类，window.idia）按「日期+时段」算 sha256 生成随机 .com 域名，
+        // 每 6 小时一换，名单永远追不上；但脚本地址的形态是加载器写死的骨架：/<13 位毫秒时间>.<活动 id>.<数字位>.<随机后缀>?rid=<同一个时间>。
+        // 按这个形态拦（与尺寸、屏幕、域名都无关）；rid 必须等于路径里的时间，正常站不会长这样。
+        if (DGA_AD_LOADER.matcher(url).matches()) return true;
+        if (isAdClickUrl(url)) return true;
         if (u.contains("douytmvbf")) return true; // v3 PLMM 底飘：d.douytmvbf.site 是底条广告脚本加载器（见 jump1_reinvest/report.md §2.2）；域名固定、后缀随机，按子串拦。
         // v94 按活动根除：域名/端口/活动编号全在轮换（8265→8210→1244），但路径模板 /cc|/d|/sc/<活动编号> 是活动的骨架——
         // 换了它等于重写加载器和服务器。路径是 /cc|/d|/sc/<数字> 且端口不是 80/443 就拦，下个活动换什么域名、端口、编号都不用再出包；
@@ -3237,6 +3247,19 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         return false;
     }
 
+    /** 2026-12-03 hsck：随机域名广告加载器脚本地址形态 https://<9-10 位小写字母数字>.com/<时间>.<id>.<数字>.<后缀>?rid=<同一时间>。 */
+    private static final Pattern DGA_AD_LOADER = Pattern.compile("^https?://[a-z0-9]{8,12}\\.com/(\\d{12,14})\\.[A-Za-z0-9]{16,32}\\.\\d{1,6}\\.[a-z]{2,5}\\?rid=\\1$", Pattern.CASE_INSENSITIVE);
+    /** 2026-12-03 hsck：同一广告网络的点击链接 /a?akey=…&wkey=…&aid=…&wid=…（域名同样随机轮换），按路径+四个参数同时出现认，不看域名。 */
+    private static boolean isAdClickUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            if (!"/a".equals(uri.getPath())) return false;
+            return uri.getQueryParameter("akey") != null && uri.getQueryParameter("wkey") != null && uri.getQueryParameter("aid") != null && uri.getQueryParameter("wid") != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
     // 骚火（v7 net）：广告加载器域名按日轮换 cdnjs.<数字>.xyz（如 cdnjs.086123.xyz），名单列不进；按形态认。
     private static final Pattern CDNJS_ROTATING_AD = Pattern.compile("^cdnjs\\.\\d+\\.xyz$", Pattern.CASE_INSENSITIVE);
 
