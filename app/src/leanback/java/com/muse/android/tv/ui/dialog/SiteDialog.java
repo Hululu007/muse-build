@@ -407,9 +407,15 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
             setupList(list);
         }
         filterAdapter.filter(filterWord);
-        if (filterRecycler.getVisibility() != View.VISIBLE) {
+        // Liu 2026-12-03 报：首次输入关键字时，新建的临时列表默认就是 VISIBLE，原来只判断「临时列表不可见才切换」，
+        // 共享网格于是没被藏起来——两个列表各占一半宽度并排（源名被截断、结果挤到右边四列、遥控器焦点走不进去）。
+        // 改为按两边实际状态切换：共享网格藏起、筛选列表显示，结果按原样 4 列铺满整个列表区。
+        if (recycler.getVisibility() != View.GONE || filterRecycler.getVisibility() != View.VISIBLE) {
+            boolean focus = recycler.hasFocus();
             recycler.setVisibility(View.GONE);
             filterRecycler.setVisibility(View.VISIBLE);
+            // 焦点原在共享网格里（被藏起后会丢）：交给筛选结果第一格；在关键字框里则留在框里，按下键进结果。
+            if (focus) filterRecycler.post(() -> focusPosition(0));
         }
     }
 
