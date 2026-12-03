@@ -973,7 +973,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "hile(n&&p<6){if(/agedisclaimer|age[-_]?verif|age[-_]?verification|age[-_]?gate|age[-_]?check|over18|under18|ag",
         // 同步 main 89dd89e（2026-12-03）：kill() 遇到页顶在流占位容器（如 P 站 .bottomNav，padding-top:60px 给绝对定位头部让位）只清空子元素、保留容器，避免内容上移被置顶标签条压住播放器上部。
         "e[-_]?confirm/.test(ageIdc(n)))return true;n=n.parentElement;p++;}return false;}function __museSpacer(el){try{if(!el||el.nodeType!==1||el===document.body||el===document.documentElement)return false;var cs=getComputedStyle(el);if(cs.position!=='static'&&cs.position!=='relative')return false;if((parseFloat(cs.paddingTop)||0)<24)return false;if(el.querySelector('video,iframe'))return false;var r=el.getBoundingClientRect();return r.top+(window.scrollY||0)<8&&r.width>=window.innerWidth*0.9;}catch(e){return false;}}function __museEmptySpacer(el){try{while(el.firstChild)el.removeChild(el.firstChild);el.setAttribute('data-muse-spacer','1');}catch(e){}}function kill(el){if(el&&el.pa",
-        "rentNode){if(__museSpacer(el)){__museEmptySpacer(el);return;}var __museKp=el.parentNode;el.parentNode.removeChild(el);__museShellReg(__museKp);}}function __museS",
+        "rentNode){if(typeof __musePlayerMenu==='function'&&__musePlayerMenu(el))return;if(__museSpacer(el)){__museEmptySpacer(el);return;}var __museKp=el.parentNode;el.parentNode.removeChild(el);__museShellReg(__museKp);}}function __museS",
         "hellReg(n){try{if(!n||n.nodeType!==1||!n.isConnected)return;var f=fixedAnc(n);if(!f)return;var L=window.__muse",
         "ShellCand||(window.__museShellCand=[]);if(L.indexOf(f)<0&&L.length<300)L.push(f);}catch(e){}}function __museCl",
         "oseTxt(t){return t==='×'||t==='✕'||t==='✖'||t==='X'||t==='x'||t==='关闭'||t==='close'||t==='Close';}function __m",
@@ -1014,7 +1014,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "!el.querySelector)return false;if(el.tagName==='VIDEO'?el.hasAttribute('controls'):!!el.querySelector('video[c",
         "ontrols]'))return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museInPlayer(el){var n=el,d=0",
         ";while(n&&n!==document.body&&n!==document.documentElement&&d<8){if(__musePlayerBox(n))return true;n=n.parentEl",
-        "ement;d++;}return false;}function __musePlayerMenu(el){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var t=el.textContent||'';return t.indexOf('画质')>=0&&(t.indexOf('速度')>=0||t.indexOf('字幕')>=0||t.indexOf('自动')>=0);}catch(e){return false;}}function __musePlayerMenuOpen(){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var dvs=document.querySelectorAll('div,section,aside');for(var i=0;i<dvs.length;i++){var d=dvs[i];var cs;try{cs=getComputedStyle(d);}catch(e){continue;}if(cs.display==='none'||cs.visibility==='hidden')continue;if(cs.position!=='fixed'&&cs.position!=='absolute')continue;var r=d.getBoundingClientRect();if(r.width<2||r.height<2)continue;if(__musePlayerMenu(d))return true;}return false;}catch(e){return false;}}function __museFlowAbs(el){if(!el||el.nodeType!==1)return false;var ps='';try{ps=getC",
+        "ement;d++;}return false;}function __museMenuTxt(n){var t=n.textContent||'';return t.indexOf('画质')>=0&&(t.indexOf('速度')>=0||t.indexOf('字幕')>=0||t.indexOf('自动')>=0);}function __museMenuRoots(){var now=Date.now();var c=window.__museMenuRC;if(c&&now-c.t<400)return c.r;var r=[];try{var x=document.evaluate('//text()[contains(.,\\x27画质\\x27)]',document.body||document.documentElement,null,7,null);for(var i=0;i<x.snapshotLength&&i<30;i++){var n=x.snapshotItem(i).parentElement,best=null,d=0;while(n&&n!==document.body&&n!==document.documentElement&&d<12){if(n.querySelector('video,iframe'))break;if(n.querySelectorAll('a[href]').length>5)break;if(__museMenuTxt(n)){var ps='';try{ps=getComputedStyle(n).position;}catch(e){}if(ps==='fixed'||ps==='absolute')best=n;}n=n.parentElement;d++;}if(best&&r.indexOf(best)<0)r.push(best);}}catch(e){}window.__museMenuRC={t:now,r:r};return r;}function __musePlayerMenu(el){try{if((location.hostname||'').indexOf('xhamster')<0)return false;if(!el||el.nodeType!==1)return false;var r=__museMenuRoots();for(var i=0;i<r.length;i++){if(r[i]===el||r[i].contains(el))return true;}var p=el.parentElement;if(r.length&&p&&p!==document.body&&p!==document.documentElement&&!(el.textContent||'').trim()){for(var j=0;j<r.length;j++){if(p.contains(r[j]))return true;}}if(el.querySelector&&el.querySelector('video,iframe'))return false;return __museMenuTxt(el);}catch(e){return false;}}function __musePlayerMenuOpen(){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var dvs=document.querySelectorAll('div,section,aside');for(var i=0;i<dvs.length;i++){var d=dvs[i];var cs;try{cs=getComputedStyle(d);}catch(e){continue;}if(cs.display==='none'||cs.visibility==='hidden')continue;if(cs.position!=='fixed'&&cs.position!=='absolute')continue;var r=d.getBoundingClientRect();if(r.width<2||r.height<2)continue;if(__musePlayerMenu(d))return true;}return false;}catch(e){return false;}}function __museFlowAbs(el){if(!el||el.nodeType!==1)return false;var ps='';try{ps=getC",
         "omputedStyle(el).position;}catch(e){}return ps==='absolute'&&!__museFixedAnc(el);}function isFixedBottomAd(el)",
         "{if(!__museFbaOrig(el))return false;return !__museKeep(el);}function isFixedBottomBareMedia(el){if(!__museFbmO",
         "rig(el))return false;if(__museFlowAbs(el)||__museInPlayer(el)||inSameHostLink(el))return false;return true;}fu",
@@ -1024,7 +1024,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "se;if(ps==='absolute'&&d<=2)abs=true;n=n.parentElement;d++;}return abs;}function __musePlayerAny(el){if(!el||e",
         "l.nodeType!==1)return false;if(el.tagName==='VIDEO')return true;if(el.querySelector&&el.querySelector('video')",
         ")return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museKeep(el){try{return __museFlowPos(e",
-        "l)||__musePlayerAny(el)||isNavMenu(el);}catch(e){return false;}}function isFixedBottomIframe(el){if(!__museO_i",
+        "l)||__musePlayerAny(el)||isNavMenu(el)||(typeof __musePlayerMenu==='function'&&__musePlayerMenu(el));}catch(e){return false;}}function isFixedBottomIframe(el){if(!__museO_i",
         "sFixedBottomIframe(el))return false;return !__museKeep(el);}function isBottomBar(el){if(!__museO_isBottomBar(e",
         "l))return false;return !__museKeep(el);}function isFloatAd(el){if(!__museO_isFloatAd(el))return false;return !",
         "__museKeep(el);}function isGenericBottomBanner(el){if(!__museO_isGenericBottomBanner(el))return false;return !",
@@ -1273,11 +1273,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "=",
         "links[q];if(!lk.isCon",
         "nected)continue;if(inAgeGate(lk))continue;if(isAdImageLink(lk)||isBottomPornAd(lk)){lk.style.display='none';co",
-        "ntinue;}if(foreign(lk.href)||isAdUrl(lk.href)){var fbr=fixedBottomAdRoot(lk);if(fbr){noteHide('isFixedBottomAd",
+        "ntinue;}if(foreign(lk.href)||isAdUrl(lk.href)){var fbr=fixedBottomAdRoot(lk);if(fbr&&!__musePlayerMenu(fbr)){noteHide('isFixedBottomAd",
         "',fbr);fbr.style.display='none';}}}var cbs=document.querySelectorAll('[class*=\"close\"],[id*=\"close\"]');for(var",
         " n=0;n<cbs.length;n++){var cb=cbs[n];if(!isAdClose((cb.className&&cb.className.baseVal!==undefined?cb.classNam",
         "e.baseVal:cb.className||'')+' '+(cb.id||'')))continue;var slot=cb.closest('div,section,aside,ins');if(slot&&sl",
-        "ot!==document.body&&!slot.querySelector('video'))slot.style.display='none';}hideMixedForeignCards();hideNoidDi",
+        "ot!==document.body&&!slot.querySelector('video')&&!__musePlayerMenu(slot))slot.style.display='none';}hideMixedForeignCards();hideNoidDi",
         "v();hideHeadingPromoLinks();}function isNavMenu(el){if(!el||!el.querySelectorAll)return false;if(el.tagName===",
         "'NAV')return true;if(el.closest){try{var nv=el.closest('nav,[role=\"navigation\"]');if(nv)return true;}catch(e){",
         "}}var as=el.querySelectorAll('a[href]');if(as.length<3)return false;var same=0;for(var i=0;i<as.length;i++){if",
@@ -2284,6 +2284,15 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private WebViewClient webViewClient() {
         return new WebViewClient() {
 
+            // 1.8.21：网页渲染进程崩溃或被系统回收内存杀掉时，安卓默认把整个 App 一起结束（吃瓜页闪退回桌面即此）。
+            // 这里接住：记日志、拆掉已死的 WebView、重开浏览器页载入当前页；返回 true 表示已处理，App 不退。
+            @Override
+            @android.annotation.TargetApi(26)
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                handleRenderGone(view, detail, true);
+                return true;
+            }
+
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String host = request.getUrl().getHost();
@@ -2724,6 +2733,14 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     public void onPageStarted(WebView v, String url, Bitmap favicon) {
                         // 兜底:若 shouldOverrideUrlLoading 未被调用,在这里拦截。
                         handleNewWindowUrl(url, false);
+                    }
+
+                    // 1.8.21：临时新窗口 WebView 也要接住渲染进程退出（渲染进程全 App 共用，不接也会带崩 App）；只销毁它自己。
+                    @Override
+                    @android.annotation.TargetApi(26)
+                    public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail detail) {
+                        handleRenderGone(v, detail, false);
+                        return true;
                     }
                 });
                 WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
@@ -4925,10 +4942,87 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         else finish();
     }
 
+    // ===== 1.8.21：渲染进程退出处理 =====
+    // 60 秒内第 3 次退出就不再自动重开（防止崩溃循环），只关网页回 App，App 本身不退。
+    private static final long[] sRenderGoneTimes = new long[3];
+    private static int sRenderGoneIdx = 0;
+    private boolean mRenderGone = false;
+
+    @android.annotation.TargetApi(26)
+    private void handleRenderGone(WebView view, android.webkit.RenderProcessGoneDetail detail, boolean mainClient) {
+        boolean crash = false;
+        int prio = -1;
+        try {
+            if (detail != null) {
+                crash = detail.didCrash();
+                prio = detail.rendererPriorityAtExit();
+            }
+        } catch (Throwable ignored) {
+        }
+        String mem = "";
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                mem = " 可用内存=" + (mi.availMem >> 20) + "MB 低内存=" + mi.lowMemory + " 阈值=" + (mi.threshold >> 20) + "MB";
+            }
+        } catch (Throwable ignored) {
+        }
+        boolean isMain = mainClient && mBinding != null && view == mBinding.web;
+        String url = mPushPageUrl;
+        if (TextUtils.isEmpty(url) && getIntent() != null) url = getIntent().getStringExtra("url");
+        try {
+            DebugLogStore.add(LogCategory.RUN, "WebPlay", "渲染进程退出 didCrash=" + crash + " priority=" + prio
+                    + (crash ? "（渲染崩溃）" : "（被系统回收）") + " 主页面=" + isMain + mem + " url=" + url, true);
+        } catch (Throwable ignored) {
+        }
+        // 已死的 WebView 不能再用：移出界面并销毁（之后对它的调用都是空操作，不会崩）。
+        try {
+            if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) view.getParent()).removeView(view);
+        } catch (Throwable ignored) {
+        }
+        try {
+            view.destroy();
+        } catch (Throwable ignored) {
+        }
+        if (!isMain || mRenderGone) return;
+        mRenderGone = true;
+        long now = SystemClock.elapsedRealtime();
+        sRenderGoneTimes[sRenderGoneIdx % sRenderGoneTimes.length] = now;
+        sRenderGoneIdx++;
+        int recent = 0;
+        for (long t : sRenderGoneTimes) if (t > 0 && now - t <= 60000) recent++;
+        if (isFinishing()) return;
+        if (recent >= 3) {
+            try {
+                DebugLogStore.add(LogCategory.RUN, "WebPlay", "渲染进程 60 秒内退出 " + recent + " 次，停止自动重载，关闭网页", true);
+            } catch (Throwable ignored) {
+            }
+            Notify.show("网页渲染进程多次崩溃，已停止自动重载");
+            finish();
+            return;
+        }
+        // 用同一入口参数重开浏览器页（新 WebView），载入出事时的当前页。
+        Notify.show("网页渲染进程退出，正在重新载入");
+        try {
+            Intent it = new Intent(getIntent());
+            if (UrlUtil.isWebUrl(url)) it.putExtra("url", url);
+            startActivity(it);
+            overridePendingTransition(0, 0);
+        } catch (Throwable e) {
+            try {
+                DebugLogStore.add(LogCategory.RUN, "WebPlay", "渲染进程退出后重开网页失败 " + e, true);
+            } catch (Throwable ignored) {
+            }
+        }
+        finish();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
-        mBinding.web.onResume();
+        if (!mRenderGone) mBinding.web.onResume();
     }
 
     // 2026-11-30 批3-2：页面不可见（onStop）时暂停页内正在播的 video/audio（主框 + 可访问的同源子框）。
@@ -4936,7 +5030,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private static final String PAUSE_MEDIA_JS = "(function(){var n=0;function p(d){try{var ms=d.querySelectorAll('video,audio');for(var i=0;i<ms.length;i++){var m=ms[i];if(!m.paused){try{m.pause();n++;}catch(e){}}}var fs=d.querySelectorAll('iframe,frame');for(var j=0;j<fs.length;j++){var cd=null;try{cd=fs[j].contentDocument;}catch(e){}if(cd)p(cd);}}catch(e){}}p(document);return n;})()";
 
     private void pauseWebMediaOnHide() {
-        if (mBinding == null || mBinding.web == null) return;
+        if (mBinding == null || mBinding.web == null || mRenderGone) return;
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode()) return;
         try {
             mBinding.web.evaluateJavascript(PAUSE_MEDIA_JS, null);
@@ -4952,7 +5046,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     @Override
     protected void onPause() {
-        mBinding.web.onPause();
+        if (!mRenderGone) mBinding.web.onPause();
         super.onPause();
     }
 
@@ -4966,7 +5060,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         if (sLiveBrowser != null && sLiveBrowser.get() == this) sLiveBrowser = null;
         cancelPushProbeRetry();
         if (mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mDiagPoll);
-        if (mBinding != null) {
+        if (mBinding != null && !mRenderGone) {
             mBinding.web.loadUrl("about:blank");
             mBinding.web.destroy();
         }
