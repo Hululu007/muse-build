@@ -919,13 +919,21 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 cursor++;
             }
         }
+        // 推送图文：只带正文章进阅读器、不关本页——推送没有可回源的站点，阅读器里切到视频/图集话
+        // 会按推送 id 强播（丢线路表）；返回即回到本页的全集表，由本页选集分发。
+        boolean push = SiteApi.PUSH.equals(getKey());
+        if (push) {
+            chapters.clear();
+            chapters.add("$" + url);
+            position = 0;
+        }
         if (chapters.isEmpty()) chapters.add("$" + url);
         Flag selected = mFlagAdapter == null || mFlagAdapter.isEmpty() ? null : mFlagAdapter.get(mFlagAdapter.getPosition());
         String flag = selected == null ? "" : selected.getFlag();
         Site site = getSite();
         NovelReaderActivity.start(this, getName(), getKey(), flag, chapters, position,
                 getHistoryKey(), getName(), getPic(), site == null ? "" : site.getName());
-        finish();
+        if (!push) finish();
     }
 
     /**
@@ -945,7 +953,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 ids.add(item == null ? "" : item.getUrl());
             }
         }
-        ImageActivity.startForResult(this, title, picsUrl, result.getHeader(), names, ids, position, getKey(), getId(), getName(), getPic());
+        // 推送图文：结果头为空时用推送带来的 playHeaders（UA/Referer=原网页），图床防盗链要用。
+        Map<String, String> header = result.getHeader();
+        if (SiteApi.PUSH.equals(getKey()) && (header == null || header.isEmpty())) header = headersFromJson(getIntent().getStringExtra("playHeaders"));
+        ImageActivity.startForResult(this, title, picsUrl, header, names, ids, position, getKey(), getId(), getName(), getPic());
     }
 
     /**
@@ -2136,6 +2147,15 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         return 0;
     }
 
+    /** 推送图文：嗅流挂首集时跳过前置的正文/图集集（它们自带内容地址），全是图文集时退回首集。 */
+    private static int firstVideoIndex(List<Episode> list) {
+        for (int i = 0; i < list.size(); i++) {
+            String u = list.get(i).getUrl();
+            if (u == null || (!u.startsWith("pics://") && !u.startsWith("novel://"))) return i;
+        }
+        return 0;
+    }
+
     private int applyBrowserLines(Vod vod, String episodeName) {
         mBrowserLinesApplied = false;
         String json = browserLinesJson();
@@ -2193,6 +2213,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                     String name = ep.optString("name");
                     String url = ep.optString("url");
                     if (name.isEmpty() || url.isEmpty()) continue;
+                    // 推送图文（漫画/吃瓜三态）：正文/图集集自带内容地址（novel:// / pics://），原样当集地址，
+                    // 不记 pageUrl、不走 HTTP/浏览器解析；cur 标的图文集（纯图文推送）即当前集。
+                    String feedUrl = ep.optInt("feed", 0) == 1 ? url : "";
+                    if (feedUrl.startsWith("pics://") || feedUrl.startsWith("novel://")) {
+                        if (oi == 0 && !streamPlaced && ep.optInt("cur", 0) == 1) {
+                            lineCurrentIndex = list.size();
+                            streamPlaced = true;
+                        }
+                        list.add(Episode.create(name, feedUrl));
+                        continue;
+                    }
                     boolean isCurrent = oi == 0 && !streamPlaced && (ep.optInt("cur", 0) == 1
                             || (episodeName != null && !episodeName.isEmpty() && episodeNumber(episodeName) >= 0 && episodeNumber(episodeName) == episodeNumber(name)));
                     if (isCurrent) {
@@ -2218,7 +2249,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 // 注：isCurrent 只在 oi==0 置位，lineCurrentIndex<0 且 streamPlaced 为假时，
                 // 此处恰好只触发一次（oi==0 无当前集时落在当前线首集；oi==0 的表为空时落在下一条有集的线首集）。
                 if (lineCurrentIndex < 0 && !streamPlaced) {
-                    list.get(0).setUrl(stream);
+                    list.get(firstVideoIndex(list)).setUrl(stream);
                     streamPlaced = true;
                 }
                 flagObj.getEpisodes().clear();
@@ -3493,7 +3524,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 // 与 VesperTV 源码同构（#63 恢复原设计，REQUEST_IMAGE 即源码的 1001）：
                 // 图片页未选话返回即结束本页——详情页对图片集是自动播放的，
                 // 保留详情页会让返回落到自动起播状态、退不回详情页浏览。
-                finish();
+                // 推送图文例外：本页是推送的全集表（正文/图集/视频），返回留在本页选别的集。
+                if (!SiteApi.PUSH.equals(getKey())) finish();
             }
         }
     }
