@@ -258,6 +258,34 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         startWithHeaders(activity, url, headers, title, flag, episode, episodesJson, pageUrl, linesJson, null);
     }
 
+    /**
+     * push v55：长剧（千集 × 多线，如海贼王 7 线 × 1180 集）线路表近 1MB，直接塞 Intent 会超 Binder 上限
+     * （TransactionTooLargeException，起播即崩）。超 64KB 的放进程内暂存，Intent 只带票号；最多留最近 4 份。
+     */
+    private static final java.util.Map<String, String> BROWSER_LINES_STASH = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, String>() {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<String, String> eldest) {
+            return size() > 4;
+        }
+    });
+
+    private static void putBrowserLines(Intent intent, String json) {
+        if (json.length() <= 65536) {
+            intent.putExtra("browserLines", json);
+            return;
+        }
+        String ref = Long.toString(System.nanoTime());
+        BROWSER_LINES_STASH.put(ref, json);
+        intent.putExtra("browserLinesRef", ref);
+    }
+
+    private String browserLinesJson() {
+        String json = getIntent().getStringExtra("browserLines");
+        if (json != null) return json;
+        String ref = getIntent().getStringExtra("browserLinesRef");
+        return ref == null ? null : BROWSER_LINES_STASH.get(ref);
+    }
+
     /** push v1：再带探针抓到的页面海报（browserPic）——落地时写进 VOD，历史记录不再全是占位图。 */
     public static void startWithHeaders(Activity activity, String url, Map<String, String> headers, String title, String flag, String episode, String episodesJson, String pageUrl, String linesJson, String pic) {
         Intent intent = new Intent(activity, VideoActivity.class);
@@ -271,7 +299,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (episode != null && !episode.isEmpty()) intent.putExtra("browserEpisode", episode);
         if (episodesJson != null && !episodesJson.isEmpty()) intent.putExtra("browserEpisodes", episodesJson);
         if (pageUrl != null && !pageUrl.isEmpty()) intent.putExtra("browserPage", pageUrl);
-        if (linesJson != null && !linesJson.isEmpty()) intent.putExtra("browserLines", linesJson);
+        if (linesJson != null && !linesJson.isEmpty()) putBrowserLines(intent, linesJson);
         if (pic != null && !pic.isEmpty()) intent.putExtra("browserPic", pic);
         activity.startActivity(intent);
     }
@@ -297,7 +325,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (episode != null && !episode.isEmpty()) intent.putExtra("browserEpisode", episode);
         if (episodesJson != null && !episodesJson.isEmpty()) intent.putExtra("browserEpisodes", episodesJson);
         if (pageUrl != null && !pageUrl.isEmpty()) intent.putExtra("browserPage", pageUrl);
-        if (linesJson != null && !linesJson.isEmpty()) intent.putExtra("browserLines", linesJson);
+        if (linesJson != null && !linesJson.isEmpty()) putBrowserLines(intent, linesJson);
         if (pic != null && !pic.isEmpty()) intent.putExtra("browserPic", pic);
         if (origin != null && !origin.isEmpty()) intent.putExtra("browserOrigin", origin);
         if (vid != null && !vid.isEmpty()) intent.putExtra("browserVid", vid);
@@ -629,7 +657,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         int browserIndex = -1;
         // push v33 M1：推送带来的简介/年份/地区，详情对应字段为空时填（不覆盖蜘蛛已有的）。
         if (result != null && result.result() != null) applyBrowserInfo(result.result().getVod());
-        if (result != null && result.result() != null && (getIntent().hasExtra("browserTitle") || getIntent().hasExtra("browserLines"))) {
+        if (result != null && result.result() != null && (getIntent().hasExtra("browserTitle") || getIntent().hasExtra("browserLines") || getIntent().hasExtra("browserLinesRef"))) {
             browserIndex = applyBrowserMeta(result.result().getVod());
         }
         // push v15：单片推送（无线表/全集表；标题为空时 applyBrowserMeta 不进）也要给当前集记 pageUrl，
@@ -2110,7 +2138,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private int applyBrowserLines(Vod vod, String episodeName) {
         mBrowserLinesApplied = false;
-        String json = getIntent().getStringExtra("browserLines");
+        String json = browserLinesJson();
         if (json == null || json.isEmpty() || vod.getFlags().isEmpty()) return -1;
         try {
             JSONObject root = new JSONObject(json);
