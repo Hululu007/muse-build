@@ -3979,8 +3979,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             + "R.text=t.length>=20?t:'';R.imgs=np;R.enc=np.length?g.enc:0;if(R.text||R.imgs.length)R.k='feed';return JSON.stringify(R);}if(document.querySelector('video,.dplayer,[data-config]'))return JSON.stringify(R);var cp=location.pathname+location.search;"
             + "var ci=comicImgs(document);if(!ci){var w=works(document,cp);if(w&&w.c.length){R.k='comicw';R.ch=w.c;R.cur=w.i;R.title=(document.title||'').trim().slice(0,120);}return JSON.stringify(R);}R.k='comic';R.imgs=ci.g;R.enc=ci.enc;"
             + "R.title=(document.title||'').trim().slice(0,120);var cs=chList(document,cp,cp,true);R.ch=cs.c;R.cur=cs.i;if(!cs.c.length){var wk=workLink(document,cp);if(wk)R.wk=wk;}else{var pa=parentOf(cp);if(pa&&cs.c[0].u!==location.origin+cp)R.wk=pa;"
-            + "}var sc2=window.scramble_id,ai=window.aid;if(typeof sc2==='number'&&typeof ai==='number'&&ai>=sc2)R.jm=sc2;return JSON.stringify(R);}catch(e){return JSON.stringify({k:'',err:String(e).slice(0,80)});}})()
-";
+            + "}var sc2=window.scramble_id,ai=window.aid;if(typeof sc2==='number'&&typeof ai==='number'&&ai>=sc2)R.jm=sc2;return JSON.stringify(R);}catch(e){return JSON.stringify({k:'',err:String(e).slice(0,80)});}})()";
 
     /** 加密图取字节（方案①，用站方自己解出的图）：逐张 scrollIntoView 未解密的正文图并等它解完（每 1 秒补滚一次，
      * 每张最多等 8 秒、全程最多 50 秒），结束复原滚动；blob:/data: 图字节（先 fetch(blob:)，
