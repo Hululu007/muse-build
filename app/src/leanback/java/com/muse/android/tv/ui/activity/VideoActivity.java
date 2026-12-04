@@ -741,7 +741,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                     urls.add(episode.getUrl());
                 }
             }
-            NovelActivity.startForResult(this, title, url, names, urls, position, getHistoryKey(), mHistory.getVodName(), mHistory.getVodPic(), getSite().getName(), mNovelTtsContinue, getKey(), getId(), result.getFlag());
+            // 推送图文：推送没有可回源的站点——站点键置空，阅读器内正文/图集照常页内切，视频话回传本页分发。
+            String readerKey = SiteApi.PUSH.equals(getKey()) ? "" : getKey();
+            NovelActivity.startForResult(this, title, url, names, urls, position, getHistoryKey(), mHistory.getVodName(), mHistory.getVodPic(), getSite().getName(), mNovelTtsContinue, readerKey, getId(), result.getFlag());
             mNovelTtsContinue = false;
         } else if (url != null && url.startsWith("pics://")) {
             // 漫画：有话列表时走 startForResult（不 finish），阅读器内选话回传后由 onActivityResult 重新 selectEpisode；
@@ -751,7 +753,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                 for (Episode episode : mEpisodeAdapter.getItems()) names.add(episode.getName());
                 ArrayList<String> urls = new ArrayList<>();
                 for (Episode episode : mEpisodeAdapter.getItems()) urls.add(episode.getUrl());
-                ImageActivity.startForResult(this, title, url, result.getHeader(), names, urls, mEpisodeAdapter.getPosition(), getKey(), getId(), result.getFlag(), mHistory.getVodName(), mHistory.getVodPic());
+                boolean push = SiteApi.PUSH.equals(getKey());
+                Map<String, String> header = result.getHeader();
+                if (push && (header == null || header.isEmpty())) header = headersFromJson(getIntent().getStringExtra("playHeaders"));
+                ImageActivity.startForResult(this, title, url, header, names, urls, mEpisodeAdapter.getPosition(), push ? "" : getKey(), getId(), result.getFlag(), mHistory.getVodName(), mHistory.getVodPic());
             } else {
                 ImageActivity.start(this, title, url, result.getHeader());
                 finish();
@@ -1135,6 +1140,15 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         return 0;
     }
 
+    /** 推送图文：嗅流挂首集时跳过前置的正文/图集集（它们自带内容地址），全是图文集时退回首集。 */
+    private static int firstVideoIndex(List<Episode> list) {
+        for (int i = 0; i < list.size(); i++) {
+            String u = list.get(i).getUrl();
+            if (u == null || (!u.startsWith("pics://") && !u.startsWith("novel://"))) return i;
+        }
+        return 0;
+    }
+
     private int applyBrowserLines(Vod vod, String episodeName) {
         String json = browserLinesJson();
         if (json == null || json.isEmpty() || vod.getFlags().isEmpty()) return -1;
@@ -1198,6 +1212,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                     String browserId = ep.optString("id");
                     String browserPath = ep.optString("path");
                     if (name.isEmpty() || (url.isEmpty() && browserId.isEmpty())) continue;
+                    // 推送图文（漫画/吃瓜三态）：正文/图集集自带内容地址（novel:// / pics://），原样当集地址，
+                    // 不记 pageUrl、不走 HTTP/浏览器解析；cur 标的图文集（纯图文推送）即当前集。
+                    String feedUrl = ep.optInt("feed", 0) == 1 ? url : "";
+                    if (feedUrl.startsWith("pics://") || feedUrl.startsWith("novel://")) {
+                        if (oi == 0 && !streamPlaced && ep.optInt("cur", 0) == 1) {
+                            lineCurrentIndex = list.size();
+                            streamPlaced = true;
+                        }
+                        list.add(Episode.create(name, feedUrl));
+                        continue;
+                    }
                     String pageUrl = url.isEmpty() ? browserPage : url;
                     boolean isCurrent = oi == 0 && !streamPlaced && (ep.optInt("cur", 0) == 1
                             || (episodeName != null && !episodeName.isEmpty() && episodeNumber(episodeName) >= 0 && episodeNumber(episodeName) == episodeNumber(name)));
@@ -1223,7 +1248,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                     // （播放器能播嗅到的流），但不标当前集（lineCurrentIndex 保持 -1，currentIndex
                     // 返回 -1，不预选）；其余集照常摆全集。
                     if (!streamPlaced) {
-                        list.get(0).setUrl(stream);
+                        list.get(firstVideoIndex(list)).setUrl(stream);
                         streamPlaced = true;
                     }
                 }
@@ -3077,7 +3102,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (resultCode == RESULT_OK && requestCode == 1001) PlaybackIntent.onExternalResult(data, service()::dispatchNext, controller()::seekTo);
         if (requestCode == NovelActivity.REQUEST_NOVEL || requestCode == ImageActivity.REQUEST_IMAGE) {
             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
-            if (resultCode != RESULT_OK || position < 0 || mEpisodeAdapter == null || position >= mEpisodeAdapter.getItemCount()) finish();
+            if (resultCode != RESULT_OK || position < 0 || mEpisodeAdapter == null || position >= mEpisodeAdapter.getItemCount()) {
+                // 推送图文：本页是推送的全集表，阅读器未选话返回时留在本页。
+                if (!SiteApi.PUSH.equals(getKey())) finish();
+            }
             else {
                 // 小说朗读跨章接力：上一实例离开时正在朗读，则新实例自动续读。
                 mNovelTtsContinue = requestCode == NovelActivity.REQUEST_NOVEL && data.getBooleanExtra("tts_continue", false);
