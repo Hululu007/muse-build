@@ -2022,6 +2022,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     /** push v28 F2a：按下记录（mousedown/pointerdown 捕获阶段，格式同 mClickMark）——广告脚本可能在按下那一刻就开窗，
      * 早于 click 记录；只用于新窗口路径判定，主框路径不用（主框照 v23 只认 click）。新页开始导航即清。 */
     private volatile String[] mPressMark = null;
+    /** 2026-12-04 x99dh：站方按钮自身点击处理发起的 window.open 记录 {目标地址, 所在页, 时刻}；只给新窗口路径用，新页开始导航即清。 */
+    private volatile String[] mOwnOpen = null;
     /** push v23 P2'：主框最近一次开始导航的地址——拦下劫持后还原用户本意前，判断主框是否已在去那个链接的路上。 */
     private volatile String mClickLastStarted = "";
     // v93 跳转链路(v73 起放 Activity 层:onCreateWindow 放行中转跳转后也要记,供 302 跟进认)。
@@ -2509,6 +2511,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // push v23 P2'：新页开始导航——清点按记录（新页的点按重新记），记下主框去向供还原判断。
                 mClickMark = null;
                 mPressMark = null;
+                mOwnOpen = null;
                 mClickLastStarted = url;
                 if (followJumpHost && !TextUtils.isEmpty(mJumpHost)) {
                     try {
@@ -2661,6 +2664,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 final String[] clickSnap = mClickMark;
                 final String[] pressSnap = mPressMark;
                 final String clickPage = view.getUrl();
+                final String[] ownSnap = mOwnOpen;
+                mOwnOpen = null;
                 WebView tempWebView = new WebView(view.getContext());
                 tempWebView.setWebViewClient(new WebViewClient() {
                     private boolean mHandled = false;
@@ -2670,6 +2675,19 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                         // v74：空白页不占标记、不销毁——新窗口先报 about:blank 时，等真正的 URL 再判断。
                         if (TextUtils.isEmpty(url) || url.equals("about:blank")) return;
                         mHandled = true;
+                        if (isOwnButtonOpen(ownSnap, clickPage, url, isUserGesture)) {
+                            // 2026-12-04 x99dh：新窗口是用户点的站方按钮在它自己的点击处理里打开的（不是 document/window 层劫持监听），
+                            // 不走点按劫持判定；放不放行照旧按 isAllowedNewWindowUrl（跳转页带手势放行、同站放行，真实站去外站照拦）。
+                            if (isAllowedNewWindowUrl(url, true)) {
+                                DebugLogStore.add(LogCategory.AD, "WebPlay", "站方按钮开窗 放行 目标=" + url, false);
+                                mFollowJumpHost = true;
+                                view.loadUrl(url);
+                            } else {
+                                logAdJump("新窗口(站方按钮)", url + " 手势=" + isUserGesture);
+                            }
+                            tempWebView.post(tempWebView::destroy);
+                            return;
+                        }
                         if (isClickHijack(clickSnap, clickPage, url, redirect)) {
                             // push v23 P2'：点的是本站链接、弹出的却是外站 → 劫持：丢弃该窗，不装进主页面；
                             // 还原用户本意（打开所点的本站链接，主框已在去的路上则不重复）。
@@ -2954,7 +2972,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     /** push v23 P2'：点按意图记录脚本——window 捕获阶段（早于站方在 document 上的捕获监听、早于广告脚本的 window.open）
      * 记下真实点按（isTrusted）所点的本站 <a> 地址交给 Java；href 为空/# 锚点/javascript:/指向本页的，按「非链接点按」记空。
      * 只读 DOM、不改页面、不阻止事件；每页只装一次。 */
-    private static final String CLICK_MARK_JS = "(function(){try{if(window.__museClickMark)return;window.__museClickMark=1;function at(t0){var o='';var t=t0;while(t&&t.nodeType===1&&o.length<4000){var as=t.attributes;if(as){for(var i=0;i<as.length;i++){var n=String(as[i].name||'').toLowerCase();if(n==='href'||n==='onclick'||n==='action'||n==='formaction'||n.indexOf('data-')===0)o+=String(as[i].value||'')+' ';}}t=t.parentNode;}return o.slice(0,4000).toLowerCase();}function rec(e,kind){try{if(!e.isTrusted)return;var b=window.museClickGuard;if(!b||!b.mark)return;var t=e.target,a=null;while(t&&t!==document){if(t.tagName&&String(t.tagName).toUpperCase()==='A'&&t.getAttribute&&t.getAttribute('href')!==null){a=t;break;}t=t.parentNode;}var h='';if(a){var raw=(a.getAttribute('href')||'').trim();if(raw&&raw.charAt(0)!=='#'&&!/^javascript:/i.test(raw)){var abs=a.href;if(typeof abs==='string'&&/^https?:/i.test(abs)&&abs.split('#')[0]!==location.href.split('#')[0])h=abs;}}b.mark(h,location.href,at(e.target),kind);}catch(x){}}function pel(e){try{if(!e.isTrusted)return;window.__musePressEl=e.target;window.__musePressClicked=false;}catch(x){}}window.__museReplayPress=function(){try{var el=window.__musePressEl;if(!el)return 'none';if(window.__musePressClicked)return 'clicked';if(!el.isConnected||el.ownerDocument!==document)return 'gone';window.__musePressClicked=true;el.click();return 'ok:'+String(el.tagName||'').toLowerCase();}catch(x){return 'err';}};window.addEventListener('click',function(e){try{if(e.isTrusted)window.__musePressClicked=true;}catch(x){}rec(e,'click');},true);window.addEventListener('mousedown',function(e){pel(e);rec(e,'press');},true);window.addEventListener('pointerdown',function(e){pel(e);rec(e,'press');},true);}catch(e){}})();";
+    private static final String CLICK_MARK_JS = "(function(){try{if(window.__museClickMark)return;window.__museClickMark=1;function at(t0){var o='';var t=t0;while(t&&t.nodeType===1&&o.length<4000){var as=t.attributes;if(as){for(var i=0;i<as.length;i++){var n=String(as[i].name||'').toLowerCase();if(n==='href'||n==='onclick'||n==='action'||n==='formaction'||n.indexOf('data-')===0)o+=String(as[i].value||'')+' ';}}t=t.parentNode;}return o.slice(0,4000).toLowerCase();}function rec(e,kind){try{if(!e.isTrusted)return;var b=window.museClickGuard;if(!b||!b.mark)return;var t=e.target,a=null;while(t&&t!==document){if(t.tagName&&String(t.tagName).toUpperCase()==='A'&&t.getAttribute&&t.getAttribute('href')!==null){a=t;break;}t=t.parentNode;}var h='';if(a){var raw=(a.getAttribute('href')||'').trim();if(raw&&raw.charAt(0)!=='#'&&!/^javascript:/i.test(raw)){var abs=a.href;if(typeof abs==='string'&&/^https?:/i.test(abs)&&abs.split('#')[0]!==location.href.split('#')[0])h=abs;}}b.mark(h,location.href,at(e.target),kind);}catch(x){}}function pel(e){try{if(!e.isTrusted)return;window.__musePressEl=e.target;window.__musePressClicked=false;}catch(x){}}window.__museReplayPress=function(){try{var el=window.__musePressEl;if(!el)return 'none';if(window.__musePressClicked)return 'clicked';if(!el.isConnected||el.ownerDocument!==document)return 'gone';window.__musePressClicked=true;el.click();return 'ok:'+String(el.tagName||'').toLowerCase();}catch(x){return 'err';}};window.addEventListener('click',function(e){try{if(e.isTrusted)window.__musePressClicked=true;}catch(x){}rec(e,'click');},true);window.addEventListener('mousedown',function(e){pel(e);rec(e,'press');},true);window.addEventListener('pointerdown',function(e){pel(e);rec(e,'press');},true);}catch(e){}})();"
+            // 2026-12-04 x99dh：站方按钮自己的点击处理里 window.open（事件 currentTarget 就是被点的按钮，不是 document/window 层的劫持监听）→ 记一笔 own，供新窗口路径免于「元素点按劫持」误拦。
+            + "(function(){try{if(window.__museOwnOpen)return;window.__museOwnOpen=1;var mo=window.open;if(typeof mo!=='function')return;function own(u){try{var b=window.museClickGuard;if(!b||!b.mark)return;var e=window.event;if(!e||!e.isTrusted||e.type!=='click')return;var ct=e.currentTarget;if(!ct||ct.nodeType!==1||ct===document.body||ct===document.documentElement)return;var tg=String(ct.tagName||'').toUpperCase();var role=String((ct.getAttribute&&ct.getAttribute('role'))||'').toLowerCase();if(tg!=='BUTTON'&&role!=='button'&&!(tg==='INPUT'&&/^(button|submit)$/i.test(ct.type||'')))return;if(!(e.target===ct||ct.contains(e.target)))return;var t=String(ct.innerText||ct.value||'').replace(/\\s+/g,' ').trim();if(!t)return;var de=document.documentElement;var W=(de&&de.clientWidth)||innerWidth,H=(de&&de.clientHeight)||innerHeight;var r=ct.getBoundingClientRect();if(r.width<=0||r.height<=0||(r.width>=W*0.9&&r.height>=H*0.5))return;var cs=getComputedStyle(ct);if(cs.visibility==='hidden'||parseFloat(cs.opacity)<0.1)return;var abs=new URL(String(u),location.href).href;if(!/^https?:/i.test(abs))return;b.mark(abs,location.href,t.slice(0,40),'own');}catch(x){}}window.open=function(u){own(u);return mo.apply(this,arguments);};}catch(e){}})();";
 
     /** push v23 P2'：JS 桥——只写点按记录，永不放行（即便广告 iframe 伪造调用，最多让壳子多拦它自己的跳转）。 */
     private final class ClickMarkBridge {
@@ -2978,6 +2998,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             // 2026-11-29 D：贴片视频（跳过按钮可见、在播、非站方声明正片地址）静音并跳到结尾——记一行广告拦截日志，不动点按记录。
             if ("preroll".equals(kind)) {
                 DebugLogStore.add(LogCategory.AD, "WebPlay", "贴片广告视频跳到结尾 依据=" + attrs + " 视频=" + href + " 页=" + docUrl, false);
+                return;
+            }
+            // 2026-12-04 x99dh：站方按钮自己的点击处理开窗——另存，不动点按记录。
+            if ("own".equals(kind)) {
+                mOwnOpen = new String[]{href == null ? "" : href, docUrl == null ? "" : docUrl, String.valueOf(SystemClock.uptimeMillis())};
                 return;
             }
             String[] m = new String[]{href == null ? "" : href, docUrl == null ? "" : docUrl, attrs == null ? "" : attrs};
@@ -3074,6 +3099,23 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String targetRoot = registrableDomain(targetHost);
         if (targetRoot != null && href.toLowerCase(Locale.US).contains(targetRoot)) return false;
         return true;
+    }
+
+    /** 2026-12-04 x99dh：站方按钮开窗判定（全满足才算）——①有手势；②有 own 记录（页内 window.open 被调用时，当前点击事件的
+     * currentTarget 是用户点中的按钮本身：button / role=button / input 按钮，有文字、可见、不盖满屏；document/window/body 层监听不算）；
+     * ③记录属于当前页；④记录在 5 秒内；⑤新窗口去向与 window.open 传入的地址同站。不看域名名单、不看尺寸像素。 */
+    private boolean isOwnButtonOpen(String[] own, String pageUrl, String target, boolean gesture) {
+        if (!gesture || own == null || own.length < 3 || TextUtils.isEmpty(own[0]) || TextUtils.isEmpty(pageUrl) || TextUtils.isEmpty(target)) return false;
+        if (!clickNoHash(own[1]).equals(clickNoHash(pageUrl))) return false;
+        try {
+            if (SystemClock.uptimeMillis() - Long.parseLong(own[2]) > 5000) return false;
+        } catch (Exception e) {
+            return false;
+        }
+        String oh = clickHostOf(own[0]);
+        String th = clickHostOf(target);
+        if (oh.isEmpty() || th.isEmpty()) return false;
+        return oh.equals(th) || sameSite(oh, th);
     }
 
     /** push v29 R31-1：点/按记录里的本站链接（记录属于该页、链接与该页同站）；否则空。 */
