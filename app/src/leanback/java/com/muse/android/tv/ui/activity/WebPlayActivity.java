@@ -2678,7 +2678,22 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                         if (isOwnButtonOpen(ownSnap, clickPage, url, isUserGesture)) {
                             // 2026-12-04 x99dh：新窗口是用户点的站方按钮在它自己的点击处理里打开的（不是 document/window 层劫持监听），
                             // 不走点按劫持判定；放不放行照旧按 isAllowedNewWindowUrl（跳转页带手势放行、同站放行，真实站去外站照拦）。
-                            if (isAllowedNewWindowUrl(url, true)) {
+                            boolean ownOk = isAllowedNewWindowUrl(url, true);
+                            // 1.10.28/1.8.26：导航页经 301 落地（x99dh.pro → 99dh.art）后 mJumpHost 已被 v76 当「落到真实站」清掉，
+                            // isAllowedNewWindowUrl 对外站一律拦。补一条：开窗时页面结构是跳转页（与 JUMP_PAGE_JS 同口径：站内深链少、
+                            // 无苹果 CMS 正片路径）+ 站方按钮自己开窗 + 去向非广告名单、非 /pop、非广告点击链 → 按跳转页人工点按放行，
+                            // 并把跳转状态记上（v74 放行目标站的 301/302，落地后 v76 照常清）。真实站（站内链接多）不走这条。
+                            if (!ownOk && ownSnap.length > 3 && ownSnap[3] != null && ownSnap[3].startsWith("jump:") && ownNavTargetOk(url)) {
+                                String ch = clickHostOf(clickPage);
+                                if (!ch.isEmpty()) {
+                                    ownOk = true;
+                                    mJumpHost = ch;
+                                    mJumpPageHost = ch;
+                                    mJumpUsed = true;
+                                    mJumpOriginHost = ch;
+                                }
+                            }
+                            if (ownOk) {
                                 DebugLogStore.add(LogCategory.AD, "WebPlay", "站方按钮开窗 放行 目标=" + url, false);
                                 mFollowJumpHost = true;
                                 view.loadUrl(url);
@@ -2974,7 +2989,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
      * 只读 DOM、不改页面、不阻止事件；每页只装一次。 */
     private static final String CLICK_MARK_JS = "(function(){try{if(window.__museClickMark)return;window.__museClickMark=1;function at(t0){var o='';var t=t0;while(t&&t.nodeType===1&&o.length<4000){var as=t.attributes;if(as){for(var i=0;i<as.length;i++){var n=String(as[i].name||'').toLowerCase();if(n==='href'||n==='onclick'||n==='action'||n==='formaction'||n.indexOf('data-')===0)o+=String(as[i].value||'')+' ';}}t=t.parentNode;}return o.slice(0,4000).toLowerCase();}function rec(e,kind){try{if(!e.isTrusted)return;var b=window.museClickGuard;if(!b||!b.mark)return;var t=e.target,a=null;while(t&&t!==document){if(t.tagName&&String(t.tagName).toUpperCase()==='A'&&t.getAttribute&&t.getAttribute('href')!==null){a=t;break;}t=t.parentNode;}var h='';if(a){var raw=(a.getAttribute('href')||'').trim();if(raw&&raw.charAt(0)!=='#'&&!/^javascript:/i.test(raw)){var abs=a.href;if(typeof abs==='string'&&/^https?:/i.test(abs)&&abs.split('#')[0]!==location.href.split('#')[0])h=abs;}}b.mark(h,location.href,at(e.target),kind);}catch(x){}}function pel(e){try{if(!e.isTrusted)return;window.__musePressEl=e.target;window.__musePressClicked=false;}catch(x){}}window.__museReplayPress=function(){try{var el=window.__musePressEl;if(!el)return 'none';if(window.__musePressClicked)return 'clicked';if(!el.isConnected||el.ownerDocument!==document)return 'gone';window.__musePressClicked=true;el.click();return 'ok:'+String(el.tagName||'').toLowerCase();}catch(x){return 'err';}};window.addEventListener('click',function(e){try{if(e.isTrusted)window.__musePressClicked=true;}catch(x){}rec(e,'click');},true);window.addEventListener('mousedown',function(e){pel(e);rec(e,'press');},true);window.addEventListener('pointerdown',function(e){pel(e);rec(e,'press');},true);}catch(e){}})();"
             // 2026-12-04 x99dh：站方按钮自己的点击处理里 window.open（事件 currentTarget 就是被点的按钮，不是 document/window 层的劫持监听）→ 记一笔 own，供新窗口路径免于「元素点按劫持」误拦。
-            + "(function(){try{if(window.__museOwnOpen)return;window.__museOwnOpen=1;var mo=window.open;if(typeof mo!=='function')return;function own(u){try{var b=window.museClickGuard;if(!b||!b.mark)return;var e=window.event;if(!e||!e.isTrusted||e.type!=='click')return;var ct=e.currentTarget;if(!ct||ct.nodeType!==1||ct===document.body||ct===document.documentElement)return;var tg=String(ct.tagName||'').toUpperCase();var role=String((ct.getAttribute&&ct.getAttribute('role'))||'').toLowerCase();if(tg!=='BUTTON'&&role!=='button'&&!(tg==='INPUT'&&/^(button|submit)$/i.test(ct.type||'')))return;if(!(e.target===ct||ct.contains(e.target)))return;var t=String(ct.innerText||ct.value||'').replace(/\\s+/g,' ').trim();if(!t)return;var de=document.documentElement;var W=(de&&de.clientWidth)||innerWidth,H=(de&&de.clientHeight)||innerHeight;var r=ct.getBoundingClientRect();if(r.width<=0||r.height<=0||(r.width>=W*0.9&&r.height>=H*0.5))return;var cs=getComputedStyle(ct);if(cs.visibility==='hidden'||parseFloat(cs.opacity)<0.1)return;var abs=new URL(String(u),location.href).href;if(!/^https?:/i.test(abs))return;b.mark(abs,location.href,t.slice(0,40),'own');}catch(x){}}window.open=function(u){own(u);return mo.apply(this,arguments);};}catch(e){}})();";
+            + "(function(){try{if(window.__museOwnOpen)return;window.__museOwnOpen=1;var mo=window.open;if(typeof mo!=='function')return;function own(u){try{var b=window.museClickGuard;if(!b||!b.mark)return;var e=window.event;if(!e||!e.isTrusted||e.type!=='click')return;var ct=e.currentTarget;if(!ct||ct.nodeType!==1||ct===document.body||ct===document.documentElement)return;var tg=String(ct.tagName||'').toUpperCase();var role=String((ct.getAttribute&&ct.getAttribute('role'))||'').toLowerCase();if(tg!=='BUTTON'&&role!=='button'&&!(tg==='INPUT'&&/^(button|submit)$/i.test(ct.type||'')))return;if(!(e.target===ct||ct.contains(e.target)))return;var t=String(ct.innerText||ct.value||'').replace(/\\s+/g,' ').trim();if(!t)return;var de=document.documentElement;var W=(de&&de.clientWidth)||innerWidth,H=(de&&de.clientHeight)||innerHeight;var r=ct.getBoundingClientRect();if(r.width<=0||r.height<=0||(r.width>=W*0.9&&r.height>=H*0.5))return;var cs=getComputedStyle(ct);if(cs.visibility==='hidden'||parseFloat(cs.opacity)<0.1)return;var abs=new URL(String(u),location.href).href;if(!/^https?:/i.test(abs))return;var st='real';try{var hr=String(location.hostname||'').toLowerCase().split('.').slice(-2).join('.');var as=document.querySelectorAll('a[href]');var same=0,fo=0,np=0,cms=0,seen={};for(var i=0;i<as.length;i++){var h=(as[i].getAttribute('href')||'').trim();if(!h||h.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(h))continue;var x;try{x=new URL(h,location.href);}catch(y){continue;}if(x.protocol!=='http:'&&x.protocol!=='https:')continue;if(x.hostname.toLowerCase().split('.').slice(-2).join('.')!==hr){fo++;continue;}same++;var pp=x.pathname||'/';if(/^\\/vod(type|detail|play)\\//.test(pp))cms++;if(pp!=='/'&&!seen[pp]){seen[pp]=1;np++;}}st=(cms>=2||(np>=8&&same>=fo))?'real':'jump';}catch(y){}b.mark(abs,location.href,st+':'+t.slice(0,40),'own');}catch(x){}}window.open=function(u){own(u);return mo.apply(this,arguments);};}catch(e){}})();";
 
     /** push v23 P2'：JS 桥——只写点按记录，永不放行（即便广告 iframe 伪造调用，最多让壳子多拦它自己的跳转）。 */
     private final class ClickMarkBridge {
@@ -3002,7 +3017,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             }
             // 2026-12-04 x99dh：站方按钮自己的点击处理开窗——另存，不动点按记录。
             if ("own".equals(kind)) {
-                mOwnOpen = new String[]{href == null ? "" : href, docUrl == null ? "" : docUrl, String.valueOf(SystemClock.uptimeMillis())};
+                mOwnOpen = new String[]{href == null ? "" : href, docUrl == null ? "" : docUrl, String.valueOf(SystemClock.uptimeMillis()), attrs == null ? "" : attrs};
                 return;
             }
             String[] m = new String[]{href == null ? "" : href, docUrl == null ? "" : docUrl, attrs == null ? "" : attrs};
@@ -3116,6 +3131,20 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String th = clickHostOf(target);
         if (oh.isEmpty() || th.isEmpty()) return false;
         return oh.equals(th) || sameSite(oh, th);
+    }
+
+    /** 1.10.28/1.8.26：站方按钮开窗在跳转页上的去向检查——http(s)、非 /pop、非广告点击链、非广告名单域名。 */
+    private boolean ownNavTargetOk(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String sc = u.getScheme();
+            if (!"http".equals(sc) && !"https".equals(sc)) return false;
+            if (isPopunderPath(u.getPath()) || isAdClickUrl(url)) return false;
+            String h = u.getHost();
+            return !TextUtils.isEmpty(h) && !isAd(h);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** push v29 R31-1：点/按记录里的本站链接（记录属于该页、链接与该页同站）；否则空。 */
