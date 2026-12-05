@@ -2156,7 +2156,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                         created.setBrowserEpPath(ep.optString("path"));
                         list.add(created);
                     } else {
-                        Episode created = Episode.create(name, "");
+                        // gz360 v2：探针给了该集直链（stream，http）且 url 是该集页面地址时，预挂直链——点开走 push v4 探活，
+                        // 活着直放；死了走 resolveWebEpisode 按页面地址重解析（HTTP → 后台浏览器 v19/v15 e1 原路）。无 stream 照旧留空。
+                        String preStream = ep.optString("stream");
+                        Episode created = Episode.create(name, preStream.startsWith("http") ? preStream : "");
                         created.setPageUrl(url);
                         created.setBrowserEpId(ep.optString("id"));
                         created.setBrowserEpPath(ep.optString("path"));
