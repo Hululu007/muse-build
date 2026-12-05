@@ -173,6 +173,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private WebPlayActivity.BrowserResolveCallback mBrowserResolveCallback;
     /** push v32（方案 R）：网页源本集正交 WebView 嗅探时的播放页地址；嗅探失败（error_play_parse）按 Liu 选的回落 b 用浏览器打开它。 */
     private String mWebSniffPage;
+    // 1.10.32/1.8.30 推送图文：阅读器（正文/图集）回传选中的集。回到本页时 onActivityResult 先于 onResume，
+    // 而本页从未交给播放器视频时 isOwner()=false、onResume 必走 onReclaim→mVod.refresh()——refresh 按「上次在播请求」
+    // （正文/图集）恢复选中并重发，把阅读器又拉起来；正片走探活/现解是异步的，回调见正片已不是选中集就丢弃。
+    // 记下这次阅读器选中的集，本轮 onReclaim 见它仍是选中集就不 refresh（它已在 selectEpisode 里起播）；onResume 结束即清。
+    private Episode mReaderPick;
     /** push v32：网页源 parse=1 先走 HttpEpisodeResolver 的轮次号；换集/重播后旧回调作废。 */
     private int mWebResolveSeq;
     private long mInfoTxBytes;
@@ -3274,7 +3279,16 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onReclaim() {
+        Episode pick = mReaderPick;
+        mReaderPick = null;
+        if (pick != null && pick.isSelected()) return;
         mVod.refresh();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        mReaderPick = null;
     }
 
     @Override
@@ -3531,7 +3545,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (requestCode == ImageActivity.REQUEST_IMAGE || requestCode == NovelReaderActivity.REQUEST_PUSH_NOVEL) {
             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
             if (resultCode == RESULT_OK && position >= 0 && mEpisodeAdapter != null && position < mEpisodeAdapter.getItemCount()) {
-                mVod.selectEpisode(mEpisodeAdapter.getItems().get(position));
+                Episode pick = mEpisodeAdapter.getItems().get(position);
+                mReaderPick = pick;
+                mVod.selectEpisode(pick);
             } else {
                 // 与 VesperTV 源码同构（#63 恢复原设计，REQUEST_IMAGE 即源码的 1001）：
                 // 图片页未选话返回即结束本页——详情页对图片集是自动播放的，
