@@ -167,6 +167,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private WebPlayActivity.BrowserResolveCallback mBrowserResolveCallback;
     /** push v32（方案 R）：网页源本集正交 WebView 嗅探时的播放页地址；嗅探失败（error_play_parse）按 Liu 选的回落 b 用浏览器打开它。 */
     private String mWebSniffPage;
+    // 1.10.32/1.8.30 推送图文：阅读器（正文/图集）回传选中的集。回到本页时 onActivityResult 先于 onResume，
+    // 而本页从未交给播放器视频时 isOwner()=false、onResume 必走 onReclaim→mVod.refresh()——refresh 按「上次在播请求」
+    // （正文/图集）恢复选中并重发，把阅读器又拉起来；正片走探活/现解是异步的，回调见正片已不是选中集就丢弃。
+    // 记下这次阅读器选中的集，本轮 onReclaim 见它仍是选中集就不 refresh（它已在 selectEpisode 里起播）；onResume 结束即清。
+    private Episode mReaderPick;
     /** push v32：网页源 parse=1 先走 HttpEpisodeResolver 的轮次号；换集/重播后旧回调作废。 */
     private int mWebResolveSeq;
     private long mInfoTxBytes;
@@ -252,6 +257,34 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         startWithHeaders(activity, url, headers, title, flag, episode, episodesJson, pageUrl, linesJson, null);
     }
 
+    /**
+     * push v55：长剧（千集 × 多线，如海贼王 7 线 × 1180 集）线路表近 1MB，直接塞 Intent 会超 Binder 上限
+     * （TransactionTooLargeException，起播即崩）。超 64KB 的放进程内暂存，Intent 只带票号；最多留最近 4 份。
+     */
+    private static final java.util.Map<String, String> BROWSER_LINES_STASH = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, String>() {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<String, String> eldest) {
+            return size() > 4;
+        }
+    });
+
+    private static void putBrowserLines(Intent intent, String json) {
+        if (json.length() <= 65536) {
+            intent.putExtra("browserLines", json);
+            return;
+        }
+        String ref = Long.toString(System.nanoTime());
+        BROWSER_LINES_STASH.put(ref, json);
+        intent.putExtra("browserLinesRef", ref);
+    }
+
+    private String browserLinesJson() {
+        String json = getIntent().getStringExtra("browserLines");
+        if (json != null) return json;
+        String ref = getIntent().getStringExtra("browserLinesRef");
+        return ref == null ? null : BROWSER_LINES_STASH.get(ref);
+    }
+
     /** push v1：再带探针抓到的页面海报（browserPic）——落地时写进 VOD，历史记录不再全是占位图。 */
     public static void startWithHeaders(Activity activity, String url, Map<String, String> headers, String title, String flag, String episode, String episodesJson, String pageUrl, String linesJson, String pic) {
         Intent intent = new Intent(activity, VideoActivity.class);
@@ -265,7 +298,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (episode != null && !episode.isEmpty()) intent.putExtra("browserEpisode", episode);
         if (episodesJson != null && !episodesJson.isEmpty()) intent.putExtra("browserEpisodes", episodesJson);
         if (pageUrl != null && !pageUrl.isEmpty()) intent.putExtra("browserPage", pageUrl);
-        if (linesJson != null && !linesJson.isEmpty()) intent.putExtra("browserLines", linesJson);
+        if (linesJson != null && !linesJson.isEmpty()) putBrowserLines(intent, linesJson);
         if (pic != null && !pic.isEmpty()) intent.putExtra("browserPic", pic);
         activity.startActivity(intent);
     }
@@ -291,7 +324,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (episode != null && !episode.isEmpty()) intent.putExtra("browserEpisode", episode);
         if (episodesJson != null && !episodesJson.isEmpty()) intent.putExtra("browserEpisodes", episodesJson);
         if (pageUrl != null && !pageUrl.isEmpty()) intent.putExtra("browserPage", pageUrl);
-        if (linesJson != null && !linesJson.isEmpty()) intent.putExtra("browserLines", linesJson);
+        if (linesJson != null && !linesJson.isEmpty()) putBrowserLines(intent, linesJson);
         if (pic != null && !pic.isEmpty()) intent.putExtra("browserPic", pic);
         if (origin != null && !origin.isEmpty()) intent.putExtra("browserOrigin", origin);
         if (vid != null && !vid.isEmpty()) intent.putExtra("browserVid", vid);
@@ -621,7 +654,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         int browserIndex = -1;
         // push v33 M1：推送带来的简介/年份/地区，详情对应字段为空时填（不覆盖蜘蛛已有的）。
         if (result != null && result.result() != null) applyBrowserInfo(result.result().getVod());
-        if (result != null && result.result() != null && (getIntent().hasExtra("browserTitle") || getIntent().hasExtra("browserLines"))) {
+        if (result != null && result.result() != null && (getIntent().hasExtra("browserTitle") || getIntent().hasExtra("browserLines") || getIntent().hasExtra("browserLinesRef"))) {
             browserIndex = applyBrowserMeta(result.result().getVod());
         }
         // push v15：单片推送（无线表/全集表；标题为空时 applyBrowserMeta 不进）也要给当前集记 pageUrl，
@@ -795,10 +828,29 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 cursor++;
             }
         }
-        if (chapters.isEmpty()) chapters.add("$" + url);
         Flag selected = mFlagAdapter == null || mFlagAdapter.isEmpty() ? null : mFlagAdapter.get(mFlagAdapter.getPosition());
         String flag = selected == null ? "" : selected.getFlag();
         Site site = getSite();
+        // 推送图文（1.10.31）：与详情页同样带全集进阅读器（目录列全部集、可互切），但推送没有可回源的站点——
+        // 阅读器内正文集就地渲染，切到图集/视频集时回传集位，由本页 selectEpisode 分发（线路表在本页）；
+        // 阅读器直接返回 → onActivityResult 关本页 → 回浏览器（与详情页“阅读器返回即离开详情页”一致）。
+        // 章节串按集位一一对应（空地址集用占位，不让阅读器跳过而错位）。
+        if (SiteApi.PUSH.equals(getKey()) && mEpisodeAdapter != null && !mEpisodeAdapter.getItems().isEmpty()) {
+            ArrayList<String> items = new ArrayList<>();
+            List<Episode> all = mEpisodeAdapter.getItems();
+            for (int i = 0; i < all.size(); i++) {
+                Episode item = all.get(i);
+                String name = item == null ? "" : item.getName();
+                String body = item == null ? "" : item.getUrl();
+                if (body == null || body.isEmpty()) body = NovelReaderActivity.PUSH_PLACEHOLDER + i;
+                items.add((name == null ? "" : name) + "$" + body);
+            }
+            player().stop();  // 本页留在阅读器下面：先停视频，免得阅读时后台还在出声（详情页路径是直接关本页）
+            NovelReaderActivity.startForPush(this, getName(), flag, items, mEpisodeAdapter.getPosition(),
+                    getHistoryKey(), getName(), getPic(), site == null ? "" : site.getName());
+            return;
+        }
+        if (chapters.isEmpty()) chapters.add("$" + url);
         NovelReaderActivity.start(this, getName(), getKey(), flag, chapters, position,
                 getHistoryKey(), getName(), getPic(), site == null ? "" : site.getName());
         finish();
@@ -821,7 +873,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 ids.add(item == null ? "" : item.getUrl());
             }
         }
-        ImageActivity.startForResult(this, title, picsUrl, result.getHeader(), names, ids, position, getKey(), getId(), getName(), getPic());
+        // 推送图文：结果头为空时用推送带来的 playHeaders（UA/Referer=原网页），图床防盗链要用。
+        Map<String, String> header = result.getHeader();
+        if (SiteApi.PUSH.equals(getKey()) && (header == null || header.isEmpty())) header = headersFromJson(getIntent().getStringExtra("playHeaders"));
+        if (SiteApi.PUSH.equals(getKey())) player().stop();  // 同上：图片阅读器盖在本页上，先停视频
+        ImageActivity.startForResult(this, title, picsUrl, header, names, ids, position, getKey(), getId(), getName(), getPic());
     }
 
     /**
@@ -2012,9 +2068,18 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         return 0;
     }
 
+    /** 推送图文：嗅流挂首集时跳过前置的正文/图集集（它们自带内容地址），全是图文集时退回首集。 */
+    private static int firstVideoIndex(List<Episode> list) {
+        for (int i = 0; i < list.size(); i++) {
+            String u = list.get(i).getUrl();
+            if (u == null || (!u.startsWith("pics://") && !u.startsWith("novel://"))) return i;
+        }
+        return 0;
+    }
+
     private int applyBrowserLines(Vod vod, String episodeName) {
         mBrowserLinesApplied = false;
-        String json = getIntent().getStringExtra("browserLines");
+        String json = browserLinesJson();
         if (json == null || json.isEmpty() || vod.getFlags().isEmpty()) return -1;
         try {
             JSONObject root = new JSONObject(json);
@@ -2069,6 +2134,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                     String name = ep.optString("name");
                     String url = ep.optString("url");
                     if (name.isEmpty() || url.isEmpty()) continue;
+                    // 推送图文（漫画/吃瓜三态）：正文/图集集自带内容地址（novel:// / pics://），原样当集地址，
+                    // 不记 pageUrl、不走 HTTP/浏览器解析；cur 标的图文集（纯图文推送）即当前集。
+                    String feedUrl = ep.optInt("feed", 0) == 1 ? url : "";
+                    if (feedUrl.startsWith("pics://") || feedUrl.startsWith("novel://")) {
+                        if (oi == 0 && !streamPlaced && ep.optInt("cur", 0) == 1) {
+                            lineCurrentIndex = list.size();
+                            streamPlaced = true;
+                        }
+                        list.add(Episode.create(name, feedUrl));
+                        continue;
+                    }
                     boolean isCurrent = oi == 0 && !streamPlaced && (ep.optInt("cur", 0) == 1
                             || (episodeName != null && !episodeName.isEmpty() && episodeNumber(episodeName) >= 0 && episodeNumber(episodeName) == episodeNumber(name)));
                     if (isCurrent) {
@@ -2094,7 +2170,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 // 注：isCurrent 只在 oi==0 置位，lineCurrentIndex<0 且 streamPlaced 为假时，
                 // 此处恰好只触发一次（oi==0 无当前集时落在当前线首集；oi==0 的表为空时落在下一条有集的线首集）。
                 if (lineCurrentIndex < 0 && !streamPlaced) {
-                    list.get(0).setUrl(stream);
+                    list.get(firstVideoIndex(list)).setUrl(stream);
                     streamPlaced = true;
                 }
                 flagObj.getEpisodes().clear();
@@ -3107,7 +3183,16 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onReclaim() {
+        Episode pick = mReaderPick;
+        mReaderPick = null;
+        if (pick != null && pick.isSelected()) return;
         mVod.refresh();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        mReaderPick = null;
     }
 
     @Override
@@ -3361,14 +3446,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode == RESULT_OK && requestCode == 1001) PlaybackIntent.onExternalResult(data, service()::dispatchNext, controller()::seekTo);
-        if (requestCode == ImageActivity.REQUEST_IMAGE) {
+        if (requestCode == ImageActivity.REQUEST_IMAGE || requestCode == NovelReaderActivity.REQUEST_PUSH_NOVEL) {
             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
             if (resultCode == RESULT_OK && position >= 0 && mEpisodeAdapter != null && position < mEpisodeAdapter.getItemCount()) {
-                mVod.selectEpisode(mEpisodeAdapter.getItems().get(position));
+                Episode pick = mEpisodeAdapter.getItems().get(position);
+                mReaderPick = pick;
+                mVod.selectEpisode(pick);
             } else {
                 // 与 VesperTV 源码同构（#63 恢复原设计，REQUEST_IMAGE 即源码的 1001）：
                 // 图片页未选话返回即结束本页——详情页对图片集是自动播放的，
                 // 保留详情页会让返回落到自动起播状态、退不回详情页浏览。
+                // 推送图文同样关本页（1.10.31）：阅读器返回 → 回浏览器；留在本页会被当前图文集再次拉起阅读器。
                 finish();
             }
         }
