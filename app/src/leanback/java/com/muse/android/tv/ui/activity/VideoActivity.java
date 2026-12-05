@@ -3103,8 +3103,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (requestCode == NovelActivity.REQUEST_NOVEL || requestCode == ImageActivity.REQUEST_IMAGE) {
             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
             if (resultCode != RESULT_OK || position < 0 || mEpisodeAdapter == null || position >= mEpisodeAdapter.getItemCount()) {
-                // 推送图文：本页是推送的全集表，阅读器未选话返回时留在本页。
-                if (!SiteApi.PUSH.equals(getKey())) finish();
+                // 推送图文同样关本页（1.8.29）：阅读器返回 → 回浏览器，与详情页路径一致；
+                // 留在本页时当前选中的正文/图集集会被再次拉起阅读器，退不出去。
+                finish();
             }
             else {
                 // 小说朗读跨章接力：上一实例离开时正在朗读，则新实例自动续读。
