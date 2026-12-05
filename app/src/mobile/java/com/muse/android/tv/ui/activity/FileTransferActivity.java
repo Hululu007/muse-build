@@ -1,6 +1,7 @@
 package com.muse.android.tv.ui.activity;
 
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -31,6 +32,7 @@ import com.muse.android.tv.ui.base.BaseActivity;
 import com.muse.android.tv.utils.FileBrowse;
 import com.muse.android.tv.utils.Notify;
 import com.muse.android.tv.utils.PermissionUtil;
+import com.muse.android.tv.utils.ThemeTone;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -89,6 +91,8 @@ public class FileTransferActivity extends BaseActivity {
     private final List<File> allSubDirs = new ArrayList<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean saving = false;
+    /** 浅色壁纸时的正文色（0 = 深色原样，不着色）。 */
+    private int mToneInk = 0;
 
     private final ActivityResultLauncher<String[]> pickSourceLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
@@ -364,6 +368,32 @@ public class FileTransferActivity extends BaseActivity {
             mBinding.transferPanel.transferNewDir.setTextColor(hintColor);
         } catch (Throwable ignored) {
         }
+        applyLightTone();
+    }
+
+    /** 2026-12-05 浅色壁纸（羊皮纸/护眼绿）：本页是叠壁纸的 Activity，Material 深色父主题的 colorOnSurface /
+     *  textColorPrimary / colorControlNormal 都是浅色，压在浅色壁纸上看不清。浅色时改用壁纸色 museToneText /
+     *  museToneTextSub（与搜索页、设置页同一套）；深色壁纸不进这里，原样不变。 */
+    private void applyLightTone() {
+        if (!ThemeTone.isLight(this)) return;
+        try {
+            int ink = ThemeTone.inkColor(this);
+            int sub = LocalSourceHub.resolveThemeColor(this, R.attr.museToneTextSub, ink);
+            mToneInk = ink;
+            mBinding.transferPanel.transferPath.setTextColor(ink);
+            mBinding.transferPanel.transferUp.setTextColor(ink);
+            mBinding.transferPanel.transferPathBox.setTextColor(sub);
+            mBinding.transferPanel.transferEmpty.setTextColor(sub);
+            mBinding.transferPanel.transferHint.setTextColor(sub);
+            mBinding.transferPanel.transferSize.setTextColor(sub);
+            ColorStateList line = ColorStateList.valueOf(sub);
+            for (TextView edit : new TextView[]{mBinding.transferPanel.transferSearch, mBinding.transferPanel.transferName, mBinding.transferPanel.transferNewDir}) {
+                edit.setTextColor(ink);
+                edit.setHintTextColor(sub);
+                edit.setBackgroundTintList(line);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     // ---------------- 保存 ----------------
@@ -501,6 +531,7 @@ public class FileTransferActivity extends BaseActivity {
         public void onBindViewHolder(@NonNull Holder holder, int position) {
             File dir = items.get(position);
             holder.text.setText(dir.getName());
+            if (mToneInk != 0) holder.text.setTextColor(mToneInk);
             holder.itemView.setOnClickListener(v -> {
                 currentDir = dir;
                 mBinding.transferPanel.transferSearch.setText("");
