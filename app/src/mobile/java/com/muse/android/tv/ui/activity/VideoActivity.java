@@ -919,21 +919,32 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 cursor++;
             }
         }
-        // 推送图文：只带正文章进阅读器、不关本页——推送没有可回源的站点，阅读器里切到视频/图集话
-        // 会按推送 id 强播（丢线路表）；返回即回到本页的全集表，由本页选集分发。
-        boolean push = SiteApi.PUSH.equals(getKey());
-        if (push) {
-            chapters.clear();
-            chapters.add("$" + url);
-            position = 0;
-        }
-        if (chapters.isEmpty()) chapters.add("$" + url);
         Flag selected = mFlagAdapter == null || mFlagAdapter.isEmpty() ? null : mFlagAdapter.get(mFlagAdapter.getPosition());
         String flag = selected == null ? "" : selected.getFlag();
         Site site = getSite();
+        // 推送图文（1.10.31）：与详情页同样带全集进阅读器（目录列全部集、可互切），但推送没有可回源的站点——
+        // 阅读器内正文集就地渲染，切到图集/视频集时回传集位，由本页 selectEpisode 分发（线路表在本页）；
+        // 阅读器直接返回 → onActivityResult 关本页 → 回浏览器（与详情页“阅读器返回即离开详情页”一致）。
+        // 章节串按集位一一对应（空地址集用占位，不让阅读器跳过而错位）。
+        if (SiteApi.PUSH.equals(getKey()) && mEpisodeAdapter != null && !mEpisodeAdapter.getItems().isEmpty()) {
+            ArrayList<String> items = new ArrayList<>();
+            List<Episode> all = mEpisodeAdapter.getItems();
+            for (int i = 0; i < all.size(); i++) {
+                Episode item = all.get(i);
+                String name = item == null ? "" : item.getName();
+                String body = item == null ? "" : item.getUrl();
+                if (body == null || body.isEmpty()) body = NovelReaderActivity.PUSH_PLACEHOLDER + i;
+                items.add((name == null ? "" : name) + "$" + body);
+            }
+            player().stop();  // 本页留在阅读器下面：先停视频，免得阅读时后台还在出声（详情页路径是直接关本页）
+            NovelReaderActivity.startForPush(this, getName(), flag, items, mEpisodeAdapter.getPosition(),
+                    getHistoryKey(), getName(), getPic(), site == null ? "" : site.getName());
+            return;
+        }
+        if (chapters.isEmpty()) chapters.add("$" + url);
         NovelReaderActivity.start(this, getName(), getKey(), flag, chapters, position,
                 getHistoryKey(), getName(), getPic(), site == null ? "" : site.getName());
-        if (!push) finish();
+        finish();
     }
 
     /**
@@ -956,6 +967,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         // 推送图文：结果头为空时用推送带来的 playHeaders（UA/Referer=原网页），图床防盗链要用。
         Map<String, String> header = result.getHeader();
         if (SiteApi.PUSH.equals(getKey()) && (header == null || header.isEmpty())) header = headersFromJson(getIntent().getStringExtra("playHeaders"));
+        if (SiteApi.PUSH.equals(getKey())) player().stop();  // 同上：图片阅读器盖在本页上，先停视频
         ImageActivity.startForResult(this, title, picsUrl, header, names, ids, position, getKey(), getId(), getName(), getPic());
     }
 
@@ -3516,7 +3528,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode == RESULT_OK && requestCode == 1001) PlaybackIntent.onExternalResult(data, service()::dispatchNext, controller()::seekTo);
-        if (requestCode == ImageActivity.REQUEST_IMAGE) {
+        if (requestCode == ImageActivity.REQUEST_IMAGE || requestCode == NovelReaderActivity.REQUEST_PUSH_NOVEL) {
             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
             if (resultCode == RESULT_OK && position >= 0 && mEpisodeAdapter != null && position < mEpisodeAdapter.getItemCount()) {
                 mVod.selectEpisode(mEpisodeAdapter.getItems().get(position));
@@ -3524,8 +3536,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 // 与 VesperTV 源码同构（#63 恢复原设计，REQUEST_IMAGE 即源码的 1001）：
                 // 图片页未选话返回即结束本页——详情页对图片集是自动播放的，
                 // 保留详情页会让返回落到自动起播状态、退不回详情页浏览。
-                // 推送图文例外：本页是推送的全集表（正文/图集/视频），返回留在本页选别的集。
-                if (!SiteApi.PUSH.equals(getKey())) finish();
+                // 推送图文同样关本页（1.10.31）：阅读器返回 → 回浏览器；留在本页会被当前图文集再次拉起阅读器。
+                finish();
             }
         }
     }
