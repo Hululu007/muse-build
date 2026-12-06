@@ -1,7 +1,9 @@
 package com.muse.android.tv.ui.dialog;
 
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -39,6 +41,9 @@ public class EpisodeDialog extends BaseAlertDialog {
     private int page;
     private int spanCount;
     private int itemCount;
+    /** 页签行整屏翻：每屏固定 6 个等宽页签，rangeScreen = 当前屏序号。 */
+    private static final int RANGES_PER_SCREEN = 6;
+    private int rangeScreen;
 
     public static EpisodeDialog create() {
         return new EpisodeDialog();
@@ -72,7 +77,11 @@ public class EpisodeDialog extends BaseAlertDialog {
 
     @Override
     protected MaterialAlertDialogBuilder getBuilder() {
-        return builder().setView(getBinding().getRoot());
+        // 1.8.40：Material 弹窗在屏高 ≥480dp 时默认上下各留 80dp 透明边（values-h480dp），
+        // 电视 540dp 高只剩 380dp 给内容，5 行格子被弹窗底边截掉。上下边改为与左右相同的 24dp。
+        return builder().setView(getBinding().getRoot())
+                .setBackgroundInsetTop(ResUtil.dp2px(24))
+                .setBackgroundInsetBottom(ResUtil.dp2px(24));
     }
 
     @Override
@@ -81,6 +90,7 @@ public class EpisodeDialog extends BaseAlertDialog {
         page = episodes == null || episodes.isEmpty() ? 0 : Math.min(position / itemCount, getPageCount() - 1);
         rangeAdapter = new RangeAdapter();
         gridAdapter = new GridAdapter();
+        rangeScreen = page / RANGES_PER_SCREEN;
         binding.ranges.setItemAnimator(null);
         binding.ranges.setAdapter(rangeAdapter);
         binding.grid.setItemAnimator(null);
@@ -91,14 +101,32 @@ public class EpisodeDialog extends BaseAlertDialog {
         // 钉死布局批：格子区 5 行、页签行高度打开前定死（原版格子/页签尺寸不变）
         FixedLayout.pinPagedGrid(binding.grid, binding.ranges, 5, 12);
         capGridHeight();
-        binding.ranges.setSelectedPosition(page);
+        fitGridToWindow();
+        binding.ranges.setSelectedPosition(page - rangeFirst());
         binding.grid.setSelectedPosition(currentIndex());
         binding.ranges.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
             @Override
             public void onChildViewHolderSelected(@NonNull RecyclerView parent, @Nullable RecyclerView.ViewHolder child, int pos, int subposition) {
-                // 与详情页分段行一致：页签获得焦点（遥控左右移动）即切到该页
-                if (child != null && pos != page && pos >= 0 && pos < getPageCount()) setPage(pos);
+                // 与详情页分段行一致：页签获得焦点（遥控左右移动）即切到该页（pos 是本屏内序号）
+                int target = rangeFirst() + pos;
+                if (child != null && pos >= 0 && pos < rangeCount() && target != page) setPage(target);
             }
+        });
+        // 本屏最后一个页签按右 → 整屏翻到下一屏，焦点落在下一屏第一个；本屏第一个按左 → 翻到上一屏，焦点落在上一屏最后一个。
+        // 整屏翻由这里接管，leanback 的「焦点居中、逐格平移」不会发生（每屏只装完整页签，行内永远放得下，不需要滚动）
+        binding.ranges.setOnKeyInterceptListener(event -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            int sel = binding.ranges.getSelectedPosition();
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT && sel == rangeCount() - 1 && rangeFirst() + RANGES_PER_SCREEN < getPageCount()) {
+                flipRanges(rangeScreen + 1, 0);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT && sel == 0 && rangeScreen > 0) {
+                flipRanges(rangeScreen - 1, Integer.MAX_VALUE);
+                return true;
+            }
+            return false;
         });
         binding.grid.post(() -> binding.grid.requestFocus());
     }
@@ -131,6 +159,52 @@ public class EpisodeDialog extends BaseAlertDialog {
         if (max > 0 && params.height > max) FixedLayout.setHeight(binding.grid, max);
     }
 
+    /**
+     * 兜底：首帧绘制前按弹窗实际给的高度再核一次。格子底边超出弹窗内容区时把格子压到放得下，
+     * 让格子自己随焦点滚动（否则格子以为 5 行都可见、不滚，最后一行被弹窗截掉）。只看窗口，不看条目数。
+     */
+    private void fitGridToWindow() {
+        final android.view.View root = binding.getRoot();
+        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                ViewGroup.LayoutParams params = binding.grid.getLayoutParams();
+                if (params == null || params.height <= 0 || root.getHeight() <= 0) return true;
+                int over = binding.grid.getBottom() + root.getPaddingBottom() - root.getHeight();
+                if (over <= 0) return true;
+                FixedLayout.setHeight(binding.grid, Math.max(params.height - over, ResUtil.dp2px(48)));
+                return false;
+            }
+        });
+    }
+
+    private int rangeFirst() {
+        return rangeScreen * RANGES_PER_SCREEN;
+    }
+
+    private int rangeCount() {
+        return Math.max(0, Math.min(RANGES_PER_SCREEN, getPageCount() - rangeFirst()));
+    }
+
+    /** 整屏翻页签：换成新一屏的页签，焦点留在页签行的 local 位置，底下格子同步切到该段。 */
+    private void flipRanges(int screen, int local) {
+        int oldCount = rangeCount();
+        rangeScreen = screen;
+        int newCount = rangeCount();
+        int target = Math.max(0, Math.min(local, newCount - 1));
+        // 原地改绑（ItemAnimator 为 null，焦点所在的 ViewHolder 不被换掉），多出/少掉的尾巴单独增删
+        int common = Math.min(oldCount, newCount);
+        if (common > 0) rangeAdapter.notifyItemRangeChanged(0, common);
+        if (newCount > oldCount) rangeAdapter.notifyItemRangeInserted(oldCount, newCount - oldCount);
+        else if (newCount < oldCount) rangeAdapter.notifyItemRangeRemoved(newCount, oldCount - newCount);
+        binding.ranges.setSelectedPosition(target);
+        setPage(rangeFirst() + target);
+        binding.ranges.post(() -> {
+            if (!binding.ranges.hasFocus()) binding.ranges.requestFocus();
+        });
+    }
+
     private int getPageCount() {
         if (episodes == null) return 0;
         return (episodes.size() + itemCount - 1) / itemCount;
@@ -160,10 +234,10 @@ public class EpisodeDialog extends BaseAlertDialog {
 
     private void setPage(int page) {
         // 钉死布局批：页签只刷旧页、新页两格
-        int old = this.page;
+        if (page == this.page) return;
         this.page = page;
-        rangeAdapter.notifyItemChanged(old);
-        rangeAdapter.notifyItemChanged(page);
+        // 本屏页签原地刷新选中态（不换 ViewHolder，焦点不丢）；格子换成该段的集
+        if (rangeCount() > 0) rangeAdapter.notifyItemRangeChanged(0, rangeCount());
         gridAdapter.notifyDataSetChanged();
         binding.grid.setSelectedPosition(currentIndex());
     }
@@ -178,12 +252,18 @@ public class EpisodeDialog extends BaseAlertDialog {
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int pos) {
-            holder.binding.text.setText(rangeText(pos));
-            holder.binding.text.setSelected(pos == page);
+            // 6 个等宽：页签宽 = (行宽 − 6 个 marginEnd 8dp) / 6，样式/字号/内边距不变
+            int width = binding.ranges.getMeasuredWidth();
+            ViewGroup.LayoutParams lp = holder.binding.getRoot().getLayoutParams();
+            if (width > 0 && lp != null) lp.width = width / RANGES_PER_SCREEN - ResUtil.dp2px(8);
+            int global = rangeFirst() + pos;
+            holder.binding.text.setText(rangeText(global));
+            holder.binding.text.setSelected(global == page);
             holder.binding.getRoot().setOnClickListener(v -> {
                 // 确定键：切到该页（焦点切页已在选中监听里做）并把焦点交给格子
                 int p = holder.getAdapterPosition();
                 if (p == RecyclerView.NO_POSITION) return;
+                p += rangeFirst();
                 if (page != p) setPage(p);
                 binding.grid.requestFocus();
             });
@@ -191,7 +271,7 @@ public class EpisodeDialog extends BaseAlertDialog {
 
         @Override
         public int getItemCount() {
-            return getPageCount();
+            return rangeCount();
         }
 
         class ViewHolder extends RecyclerView.ViewHolder {
