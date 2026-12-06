@@ -1948,6 +1948,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private volatile Map<String, String> mPushManifestHeaders;
     private volatile String mPushProbeLines = "";
     private volatile String mPushProbePageUrl = "";
+    // 1.10.40 旧表小修（同 TV 1.8.38）：探针写入非空线路表时 web.getUrl() 的地址（页内 pushState 切集不触发 onPageStarted，mPushPageUrl 不变）；
+    // 点推重探拿到空表且当前地址已与它不同 → 旧表作废，按无线路处理。切页时清。
+    private volatile String mPushLinesWebUrl = "";
     private volatile boolean mPushPlayPending = false;
     private volatile String mPushPagePic = "";
     // push v33 M1：推送带简介/年份/地区——页完时从当前页 DOM 只读取一次（零网络请求），切页即清。
@@ -2563,6 +2566,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // push v1：导航开始，清多线探针状态（海报 mPushPagePic 不清，活过详情→播放页一跳）；记当前页地址。
                 mPushPageUrl = url;
                 mPushProbeLines = "";
+                mPushLinesWebUrl = "";
                 mPushPageContent = "";
                 mPushPageYear = "";
                 mPushPageArea = "";
@@ -3764,6 +3768,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 if (!storePushProbeLines(obj, json) && mPushPlayPending) {
                     // 重探回来是空表：旧表是上一页的，不能留给续跑用。
                     mPushProbeLines = "";
+                    mPushLinesWebUrl = "";
                 }
                 updatePushButton();
             } catch (Throwable ignored) {
@@ -3785,6 +3790,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             if (lines != null && lines.length() > 0) {
                 boolean renamed = dedupePushLineNames(lines);
                 mPushProbeLines = renamed ? obj.toString() : json;
+                mPushLinesWebUrl = curWebUrl();
                 DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 多线探针 线路=" + lines.length(), false);
                 String diag = obj.optString("diag");
                 if (!diag.isEmpty()) DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 探针诊断 " + diag, false);
@@ -4152,6 +4158,13 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         }
     }
 
+    /** 1.10.40：WebView 当前地址（含页内 pushState 改的地址）；取不到时空串。 */
+    private String curWebUrl() {
+        if (mBinding == null || mBinding.web == null) return "";
+        String u = mBinding.web.getUrl();
+        return u == null ? "" : u;
+    }
+
     /** push v2：探针就绪后的续跑——取流顺位见方法内注释（探针 mainStream 优先），转原生播放器；无流则留在网页。 */
     private void continuePushPlay() {
         // push v8：单片模式（无线路表但 120 秒内嗅到过流）也放行。
@@ -4174,7 +4187,13 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 storePushStreamFields(pobj);
                 // push v17 F2：点推现跑同时把本次线路表写回 mPushProbeLines——表与流一起现取现用，
                 // 晚渲染站的表在点推时仍能赶上。页锚定：只在探针跑的仍是当前页时写，旧页表不写回新页。
-                if (mPushProbePageUrl.equals(mPushPageUrl)) storePushProbeLines(pobj, pobj.toString());
+                if (mPushProbePageUrl.equals(mPushPageUrl) && !storePushProbeLines(pobj, pobj.toString())
+                        && !mPushLinesWebUrl.isEmpty() && !mPushLinesWebUrl.equals(curWebUrl())) {
+                    // 1.10.40 旧表小修：页内已切走（地址变了）而重探是空表——旧表不是当前页的，清掉按无线路走（流/提示），不推旧表。
+                    mPushProbeLines = "";
+                    mPushLinesWebUrl = "";
+                    DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 点推重探 空表且地址已变，旧表作废", false);
+                }
             } else {
                 mPushMainStream = "";
                 mPushKvsUrl = "";
