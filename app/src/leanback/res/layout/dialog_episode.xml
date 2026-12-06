@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -12,7 +13,7 @@
         android:textColor="?attr/colorOnSurface"
         android:textSize="18sp" />
 
-    <com.muse.android.tv.ui.custom.CustomRecyclerView
+    <androidx.leanback.widget.HorizontalGridView
         android:id="@+id/ranges"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -21,11 +22,12 @@
         android:clipToPadding="false"
         android:overScrollMode="never" />
 
-    <com.muse.android.tv.ui.custom.CustomRecyclerView
+    <androidx.leanback.widget.VerticalGridView
         android:id="@+id/grid"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
+        app:focusOutFront="true"
         android:clipChildren="false"
         android:clipToPadding="false"
         android:overScrollMode="never" />
