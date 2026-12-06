@@ -14,6 +14,7 @@ import com.google.android.material.button.MaterialButton;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import com.muse.android.tv.utils.Translator;
 
 /**
  * 「全部分类」弹窗的列表适配器。
@@ -68,7 +69,7 @@ public class TypeDialogAdapter extends RecyclerView.Adapter<TypeDialogAdapter.Vi
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Class item = mFiltered.get(position);
-        holder.button.setText(item.getTypeName());
+        Translator.bind(holder.button, item.getTypeName());
         holder.button.setSelected(item.isSelected());
         holder.button.setOnClickListener(v -> listener.onItemClick(item));
     }

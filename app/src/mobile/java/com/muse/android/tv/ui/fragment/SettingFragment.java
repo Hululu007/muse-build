@@ -57,6 +57,7 @@ import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.muse.android.tv.utils.Translator;
 
 public class SettingFragment extends BaseFragment implements ConfigListener, SiteListener, LiveListener {
 
@@ -102,6 +103,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     private void setOtherText() {
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+        setTranslateText();
         setFileHideText();
         mBinding.netInfoText.setText(Setting.getSwitch(PlayerSetting.isNetInfo()));
         setMediaInfoText();
@@ -164,6 +166,8 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.liveHome.setOnClickListener(this::onLiveHome);
         mBinding.wall.setOnLongClickListener(this::onWallEdit);
         mBinding.incognito.setOnClickListener(this::setIncognito);
+        mBinding.translate.setOnClickListener(this::setTranslate);
+        mBinding.translateApi.setOnClickListener(this::setTranslateApi);
         mBinding.fileHide.setOnClickListener(this::setFileHide);
         mBinding.netInfo.setOnClickListener(this::setNetInfo);
         mBinding.mediaInfo.setOnClickListener(this::setMediaInfo);
@@ -325,6 +329,20 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     private void setIncognito(View view) {
         Setting.putIncognito(!Setting.isIncognito());
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+    }
+
+    private void setTranslateText() {
+        mBinding.translateText.setText(Setting.getSwitch(Translator.isOn()));
+        mBinding.translateApiText.setText(Translator.getApiSummary());
+    }
+
+    private void setTranslate(View view) {
+        Translator.setOn(!Translator.isOn());
+        setTranslateText();
+    }
+
+    private void setTranslateApi(View view) {
+        Translator.showApiDialog(requireActivity(), this::setTranslateText);
     }
 
     private void setNetInfo(View view) {

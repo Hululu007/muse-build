@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_translate">翻译</string>
+    <string name="setting_translate_api">翻译接口</string>
+    <string name="translate_api_title">翻译接口（按顺序轮询，前一个成功后面的不再请求）</string>
+    <string name="translate_api_keep_one">至少保留一个翻译接口</string>
+    <string name="translate_custom_prefix">自定义：</string>
+    <string name="translate_custom_add">添加自定义接口</string>
+    <string name="translate_custom_manage">编辑自定义接口</string>
+    <string name="translate_custom_edit">编辑自定义接口</string>
+    <string name="translate_custom_save">保存</string>
+    <string name="translate_custom_test">测试</string>
+    <string name="translate_custom_delete">删除</string>
+    <string name="translate_custom_testing">测试中…（用一句英文调用这个接口）</string>
+    <string name="translate_custom_name">名称</string>
+    <string name="translate_custom_name_hint">比如：我的接口</string>
+    <string name="translate_custom_url">地址模板（{q} = 要翻的原文，自动编码）</string>
+    <string name="translate_custom_url_hint">https://example.com/translate?to=zh&amp;text={q}</string>
+    <string name="translate_custom_method">请求方式</string>
+    <string name="translate_custom_body">请求体模板（POST 用，{q} 按 Content-Type 自动编码）</string>
+    <string name="translate_custom_body_hint">{\"text\":\"{q}\",\"to\":\"zh\"}</string>
+    <string name="translate_custom_ctype">Content-Type（POST 用，可空）</string>
+    <string name="translate_custom_ctype_hint">application/json</string>
+    <string name="translate_custom_headers">请求头（可空，每行一个 Key: Value）</string>
+    <string name="translate_custom_headers_hint">Authorization: Bearer xxx</string>
+    <string name="translate_custom_path">结果路径（留空 = 返回本身就是译文）</string>
+    <string name="translate_custom_path_hint">data 或 [0][0] 或 translations.0.text</string>
+    <string name="translate_custom_batch">允许合批（多行一起翻；接口必须按行原样返回）</string>
+</resources>

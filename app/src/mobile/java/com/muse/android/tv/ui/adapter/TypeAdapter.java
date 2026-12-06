@@ -14,6 +14,7 @@ import com.muse.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.muse.android.tv.utils.Translator;
 
 public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
 
@@ -81,7 +82,7 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Class item = mItems.get(position);
-        holder.binding.text.setText(item.getTypeName());
+        Translator.bind(holder.binding.text, item.getTypeName());
         holder.binding.text.setSelected(item.isSelected());
         holder.binding.text.setOnClickListener(v -> listener.onItemClick(position, item));
     }

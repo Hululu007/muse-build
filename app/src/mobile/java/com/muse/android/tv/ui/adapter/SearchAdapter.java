@@ -10,6 +10,7 @@ import com.bumptech.glide.Glide;
 import com.muse.android.tv.bean.Vod;
 import com.muse.android.tv.databinding.AdapterSearchBinding;
 import com.muse.android.tv.utils.ImgUtil;
+import com.muse.android.tv.utils.Translator;
 
 public class SearchAdapter extends BaseDiffAdapter<Vod, SearchAdapter.ViewHolder> {
 
@@ -33,7 +34,7 @@ public class SearchAdapter extends BaseDiffAdapter<Vod, SearchAdapter.ViewHolder
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Vod item = getItem(position);
-        holder.binding.name.setText(item.getName());
+        Translator.bind(holder.binding.name, item.getName());
         holder.binding.site.setText(item.getSiteName());
         holder.binding.remark.setText(item.getRemarks());
         holder.binding.site.setVisibility(item.getSiteVisible());
