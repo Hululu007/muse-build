@@ -9,6 +9,7 @@ import com.muse.android.tv.databinding.DialogContentBinding;
 import com.muse.android.tv.ui.custom.CustomMovement;
 import com.github.bassaer.library.MDColor;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.muse.android.tv.utils.Translator;
 
 public class ContentDialog extends BaseAlertDialog {
 
@@ -41,6 +42,7 @@ public class ContentDialog extends BaseAlertDialog {
     @Override
     protected void initView() {
         binding.text.setText(content, TextView.BufferType.SPANNABLE);
+        Translator.spans(binding.text);
         binding.text.setLinkTextColor(MDColor.YELLOW_500);
         CustomMovement.bind(binding.text);
     }

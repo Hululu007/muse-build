@@ -8,6 +8,7 @@ import com.muse.android.tv.databinding.AdapterVodRectBinding;
 import com.muse.android.tv.ui.base.BaseVodHolder;
 import com.muse.android.tv.ui.presenter.VodPresenter;
 import com.muse.android.tv.utils.ImgUtil;
+import com.muse.android.tv.utils.Translator;
 
 public class VodRectHolder extends BaseVodHolder {
 
@@ -28,7 +29,7 @@ public class VodRectHolder extends BaseVodHolder {
 
     @Override
     public void initView(Vod item) {
-        binding.name.setText(item.getName());
+        Translator.bind(binding.name, item.getName());
         binding.year.setText(item.getYear());
         binding.site.setText(item.getSiteName());
         binding.remark.setText(item.getRemarks());

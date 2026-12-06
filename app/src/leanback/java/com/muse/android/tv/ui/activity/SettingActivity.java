@@ -56,6 +56,7 @@ import org.greenrobot.eventbus.ThreadMode;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import com.muse.android.tv.utils.Translator;
 
 public class SettingActivity extends BaseActivity implements ConfigListener, SiteListener, LiveListener, DohDialog.Listener {
 
@@ -96,6 +97,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
         setLocalSourceText();
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+        setTranslateText();
         setFileHideText();
         mBinding.sizeText.setText((size = ResUtil.getStringArray(R.array.select_size))[PlayerSetting.getSize()]);
         setSearchCapText();
@@ -163,6 +165,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.liveHome.setOnClickListener(this::onLiveHome);
         mBinding.wall.setOnLongClickListener(this::onWallEdit);
         mBinding.incognito.setOnClickListener(this::setIncognito);
+        mBinding.translate.setOnClickListener(this::setTranslate);
+        mBinding.translateApi.setOnClickListener(this::setTranslateApi);
         mBinding.fileHide.setOnClickListener(this::setFileHide);
         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
@@ -366,6 +370,20 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private void setIncognito(View view) {
         Setting.putIncognito(!Setting.isIncognito());
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+    }
+
+    private void setTranslateText() {
+        mBinding.translateText.setText(Setting.getSwitch(Translator.isOn()));
+        mBinding.translateApiText.setText(Translator.getApiSummary());
+    }
+
+    private void setTranslate(View view) {
+        Translator.setOn(!Translator.isOn());
+        setTranslateText();
+    }
+
+    private void setTranslateApi(View view) {
+        Translator.showApiDialog(this, this::setTranslateText);
     }
 
     private void setSize(View view) {
