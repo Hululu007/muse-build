@@ -12,6 +12,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -2025,6 +2026,12 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private HashSet<String> mResErrUrls = new HashSet<>();
     private HashSet<String> mConsoleErrSeen = new HashSet<>();
     private Runnable mForceShowWeb;
+    // 黑屏修复 F：v96 首扫前“藏页面”改用近透明（不再设 INVISIBLE）。INVISIBLE 会让 WebView 内核把页面当后台，
+    // 站方播放器若在藏着时自动起播，视频画面层挂不上（有声无画、控制栏点不出）。近透明下页面始终在前台。
+    // mWebHidden=true 期间吞掉触摸/鼠标/按键，等同原来 INVISIBLE 不可点。
+    private boolean mWebHidden;
+    // 非 0：alpha=0 时系统渲染层可能整块跳过 WebView 绘制，等于又让页面停画；1% 透明度肉眼看不见（hsck 横幅照样不闪）。
+    private static final float WEB_HIDE_ALPHA = 0.01f;
     private WebChromeClient mChromeClient;
     private View mCustomView;
     private WebChromeClient.CustomViewCallback mCustomCallback;
@@ -2256,9 +2263,15 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mBinding.pushPlay.setOnClickListener(view -> playNative());
         // 点页面只用来唤回/续住上下栏，手势原样透传给页面（不消费）
         mBinding.web.setOnTouchListener((view, event) -> {
+            // 黑屏修复 F：首扫前页面近透明，触摸（含鼠标点击）一律吞掉，不穿透到看不见的页面。
+            if (mWebHidden) return true;
             if (event.getAction() == MotionEvent.ACTION_UP) showBars();
             return false;
         });
+        // 黑屏修复 F：首扫前鼠标悬停/滚轮与遥控按键也吞掉（返回键放行），等同原 INVISIBLE 时页面收不到输入。
+        mBinding.web.setOnHoverListener((view, event) -> mWebHidden);
+        mBinding.web.setOnGenericMotionListener((view, event) -> mWebHidden);
+        mBinding.web.setOnKeyListener((view, keyCode, event) -> mWebHidden && keyCode != KeyEvent.KEYCODE_BACK);
     }
 
     /** 只留顶栏：常驻不自动隐藏（像浏览器一样）；全屏播放时顶栏由全屏视图接管隐藏。 */
@@ -2577,9 +2590,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // v96：先藏 webview，等 CLEAN_JS 首扫跑完再显示——hsck 首页顶部 58 条赌博横幅在首扫前会闪约 0.25 秒。
                 mBlankRecovered = false;
                 mViewportInjected = false;
-                view.setVisibility(View.INVISIBLE);
+                hideWebForClean(view);
                 if (mForceShowWeb != null) view.removeCallbacks(mForceShowWeb);
-                mForceShowWeb = () -> view.setVisibility(View.VISIBLE);
+                mForceShowWeb = () -> showWebAfterClean(view);
                 view.postDelayed(mForceShowWeb, 5000);
                 // push v1：导航开始，清多线探针状态（海报 mPushPagePic 不清，活过详情→播放页一跳）；记当前页地址。
                 mPushPageUrl = url;
@@ -3023,7 +3036,19 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     /** v76：跑 CLEAN_JS 前先把跳转状态（真实站落地与否）告诉页面，供假链接/广告墙规则用。 */
     private void evalCleanJs(WebView view) {
         String flag = "window.__museJumpDone=" + (TextUtils.isEmpty(mJumpHost) ? "true" : "false") + ";";
-        view.evaluateJavascript(flag + CLICK_MARK_JS + CLEAN_JS, value -> view.setVisibility(View.VISIBLE));
+        view.evaluateJavascript(flag + CLICK_MARK_JS + CLEAN_JS, value -> showWebAfterClean(view));
+    }
+
+    /** 黑屏修复 F：首扫前藏页面——保持 VISIBLE，只调近透明并吞输入（替代原 INVISIBLE）。 */
+    private void hideWebForClean(WebView view) {
+        mWebHidden = true;
+        view.setAlpha(WEB_HIDE_ALPHA);
+    }
+
+    /** 黑屏修复 F：首扫回调 / 5 秒兜底——恢复不透明、放开输入（替代原 setVisibility(VISIBLE)）。 */
+    private void showWebAfterClean(WebView view) {
+        mWebHidden = false;
+        view.setAlpha(1f);
     }
 
     /** push v23 P2'：点按意图记录脚本——window 捕获阶段（早于站方在 document 上的捕获监听、早于广告脚本的 window.open）
