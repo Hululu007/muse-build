@@ -259,7 +259,6 @@
             android:background="?attr/museSelItem"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:nextFocusDown="@id/translate"
             android:orientation="horizontal">
 
             <com.google.android.material.textview.MaterialTextView
@@ -289,8 +288,6 @@
             android:background="?attr/museSelItem"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:nextFocusDown="@id/translateApi"
-            android:nextFocusUp="@id/incognito"
             android:orientation="horizontal">
 
             <com.google.android.material.textview.MaterialTextView
@@ -320,8 +317,6 @@
             android:background="?attr/museSelItem"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:nextFocusDown="@id/fileHide"
-            android:nextFocusUp="@id/translate"
             android:orientation="horizontal">
 
             <com.google.android.material.textview.MaterialTextView
@@ -351,7 +346,6 @@
             android:background="?attr/museSelItem"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:nextFocusUp="@id/translateApi"
             android:orientation="horizontal">
 
             <com.google.android.material.textview.MaterialTextView
