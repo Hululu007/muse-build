@@ -8,6 +8,7 @@ import com.muse.android.tv.databinding.AdapterVodOvalBinding;
 import com.muse.android.tv.ui.adapter.VodAdapter;
 import com.muse.android.tv.ui.base.BaseVodHolder;
 import com.muse.android.tv.utils.ImgUtil;
+import com.muse.android.tv.utils.Translator;
 
 public class VodOvalHolder extends BaseVodHolder {
 
@@ -28,7 +29,7 @@ public class VodOvalHolder extends BaseVodHolder {
 
     @Override
     public void initView(Vod item) {
-        binding.name.setText(item.getName());
+        Translator.bind(binding.name, item.getName());
         binding.name.setVisibility(item.getNameVisible());
         binding.getRoot().setOnClickListener(v -> listener.onItemClick(item));
         binding.getRoot().setOnLongClickListener(v -> listener.onLongClick(item));

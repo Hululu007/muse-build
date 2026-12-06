@@ -135,6 +135,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import com.muse.android.tv.utils.Translator;
 
 public class VideoActivity extends PlaybackActivity implements Clock.Callback, CustomKeyDown.Listener, ControlDialog.Listener, ParseDialog.Listener, VodPlaybackHost, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener {
 
@@ -695,7 +696,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public String getVodName() {
-        String name = mBinding.name.getText().toString();
+        String name = Translator.raw(mBinding.name);
         return name.isEmpty() ? getName() : name;
     }
 
@@ -2270,7 +2271,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mHistory = history;
         mBinding.swipeLayout.setRefreshing(false);
         mBinding.progressLayout.showContent();
-        mBinding.name.setText(item.getName());
+        Translator.bind(mBinding.name, item.getName());
         App.removeCallbacks(mR4);
         setArtwork(item.getPic());
         checkKeepImg();
@@ -2288,7 +2289,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void renderVodMetadata(String name, String pic) {
         if (name.isEmpty() && pic.isEmpty()) return;
-        if (!name.isEmpty()) mBinding.name.setText(name);
+        if (!name.isEmpty()) Translator.bind(mBinding.name, name);
         if (!pic.isEmpty()) setArtwork();
         updateKeep();
     }
@@ -2301,7 +2302,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void renderFallbackName(String name) {
-        mBinding.name.setText(name);
+        Translator.bind(mBinding.name, name);
     }
 
     @Override
@@ -2384,7 +2385,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     public void renderPlaybackMetadata(MediaMetadata metadata) {
         if (service() != null && isOwner()) player().setMetadata(metadata);
-        mBinding.control.title.setText(metadata.displayTitle);
+        Translator.bindPart(mBinding.control.title, metadata.displayTitle, metadata.title);
         mBinding.control.title.setSelected(true);
     }
 
@@ -2485,6 +2486,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (view == mBinding.content) setContentVisible();
         view.setLinkTextColor(view.getCurrentTextColor());
         CustomMovement.bind(view);
+        if (view == mBinding.director || view == mBinding.actor || view == mBinding.content) Translator.spans(view);
     }
 
     private void setContentVisible() {
@@ -2550,7 +2552,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onName() {
-        String name = mBinding.name.getText().toString();
+        String name = Translator.raw(mBinding.name);
         Notify.show(getString(R.string.detail_search, name));
         mVod.search(name);
     }
