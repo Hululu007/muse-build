@@ -275,24 +275,6 @@ public class NovelActivity extends BaseActivity {
         return getSharedPreferences("novel_tv", 0);
     }
 
-    /**
-     * 推送图文：站点键为空（只有推送入口这样传）且有集表时，翻页到本章顶/底再翻 → 切上一集/下一集，
-     * 由 gotoEpisode 按集类型分发（正文页内渲染、图集开图片页、正片回传详情页播放）。
-     */
-    private boolean pushEdgeStep(boolean forward) {
-        if (!mSiteKey.isEmpty() || isLocal() || !hasEpisodes()) return false;
-        int target = mEpisodePosition + (forward ? 1 : -1);
-        if (target < 0 || target >= mEpisodeNames.size()) return false;
-        android.view.View child = mBinding.scrollView.getChildAt(0);
-        if (child == null) return false;
-        int max = Math.max(0, child.getHeight() - mBinding.scrollView.getHeight());
-        int y = mBinding.scrollView.getScrollY();
-        boolean edge = forward ? y >= max - 4 : y <= 4;
-        if (!edge) return false;
-        gotoEpisode(target);
-        return true;
-    }
-
     private boolean hasEpisodes() {
         return mEpisodeNames != null && mEpisodeNames.size() > 1;
     }
@@ -1073,14 +1055,10 @@ public class NovelActivity extends BaseActivity {
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (mAutoScrolling) stopAutoScroll();
-                // 推送图文（1.8.29）：本章已在顶部时，上一页 = 上一集（可跨到别的态）
-                if (pushEdgeStep(false)) return true;
                 mBinding.scrollView.smoothScrollBy(0, -getPageScroll());
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 if (mAutoScrolling) stopAutoScroll();
-                // 推送图文（1.8.29）：本章已翻到底时，下一页 = 下一集（正文→图集→正片）
-                if (pushEdgeStep(true)) return true;
                 mBinding.scrollView.smoothScrollBy(0, getPageScroll());
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
