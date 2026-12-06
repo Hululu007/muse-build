@@ -2607,7 +2607,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void onEpisodes() {
         if (mEpisodeAdapter == null || mEpisodeAdapter.getItemCount() == 0) return;
-        EpisodeDialog.create().episodes(mEpisodeAdapter.getItems()).position(mEpisodeAdapter.getPosition()).show(this);
+        EpisodeDialog.create().episodes(mEpisodeAdapter.getItems()).position(mEpisodeAdapter.getPosition()).reverse(isRevSort()).show(this);
     }
 
     private void onMediaInfo() {
