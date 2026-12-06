@@ -124,6 +124,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import com.muse.android.tv.utils.Translator;
 
 public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, CustomKeyDownVod.Listener, ParseDialog.Listener, ArrayAdapter.OnClickListener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, Clock.Callback {
 
@@ -622,7 +623,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public String getVodName() {
-        String name = mBinding.name.getText().toString();
+        String name = Translator.raw(mBinding.name);
         return name.isEmpty() ? getName() : name;
     }
 
@@ -2011,7 +2012,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     public void renderDetail(Vod item, History history) {
         mHistory = history;
         mBinding.progressLayout.showContent();
-        mBinding.name.setText(item.getName());
+        Translator.bind(mBinding.name, item.getName());
         mBinding.video.requestFocus();
         App.removeCallbacks(mR4);
         setArtwork(item.getPic());
@@ -2030,7 +2031,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void renderVodMetadata(String name, String pic) {
         if (name.isEmpty() && pic.isEmpty()) return;
-        if (!name.isEmpty()) mBinding.name.setText(name);
+        if (!name.isEmpty()) Translator.bind(mBinding.name, name);
         if (!name.isEmpty()) setPartAdapter();
         if (!pic.isEmpty()) setArtwork();
         updateKeep();
@@ -2044,7 +2045,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderFallbackName(String name) {
-        mBinding.name.setText(name);
+        Translator.bind(mBinding.name, name);
     }
 
     @Override
@@ -2154,7 +2155,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderPlaybackMetadata(MediaMetadata metadata) {
         if (service() != null && isOwner()) player().setMetadata(metadata);
-        mBinding.widget.title.setText(metadata.displayTitle);
+        Translator.bindPart(mBinding.widget.title, metadata.displayTitle, metadata.title);
         mBinding.widget.title.setSelected(true);
     }
 
@@ -2248,6 +2249,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
         view.setLinkTextColor(ThemeTone.isLight(this) ? ResUtil.getColor(R.color.muse_tone_accent) : MDColor.YELLOW_500);
         CustomMovement.bind(view);
+        if (view == mBinding.director || view == mBinding.actor) Translator.spans(view);
     }
 
     private ClickableSpan clickableSpan(Result result) {

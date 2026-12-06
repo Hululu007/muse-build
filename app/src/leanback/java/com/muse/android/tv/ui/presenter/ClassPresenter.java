@@ -11,6 +11,7 @@ import com.muse.android.tv.bean.Cache;
 import com.muse.android.tv.bean.Class;
 import com.muse.android.tv.databinding.AdapterTypeBinding;
 import com.muse.android.tv.utils.ResUtil;
+import com.muse.android.tv.utils.Translator;
 
 /**
  * 分类条 presenter（原版 OK 5.1.6 大屏版 R3/P 的移植）。
@@ -48,7 +49,7 @@ public class ClassPresenter extends Presenter {
     public void onBindViewHolder(@NonNull Presenter.ViewHolder viewHolder, Object object) {
         Class item = (Class) object;
         ViewHolder holder = (ViewHolder) viewHolder;
-        holder.binding.text.setText(item.getTypeName());
+        Translator.bind(holder.binding.text, item.getTypeName());
         boolean hasFilter = !Cache.get(item).isEmpty();
         int icon = !hasFilter ? 0 : item.getFilter() ? R.drawable.ic_vod_filter_off : R.drawable.ic_vod_filter_on;
         holder.binding.text.setCompoundDrawablesWithIntrinsicBounds(0, 0, icon, 0);

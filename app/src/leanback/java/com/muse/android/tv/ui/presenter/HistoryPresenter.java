@@ -13,6 +13,7 @@ import com.muse.android.tv.bean.History;
 import com.muse.android.tv.databinding.AdapterVodBinding;
 import com.muse.android.tv.utils.ImgUtil;
 import com.muse.android.tv.utils.ResUtil;
+import com.muse.android.tv.utils.Translator;
 
 public class HistoryPresenter extends Presenter {
 
@@ -72,7 +73,7 @@ public class HistoryPresenter extends Presenter {
         boolean same = item.getVodName().equals(item.getVodRemarks());
         ViewHolder holder = (ViewHolder) viewHolder;
         setClickListener(holder.view, item);
-        holder.binding.name.setText(item.getVodName());
+        Translator.bind(holder.binding.name, item.getVodName());
         holder.binding.site.setText(item.getSiteName());
         holder.binding.remark.setText(item.getVodRemarks());
         holder.binding.site.setVisibility(item.getSiteVisible());
