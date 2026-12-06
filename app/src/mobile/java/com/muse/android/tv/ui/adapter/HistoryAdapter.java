@@ -11,6 +11,7 @@ import com.muse.android.tv.api.config.VodConfig;
 import com.muse.android.tv.bean.History;
 import com.muse.android.tv.databinding.AdapterVodBinding;
 import com.muse.android.tv.utils.ImgUtil;
+import com.muse.android.tv.utils.Translator;
 
 public class HistoryAdapter extends BaseDiffAdapter<History, HistoryAdapter.ViewHolder> {
 
@@ -68,7 +69,7 @@ public class HistoryAdapter extends BaseDiffAdapter<History, HistoryAdapter.View
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         History item = getItem(position);
         boolean same = item.getVodName().equals(item.getVodRemarks());
-        holder.binding.name.setText(item.getVodName());
+        Translator.bind(holder.binding.name, item.getVodName());
         holder.binding.site.setText(item.getSiteName());
         holder.binding.remark.setText(item.getVodRemarks());
         holder.binding.site.setVisibility(item.getSiteVisible());
