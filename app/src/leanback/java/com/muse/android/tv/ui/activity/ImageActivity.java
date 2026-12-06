@@ -32,7 +32,6 @@ import com.muse.android.tv.api.SiteApi;
 import com.muse.android.tv.bean.Result;
 import com.muse.android.tv.databinding.ActivityImageBinding;
 import com.muse.android.tv.ui.comic.ComicImageLoader;
-import com.muse.android.tv.ui.comic.StripUnscramble;
 import com.muse.android.tv.ui.comic.LocalComics;
 import com.muse.android.tv.utils.Notify;
 import com.muse.android.tv.utils.ResUtil;
@@ -290,13 +289,12 @@ public class ImageActivity extends BaseActivity {
             showPicsEpisode(position, target);
             return;
         }
-        if (isDirectMedia(target) && !mSiteKey.isEmpty() && !SiteApi.PUSH.equals(mSiteKey) && !mVodId.isEmpty()) {
+        if (isDirectMedia(target) && !mSiteKey.isEmpty() && !mVodId.isEmpty()) {
             VideoActivity.startForceEpisode(this, mSiteKey, mVodId, mVodName, mVodPic, mEpisodeNames.get(position), position);
             finish();
             return;
         }
-        // 推送（推送详情已把站点键置空，这里再兜一层）：无可回源站点，非图集话回传详情页分发
-        if (mSiteKey.isEmpty() || SiteApi.PUSH.equals(mSiteKey) || target.startsWith("novel://")) {
+        if (mSiteKey.isEmpty() || target.startsWith("novel://")) {
             returnPosition(position);
             return;
         }
@@ -456,11 +454,7 @@ public class ImageActivity extends BaseActivity {
         LazyHeaders.Builder builder = new LazyHeaders.Builder();
         if (!mUserAgent.isEmpty()) builder.addHeader("User-Agent", mUserAgent);
         if (!mReferer.isEmpty()) builder.addHeader("Referer", mReferer);
-        // 推送漫画：带切条标记（|jmsc=）的图先去标记、按条数挂还原变换；无标记的图原路不变。
-        int strips = StripUnscramble.strips(url);
-        GlideUrl glideUrl = new GlideUrl(StripUnscramble.clean(url), builder.build());
-        if (strips > 0) stripRequest(view, glideUrl, position).transform(new StripUnscramble(strips)).into(view);
-        else stripRequest(view, glideUrl, position).into(view);
+        stripRequest(view, new GlideUrl(url, builder.build()), position).into(view);
     }
 
     private void loadImage(ImageView view, String url) {
@@ -472,10 +466,7 @@ public class ImageActivity extends BaseActivity {
         LazyHeaders.Builder builder = new LazyHeaders.Builder();
         if (!mUserAgent.isEmpty()) builder.addHeader("User-Agent", mUserAgent);
         if (!mReferer.isEmpty()) builder.addHeader("Referer", mReferer);
-        int strips = StripUnscramble.strips(url);
-        GlideUrl glideUrl = new GlideUrl(StripUnscramble.clean(url), builder.build());
-        if (strips > 0) Glide.with(this).load(glideUrl).transform(new StripUnscramble(strips)).into(view);
-        else Glide.with(this).load(glideUrl).into(view);
+        Glide.with(this).load(new GlideUrl(url, builder.build())).into(view);
     }
 
     private void showImage() {
