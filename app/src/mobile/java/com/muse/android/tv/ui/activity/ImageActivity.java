@@ -30,10 +30,8 @@ import androidx.viewpager2.widget.ViewPager2;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.model.GlideUrl;
 import com.muse.android.tv.App;
-import com.muse.android.tv.api.SiteApi;
 import com.muse.android.tv.ui.comic.ComicImageLoader;
 import com.muse.android.tv.ui.comic.LocalComics;
-import com.muse.android.tv.ui.comic.StripUnscramble;
 import com.muse.android.tv.utils.Notify;
 import com.muse.android.tv.utils.Task;
 import com.bumptech.glide.load.model.LazyHeaders;
@@ -631,14 +629,7 @@ public class ImageActivity extends BaseActivity {
         // 目标话是视频直链且带作品上下文（详情页入口）：直接强播该话（序号定位），一跳到位；
         // 否则照旧回传序号给调用页（阅读器入口、纯漫画源）续行分发
         String target = position < mEpisodeIds.size() ? mEpisodeIds.get(position) : "";
-        if (target == null) target = "";
-        // 目标话本身就是图集（pics://，推送图文/漫画章已带全图）：页内换图续看（与电视版 showPicsEpisode 同构），不回传
-        if (target.startsWith("pics://")) {
-            showPicsEpisode(position, target);
-            return;
-        }
-        // 推送：没有可回源的站点，视频话不按推送 id 强播（会丢线路表），回传序号由详情页分发
-        if (!SiteApi.PUSH.equals(mVodKey) && !mVodKey.isEmpty() && !mVodId.isEmpty() && isDirectMedia(target)) {
+        if (!mVodKey.isEmpty() && !mVodId.isEmpty() && isDirectMedia(target)) {
             VideoActivity.startForcePlay(this, mVodKey, mVodId, mVodTitle, mVodPic, mEpisodeNames.get(position), position);
             finish();
             return;
@@ -647,23 +638,6 @@ public class ImageActivity extends BaseActivity {
         intent.putExtra("episode_position", position);
         setResult(RESULT_OK, intent);
         finish();
-    }
-
-    /** 图集话页内换图续看（电视版同名方法的手机移植）：换图源、回第 1 页、刷新标题/切话钮/页码条。 */
-    private void showPicsEpisode(int position, String picsUrl) {
-        mEpisodePosition = position;
-        mImages.clear();
-        mImages.addAll(Arrays.asList(picsUrl.substring("pics://".length()).split("&&")));
-        mPageZooms.clear();
-        mZoom = 1.0f;
-        mAdapter.notifyDataSetChanged();
-        mBinding.list.scrollToPosition(0);
-        mBinding.pager.setCurrentItem(0, false);
-        mBinding.pageSeek.setMax(Math.max(0, mImages.size() - 1));
-        updateTitle();
-        updateNavButtons();
-        updatePageInfo(0);
-        resetPan();
     }
 
     /** 目标标识是一整条无空白的 http(s) 直链即视频话（与阅读器 isMediaUrl 同口径）。 */
@@ -686,11 +660,7 @@ public class ImageActivity extends BaseActivity {
         LazyHeaders.Builder builder = new LazyHeaders.Builder();
         if (!mUserAgent.isEmpty()) builder.addHeader("User-Agent", mUserAgent);
         if (!mReferer.isEmpty()) builder.addHeader("Referer", mReferer);
-        // 推送漫画：带切条标记（|jmsc=）的图先去标记、按条数挂还原变换；无标记的图原路不变。
-        int strips = StripUnscramble.strips(url);
-        GlideUrl glideUrl = new GlideUrl(StripUnscramble.clean(url), builder.build());
-        if (strips > 0) Glide.with(this).load(glideUrl).transform(new StripUnscramble(strips)).into(view);
-        else Glide.with(this).load(glideUrl).into(view);
+        Glide.with(this).load(new GlideUrl(url, builder.build())).into(view);
         view.setOnClickListener(v -> toggleControls());
         applyZoom(view, pageZoom(position));
     }

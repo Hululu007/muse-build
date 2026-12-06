@@ -121,11 +121,6 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
     private static final String BOOKMARK_PREFS = "novel_bookmarks";
     private static final String EXTRA_LOCAL_PATH = "novel_local_path";
     private static final String LOCAL = "local://";
-    /** 推送图文（1.10.31）：推送详情页以 startForResult 拉起，阅读器内切到非正文集时回传集位给推送详情页分发。 */
-    public static final int REQUEST_PUSH_NOVEL = 1101;
-    /** 推送集无地址（未解析的视频集）时的占位标识，只为章节与集位一一对应，不会被当正文打开。 */
-    public static final String PUSH_PLACEHOLDER = "pushep://";
-    private static final String EXTRA_PUSH_RETURN = "novel_push_return";
     /** 目录网格最小列数（列数按面板可用宽度自适应后 clamp 的下限；窄面板只剩 1 列时整列居中）。 */
     private static final int CATALOG_MIN_COLUMNS = 1;
     /** 目录网格最大列数（clamp 的上限，避免宽屏上窄条目挤成一排）。 */
@@ -155,7 +150,6 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
     private String siteName = "";
     private String localPath = "";
     private boolean openedOnce;
-    private boolean pushReturn;
     private int pendingPercent = -1;
     private boolean loading;
     private boolean seeking;
@@ -460,7 +454,6 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
         vodPic = safe(intent.getStringExtra(EXTRA_VOD_PIC));
         siteName = safe(intent.getStringExtra(EXTRA_SITE_NAME));
         localPath = safe(intent.getStringExtra(EXTRA_LOCAL_PATH));
-        pushReturn = intent.getBooleanExtra(EXTRA_PUSH_RETURN, false);
         ArrayList<String> items = intent.getStringArrayListExtra(EXTRA_ITEMS);
         if (items == null) items = new ArrayList<>();
         for (String item : items) {
@@ -482,16 +475,6 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
 
     /** 打开指定章节：正文已在内存则直接渲染，否则回源拉取。 */
     private void open(int position) {
-        // 推送图文：切到图集/视频集（非 novel://）→ 回传集位，由推送详情页按集类型分发（图集进图片阅读器、视频就地播放）
-        if (pushReturn && openedOnce && position != index && position >= 0 && position < targets.size()
-                && !targets.get(position).startsWith(NOVEL)) {
-            saveProgress();
-            Intent back = new Intent();
-            back.putExtra("episode_position", position);
-            setResult(RESULT_OK, back);
-            finish();
-            return;
-        }
         if (openedOnce && position != index) saveProgress();
         openedOnce = true;
         index = position;
@@ -934,11 +917,6 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
     private void turnPageSmart(boolean forward) {
         if (loading) return;
         setAutoScroll(false);
-        // 推送图文（1.10.31）：本章已翻到底/顶时，「下一页/上一页」直接进下一集/上一集（可跨到图集、正片）
-        if (pushReturn && atChapterEdge(forward)) {
-            step(forward ? 1 : -1);
-            return;
-        }
         if (isPaged()) {
             if (flipMode == FLIP_CURL) {
                 if (forward) mBinding.curlView.turnNextAnimated();
@@ -1160,21 +1138,6 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
     }
 
     /** 整屏翻页：按可视高度前进/后退一屏，保留少量重叠避免断句（仅供「上一页/下一页」功能键）。 */
-    /** 当前章是否已在末页（forward）/首页：分页模式看页码，上下模式看滚动位置。 */
-    private boolean atChapterEdge(boolean forward) {
-        if (isPaged()) {
-            int cur = flipMode == FLIP_CURL ? mBinding.curlView.getCurrentPage() : mBinding.slideView.getCurrentPage();
-            int count = flipMode == FLIP_CURL ? mBinding.curlView.getPageCount() : mBinding.slideView.getPageCount();
-            return forward ? cur >= count - 1 : cur <= 0;
-        }
-        View child = mBinding.scrollView.getChildAt(0);
-        if (child == null) return false;
-        int max = Math.max(0, child.getHeight() - mBinding.scrollView.getHeight());
-        int y = mBinding.scrollView.getScrollY();
-        int slack = (int) (4 * getResources().getDisplayMetrics().density);
-        return forward ? y >= max - slack : y <= slack;
-    }
-
     private void turnPage(boolean forward) {
         View child = mBinding.scrollView.getChildAt(0);
         if (child == null) return;
@@ -1988,27 +1951,6 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
         intent.putStringArrayListExtra(EXTRA_ITEMS, items);
         intent.putExtra(EXTRA_INDEX, Math.max(0, Math.min(position, items.size() - 1)));
         activity.startActivity(intent);
-    }
-
-    /**
-     * 推送图文启动（1.10.31）：items 与推送详情页集表一一对应（空地址集用 PUSH_PLACEHOLDER 占位），
-     * 站点键置空（推送无可回源站点），以 REQUEST_PUSH_NOVEL 拉起；直接返回 = RESULT_CANCELED，推送详情页随之关闭回浏览器。
-     */
-    public static void startForPush(Activity activity, String title, String flag, @Nullable ArrayList<String> items, int position,
-                                    String keepKey, String vodName, String vodPic, String siteName) {
-        if (activity == null || items == null || items.isEmpty()) return;
-        Intent intent = new Intent(activity, NovelReaderActivity.class);
-        intent.putExtra(EXTRA_TITLE, string(title));
-        intent.putExtra(EXTRA_KEY, "");
-        intent.putExtra(EXTRA_FLAG, string(flag));
-        intent.putExtra(EXTRA_KEEP_KEY, string(keepKey));
-        intent.putExtra(EXTRA_VOD_NAME, string(vodName));
-        intent.putExtra(EXTRA_VOD_PIC, string(vodPic));
-        intent.putExtra(EXTRA_SITE_NAME, string(siteName));
-        intent.putExtra(EXTRA_PUSH_RETURN, true);
-        intent.putStringArrayListExtra(EXTRA_ITEMS, items);
-        intent.putExtra(EXTRA_INDEX, Math.max(0, Math.min(position, items.size() - 1)));
-        activity.startActivityForResult(intent, REQUEST_PUSH_NOVEL);
     }
 
     /** 本地书启动：items 为 LocalBooks.chapterItems 生成的 章名$local://偏移:长度 列表。 */
