@@ -1,0 +1,56 @@
+--- a/app/build.gradle	2026-12-05 01:32:42.803779571 +0000
++++ b/app/build.gradle	2026-12-05 01:32:42.805429558 +0000
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.29"
++        versionName "1.8.30"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-05 01:32:42.800119686 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-05 01:32:42.801878537 +0000
+@@ -134,6 +134,11 @@
+     private Map<String, String> mWebEpHeaders = Collections.emptyMap();
+     /** push v32（方案 R，电视 v19 补）：网页源本集正交 WebView 嗅探时的播放页地址；嗅探失败（error_play_parse）按回落 b 用浏览器打开它。 */
+     private String mWebSniffPage;
++    // 1.10.32/1.8.30 推送图文：阅读器（正文/图集）回传选中的集。回到本页时 onActivityResult 先于 onResume，
++    // 而本页从未交给播放器视频时 isOwner()=false、onResume 必走 onReclaim→mVod.refresh()——refresh 按「上次在播请求」
++    // （正文/图集）恢复选中并重发，把阅读器又拉起来；正片走探活/现解是异步的，回调见正片已不是选中集就丢弃。
++    // 记下这次阅读器选中的集，本轮 onReclaim 见它仍是选中集就不 refresh（它已在 selectEpisode 里起播）；onResume 结束即清。
++    private Episode mReaderPick;
+     /** push v32：网页源 parse=1 先走 HttpEpisodeResolver 的轮次号；换集/重播后旧回调作废。 */
+     private int mWebResolveSeq;
+     private FlagAdapter mFlagAdapter;
+@@ -2865,10 +2870,19 @@
+ 
+     @Override
+     protected void onReclaim() {
++        Episode pick = mReaderPick;
++        mReaderPick = null;
++        if (pick != null && pick.isSelected()) return;
+         mVod.refresh();
+     }
+ 
+     @Override
++    protected void onResume() {
++        super.onResume();
++        mReaderPick = null;
++    }
++
++    @Override
+     protected void onStateChanged(int state) {
+         switch (state) {
+             case Player.STATE_BUFFERING:
+@@ -3110,7 +3124,9 @@
+             else {
+                 // 小说朗读跨章接力：上一实例离开时正在朗读，则新实例自动续读。
+                 mNovelTtsContinue = requestCode == NovelActivity.REQUEST_NOVEL && data.getBooleanExtra("tts_continue", false);
+-                mVod.selectEpisode(mEpisodeAdapter.getItems().get(position));
++                Episode pick = mEpisodeAdapter.getItems().get(position);
++                mReaderPick = pick;
++                mVod.selectEpisode(pick);
+             }
+         }
+     }

@@ -1,0 +1,56 @@
+--- a/app/build.gradle	2026-12-05 01:32:42.785715531 +0000
++++ b/app/build.gradle	2026-12-05 01:32:42.787442533 +0000
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.10.31"
++        versionName "1.10.32"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+--- a/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-05 01:32:42.780955935 +0000
++++ b/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-05 01:32:42.783614636 +0000
+@@ -173,6 +173,11 @@
+     private WebPlayActivity.BrowserResolveCallback mBrowserResolveCallback;
+     /** push v32（方案 R）：网页源本集正交 WebView 嗅探时的播放页地址；嗅探失败（error_play_parse）按 Liu 选的回落 b 用浏览器打开它。 */
+     private String mWebSniffPage;
++    // 1.10.32/1.8.30 推送图文：阅读器（正文/图集）回传选中的集。回到本页时 onActivityResult 先于 onResume，
++    // 而本页从未交给播放器视频时 isOwner()=false、onResume 必走 onReclaim→mVod.refresh()——refresh 按「上次在播请求」
++    // （正文/图集）恢复选中并重发，把阅读器又拉起来；正片走探活/现解是异步的，回调见正片已不是选中集就丢弃。
++    // 记下这次阅读器选中的集，本轮 onReclaim 见它仍是选中集就不 refresh（它已在 selectEpisode 里起播）；onResume 结束即清。
++    private Episode mReaderPick;
+     /** push v32：网页源 parse=1 先走 HttpEpisodeResolver 的轮次号；换集/重播后旧回调作废。 */
+     private int mWebResolveSeq;
+     private long mInfoTxBytes;
+@@ -3274,10 +3279,19 @@
+ 
+     @Override
+     protected void onReclaim() {
++        Episode pick = mReaderPick;
++        mReaderPick = null;
++        if (pick != null && pick.isSelected()) return;
+         mVod.refresh();
+     }
+ 
+     @Override
++    protected void onResume() {
++        super.onResume();
++        mReaderPick = null;
++    }
++
++    @Override
+     protected void onStateChanged(int state) {
+         switch (state) {
+             case Player.STATE_BUFFERING:
+@@ -3531,7 +3545,9 @@
+         if (requestCode == ImageActivity.REQUEST_IMAGE || requestCode == NovelReaderActivity.REQUEST_PUSH_NOVEL) {
+             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
+             if (resultCode == RESULT_OK && position >= 0 && mEpisodeAdapter != null && position < mEpisodeAdapter.getItemCount()) {
+-                mVod.selectEpisode(mEpisodeAdapter.getItems().get(position));
++                Episode pick = mEpisodeAdapter.getItems().get(position);
++                mReaderPick = pick;
++                mVod.selectEpisode(pick);
+             } else {
+                 // 与 VesperTV 源码同构（#63 恢复原设计，REQUEST_IMAGE 即源码的 1001）：
+                 // 图片页未选话返回即结束本页——详情页对图片集是自动播放的，

@@ -1,0 +1,70 @@
+diff -ruN a/app/build.gradle b/app/build.gradle
+--- a/app/build.gradle	2026-12-05 08:40:32.802103703 +0800
++++ b/app/build.gradle	2026-12-05 08:40:32.806103703 +0800
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.28"
++        versionName "1.8.29"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java	2026-12-05 08:40:32.747103704 +0800
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java	2026-12-05 08:40:32.753103704 +0800
+@@ -275,6 +275,24 @@
+         return getSharedPreferences("novel_tv", 0);
+     }
+ 
++    /**
++     * 推送图文：站点键为空（只有推送入口这样传）且有集表时，翻页到本章顶/底再翻 → 切上一集/下一集，
++     * 由 gotoEpisode 按集类型分发（正文页内渲染、图集开图片页、正片回传详情页播放）。
++     */
++    private boolean pushEdgeStep(boolean forward) {
++        if (!mSiteKey.isEmpty() || isLocal() || !hasEpisodes()) return false;
++        int target = mEpisodePosition + (forward ? 1 : -1);
++        if (target < 0 || target >= mEpisodeNames.size()) return false;
++        android.view.View child = mBinding.scrollView.getChildAt(0);
++        if (child == null) return false;
++        int max = Math.max(0, child.getHeight() - mBinding.scrollView.getHeight());
++        int y = mBinding.scrollView.getScrollY();
++        boolean edge = forward ? y >= max - 4 : y <= 4;
++        if (!edge) return false;
++        gotoEpisode(target);
++        return true;
++    }
++
+     private boolean hasEpisodes() {
+         return mEpisodeNames != null && mEpisodeNames.size() > 1;
+     }
+@@ -1055,10 +1073,14 @@
+                 return true;
+             case KeyEvent.KEYCODE_DPAD_LEFT:
+                 if (mAutoScrolling) stopAutoScroll();
++                // 推送图文（1.8.29）：本章已在顶部时，上一页 = 上一集（可跨到别的态）
++                if (pushEdgeStep(false)) return true;
+                 mBinding.scrollView.smoothScrollBy(0, -getPageScroll());
+                 return true;
+             case KeyEvent.KEYCODE_DPAD_RIGHT:
+                 if (mAutoScrolling) stopAutoScroll();
++                // 推送图文（1.8.29）：本章已翻到底时，下一页 = 下一集（正文→图集→正片）
++                if (pushEdgeStep(true)) return true;
+                 mBinding.scrollView.smoothScrollBy(0, getPageScroll());
+                 return true;
+             case KeyEvent.KEYCODE_DPAD_CENTER:
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-05 08:40:32.693103704 +0800
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-05 08:40:32.700103704 +0800
+@@ -3103,8 +3103,9 @@
+         if (requestCode == NovelActivity.REQUEST_NOVEL || requestCode == ImageActivity.REQUEST_IMAGE) {
+             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
+             if (resultCode != RESULT_OK || position < 0 || mEpisodeAdapter == null || position >= mEpisodeAdapter.getItemCount()) {
+-                // 推送图文：本页是推送的全集表，阅读器未选话返回时留在本页。
+-                if (!SiteApi.PUSH.equals(getKey())) finish();
++                // 推送图文同样关本页（1.8.29）：阅读器返回 → 回浏览器，与详情页路径一致；
++                // 留在本页时当前选中的正文/图集集会被再次拉起阅读器，退不出去。
++                finish();
+             }
+             else {
+                 // 小说朗读跨章接力：上一实例离开时正在朗读，则新实例自动续读。
