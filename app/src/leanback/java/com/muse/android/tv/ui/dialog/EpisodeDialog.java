@@ -52,6 +52,12 @@ public class EpisodeDialog extends BaseAlertDialog {
     private boolean rangesTouching;
     /** 遥控整屏翻进行中：页签行已对齐屏首，setPage 不再平滑滚动定位，免得和对齐打架。 */
     private boolean flippingRanges;
+    /** 切段刷新延后中（1.8.48）：选中回调在 layout 期间触发时，notify 必须等 layout 结束。 */
+    private boolean pageRefreshPending;
+    /** 页签高亮上次已刷新的段号，延后刷新时只刷旧/新两格。 */
+    private int notifiedPage;
+    /** 延后刷新时是否跳过页签行平滑定位（遥控整屏翻已对齐屏首）。 */
+    private boolean pendingSkipSync;
 
     public static EpisodeDialog create() {
         return new EpisodeDialog();
@@ -102,6 +108,7 @@ public class EpisodeDialog extends BaseAlertDialog {
         rangeAdapter = new RangeAdapter();
         gridAdapter = new GridAdapter();
         rangeScreen = page / RANGES_PER_SCREEN;
+        notifiedPage = page;
         binding.ranges.setItemAnimator(null);
         // 触屏联动（1.8.47）：页签行装全部段、每签固定 1/6 行宽，触屏可连续滑动浏览（照手机版）；
         // 焦点滚动用最小滚动：遥控在屏内移焦点时行不漂移，整屏翻仍由按键拦截接管对齐到屏首。
@@ -354,15 +361,41 @@ public class EpisodeDialog extends BaseAlertDialog {
 
     private void setPage(int page) {
         if (page == this.page) return;
-        int old = this.page;
+        // 状态先更新：选中回调/点击随后进来时看到的已是新段，不会重复切段
         this.page = page;
         rangeScreen = page / RANGES_PER_SCREEN;
-        // 页签只刷旧段、新段两格（不换 ViewHolder，焦点不丢）；格子换成该段的集
-        rangeAdapter.notifyItemChanged(old);
-        rangeAdapter.notifyItemChanged(page);
+        // 1.8.48：leanback 的 onChildViewHolderSelected 是在 onLayoutChildren 里派发的
+        // （dispatchChildSelected），此刻直接 notifyItemChanged 会撞 RecyclerView 的
+        // assertNotInLayoutOrScroll 崩溃（实机点段标签 26-50/51-75 即崩）。
+        // layout 期间只记状态，刷新延后到下一帧；不在 layout 时照旧立即刷新，手感不变。
+        if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+            pendingSkipSync = flippingRanges;
+            if (!pageRefreshPending) {
+                pageRefreshPending = true;
+                binding.ranges.post(this::refreshPage);
+            }
+        } else {
+            refreshPage();
+        }
+    }
+
+    /** 切段后的界面刷新：页签只刷旧段、新段两格（不换 ViewHolder，焦点不丢）；格子换成该段的集。 */
+    private void refreshPage() {
+        // post 到下一帧后若仍在 layout（连续切段），再延一帧，绝不在 layout 中 notify
+        if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+            binding.ranges.post(this::refreshPage);
+            return;
+        }
+        pageRefreshPending = false;
+        if (notifiedPage != page) {
+            rangeAdapter.notifyItemChanged(notifiedPage);
+            rangeAdapter.notifyItemChanged(page);
+            notifiedPage = page;
+        }
         gridAdapter.notifyDataSetChanged();
         binding.grid.setSelectedPosition(currentIndex());
-        syncRangesToPage();
+        if (pendingSkipSync) pendingSkipSync = false;
+        else syncRangesToPage();
     }
 
     /** 页签行同步定位到当前段：当前段不在可视区时平滑滚过去（触屏滑格子翻段/点远段后高亮跟上）。
