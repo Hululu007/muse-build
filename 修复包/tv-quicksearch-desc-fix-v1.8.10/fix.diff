@@ -1,0 +1,239 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 37de372..c6ffd68 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@ android {
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.9"
++        versionName "1.8.10"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+diff --git a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java
+index 7ad84b0..a1dbff2 100644
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java
+@@ -141,6 +141,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost,
+     private QualityAdapter mQualityAdapter;
+     private ArrayAdapter mArrayAdapter;
+     private PartAdapter mPartAdapter;
++    private boolean mQuickRequested;
+     private QuickAdapter mQuickAdapter;
+     private ViewGroup.LayoutParams mFrameParams;
+     private CustomKeyDownVod mKeyDown;
+@@ -508,7 +509,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost,
+         mBinding.array.setAdapter(mArrayAdapter = new ArrayAdapter(this));
+         mBinding.part.setHorizontalSpacing(ResUtil.dp2px(8));
+         mBinding.part.setRowHeight(capsuleHeight(R.layout.adapter_part, mBinding.part));
+-        mBinding.part.setAdapter(mPartAdapter = new PartAdapter(item -> mVod.search(item)));
++        mBinding.part.setAdapter(mPartAdapter = new PartAdapter(this::onPartClick));
+         mBinding.quick.setHorizontalSpacing(ResUtil.dp2px(8));
+         mBinding.quick.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+         mBinding.quick.setAdapter(mQuickAdapter = new QuickAdapter(this));
+@@ -2030,10 +2031,39 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost,
+ 
+     @Override
+     public void renderSources(List<Vod> items) {
+-        mQuickAdapter.addAll(items);
++        // 电视快搜批：交来的是完整列表，整表替换（原来追加，切源时会重复）
++        boolean wasGone = isGone(mBinding.quick);
++        mQuickAdapter.setItems(items);
+         mBinding.quick.setVisibility(mQuickAdapter.isEmpty() ? View.GONE : View.VISIBLE);
++        if (mQuickRequested && wasGone && !mQuickAdapter.isEmpty()) revealQuick();
+     }
+ 
++    // 电视快搜批（Liu 2026-12-02 报）：点分词芯片后先提示在搜，结果行出现时滚进可视区（快搜行在页面最底下，
++    // 分词行已贴屏幕底边，原来结果落在屏幕外又不给任何提示，看上去像点了没反应）；超时仍无结果再提示一次。
++    private void onPartClick(String item) {
++        mQuickRequested = true;
++        Notify.show("快搜中：" + item);
++        App.post(mQuickEmpty, 15000);
++        mVod.search(item);
++    }
++
++    private void revealQuick() {
++        mQuickRequested = false;
++        App.removeCallbacks(mQuickEmpty);
++        if (isFullscreen()) return;
++        mBinding.scroll.post(() -> {
++            int target = mBinding.quick.getBottom() + ResUtil.dp2px(16) - mBinding.scroll.getHeight();
++            if (target > mBinding.scroll.getScrollY()) mBinding.scroll.smoothScrollTo(0, target);
++        });
++        updateFocus();
++    }
++
++    private final Runnable mQuickEmpty = () -> {
++        if (!mQuickRequested) return;
++        mQuickRequested = false;
++        if (mQuickAdapter.isEmpty()) Notify.show("快搜没有找到其他源");
++    };
++
+     @Override
+     public void renderHistory(History history) {
+         mHistory = history;
+@@ -2284,9 +2314,18 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost,
+         hideInfo();
+     }
+ 
++    // 电视简介超链接批（Liu 2026-12-02 报）：简介原文带 [a=cr:…] 链接标记，原来直接把原文塞进弹窗，
++    // 显示成源码；改成跟导演/演员一样过 Sniffer.buildClickable，点链接走同一个搜索并关掉弹窗。
+     private void onContent() {
+         if (mBinding.content.getTag() == null) return;
+-        ContentDialog.create().content(mBinding.content.getTag().toString()).show(this);
++        ContentDialog dialog = ContentDialog.create();
++        dialog.content(Sniffer.buildClickable(mBinding.content.getTag().toString(), result -> new ClickableSpan() {
++            @Override
++            public void onClick(@NonNull View view) {
++                if (dialog.isAdded()) dialog.dismissAllowingStateLoss();
++                clickableSpan(result).onClick(view);
++            }
++        })).show(this);
+     }
+ 
+     private void onKeep() {
+diff --git a/app/src/leanback/java/com/muse/android/tv/ui/adapter/QuickAdapter.java b/app/src/leanback/java/com/muse/android/tv/ui/adapter/QuickAdapter.java
+index e07a978..f3465c9 100644
+--- a/app/src/leanback/java/com/muse/android/tv/ui/adapter/QuickAdapter.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/adapter/QuickAdapter.java
+@@ -37,6 +37,12 @@ public class QuickAdapter extends RecyclerView.Adapter<QuickAdapter.ViewHolder>
+         notifyItemRemoved(position);
+     }
+ 
++    public void setItems(List<Vod> items) {
++        mItems.clear();
++        mItems.addAll(items);
++        notifyDataSetChanged();
++    }
++
+     public void clear() {
+         mItems.clear();
+         notifyDataSetChanged();
+diff --git a/app/src/leanback/java/com/muse/android/tv/utils/PartUtil.java b/app/src/leanback/java/com/muse/android/tv/utils/PartUtil.java
+index 6d058b3..64fada9 100644
+--- a/app/src/leanback/java/com/muse/android/tv/utils/PartUtil.java
++++ b/app/src/leanback/java/com/muse/android/tv/utils/PartUtil.java
+@@ -22,10 +22,15 @@ public class PartUtil {
+         else if (text.contains(" ")) rawSplits = text.split(" ");
+         else rawSplits = extractYear(text);
+         items.add(text);
+-        Arrays.stream(rawSplits).map(String::trim).map(s -> s.contains(" ") ? s.split(" ")[0].trim() : s).filter(s -> !s.isEmpty()).forEach(items::add);
++        Arrays.stream(rawSplits).map(String::trim).map(s -> s.contains(" ") ? s.split(" ")[0].trim() : s).filter(PartUtil::isUseful).forEach(items::add);
+         return new ArrayList<>(items);
+     }
+ 
++    // 电视快搜批（Liu 2026-12-02 报）：纯标点/符号（如“-”）切出来的芯片没有搜索意义，丢掉
++    private static boolean isUseful(String s) {
++        return !s.isEmpty() && !s.matches("[\\p{P}\\p{S}\\s]+");
++    }
++
+     private static String[] extractSeason(String text) {
+         Matcher matcher = PATTERN_SEASON.matcher(text);
+         if (matcher.find()) {
+diff --git a/app/src/main/java/com/muse/android/tv/model/SiteViewModel.java b/app/src/main/java/com/muse/android/tv/model/SiteViewModel.java
+index fcd7a67..6791c12 100644
+--- a/app/src/main/java/com/muse/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/muse/android/tv/model/SiteViewModel.java
+@@ -73,7 +73,7 @@ public class SiteViewModel extends ViewModel {
+     }
+ 
+     public void searchContent(List<Site> sites, String keyword, boolean quick) {
+-        searches.start(sites, site -> SearchTask.create(site, keyword, quick), search::postValue);
++        searches.start(sites, site -> SearchTask.create(site, keyword, quick), search::setValue);
+     }
+ 
+     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable) {
+diff --git a/app/src/main/java/com/muse/android/tv/model/ViewModelSearchRunner.java b/app/src/main/java/com/muse/android/tv/model/ViewModelSearchRunner.java
+index 292645e..e7959ff 100644
+--- a/app/src/main/java/com/muse/android/tv/model/ViewModelSearchRunner.java
++++ b/app/src/main/java/com/muse/android/tv/model/ViewModelSearchRunner.java
+@@ -1,5 +1,6 @@
+ package com.muse.android.tv.model;
+ 
++import com.muse.android.tv.App;
+ import com.muse.android.tv.Constant;
+ import com.muse.android.tv.bean.Result;
+ import com.muse.android.tv.bean.Site;
+@@ -50,9 +51,11 @@ final class ViewModelSearchRunner {
+         FluentFuture<Result> future = FluentFuture.from(Task.largeExecutor().submit(callable)).withTimeout(Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS, Task.scheduler());
+         futures.add(future);
+         future.addCallback(Task.callback(
+-                result -> {
++                // 电视快搜批（Liu 2026-12-02 报）：逐站结果切回主线程逐条交付，并在主线程再核对批次；
++                // 原来走 LiveData.postValue，多站相近时间返回会被合并成只剩最后一条，前面站的结果丢失。
++                result -> App.post(() -> {
+                     if (epoch.get() == current) onResult.accept(result);
+-                }
++                })
+         ), MoreExecutors.directExecutor());
+     }
+ }
+diff --git a/app/src/main/java/com/muse/android/tv/playback/vod/VodFallbackPolicy.java b/app/src/main/java/com/muse/android/tv/playback/vod/VodFallbackPolicy.java
+index eeec193..447c3d6 100644
+--- a/app/src/main/java/com/muse/android/tv/playback/vod/VodFallbackPolicy.java
++++ b/app/src/main/java/com/muse/android/tv/playback/vod/VodFallbackPolicy.java
+@@ -5,6 +5,7 @@ import com.muse.android.tv.bean.Flag;
+ import com.muse.android.tv.bean.Result;
+ import com.muse.android.tv.bean.Site;
+ import com.muse.android.tv.bean.Vod;
++import com.github.catvod.utils.Trans;
+ 
+ import java.util.ArrayList;
+ import java.util.List;
+@@ -43,20 +44,31 @@ class VodFallbackPolicy {
+         state.setSearchKeyword(keyword);
+         state.setAutoFallback(autoFallback);
+         state.setSelectFirstSource(autoFallback);
++        state.setSources(new ArrayList<>());
+         host.onSearchStarted(keyword);
+         dataSource.searchContent(getSearchableSites(), keyword, true);
+     }
+ 
++    // 电视快搜批（Liu 2026-12-02 报）：各站结果累加去重（原来每站回来都整表覆盖，
++    // 后回来的空站会把先回来的结果冲掉）；renderSources 每次交出完整列表，由界面整表替换。
+     void onSearchResult(Result result) {
++        if (result == null) return;
+         List<Vod> items = new ArrayList<>(result.getList());
+         items.removeIf(this::mismatch);
+-        state.setSources(items);
++        if (items.isEmpty()) return;
++        List<Vod> merged = new ArrayList<>(state.getSources());
++        for (Vod item : items) if (!contains(merged, item)) merged.add(item);
++        state.setSources(merged);
+         if (state.isSelectFirstSource() && state.hasSources()) nextSource();
+         else host.renderSources(state.getSources());
+-        if (items.isEmpty()) return;
+         host.onSearchResult();
+     }
+ 
++    private boolean contains(List<Vod> items, Vod target) {
++        for (Vod item : items) if (item.getSiteKey().equals(target.getSiteKey()) && item.getId().equals(target.getId())) return true;
++        return false;
++    }
++
+     private void fallbackToNextLineOrSource() {
+         if (!host.isSiteChangeable()) return;
+         if (fallbackToNextLine()) return;
+@@ -99,9 +111,18 @@ class VodFallbackPolicy {
+     }
+ 
+     private boolean mismatch(Vod item) {
+-        if (host.getVodId().equals(item.getId())) return true;
++        if (host.getVodId().equals(item.getId()) && (item.getSiteKey().isEmpty() || item.getSiteKey().equals(host.getVodKey()))) return true;
+         if (state.hasFailedId(item.getId())) return true;
+-        if (state.isAutoFallback()) return !item.getName().equals(state.getSearchKeyword());
+-        return !item.getName().contains(state.getSearchKeyword());
++        // 搜索词发出前已做繁转简，比对时两边同样转简，免得繁体片名把各站结果全筛掉
++        String keyword = simplify(state.getSearchKeyword());
++        String name = simplify(item.getName());
++        if (state.isAutoFallback()) return !name.equals(keyword);
++        return !name.contains(keyword);
++    }
++
++    private static String simplify(String text) {
++        if (text == null) return "";
++        String result = Trans.t2s(text);
++        return result == null ? text.trim() : result.trim();
+     }
+ }

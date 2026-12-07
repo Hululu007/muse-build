@@ -1,0 +1,22 @@
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java (1.8.19 3a95f6d)
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java (1.8.23 03eaf8d)
+@@ -1214,7 +1214,8 @@
+         "ry{var ms=document.querySelectorAll('.modal');for(var i=0;i<ms.length;i++){var m=ms[i];if(m.classList.contains",
+         "('in')||m.classList.contains('show'))return true;var ds='';try{ds=getComputedStyle(m).display;}catch(e){ds=m.s",
+         "tyle.display||'';}if(ds&&ds!=='none')return true;}}catch(e){}return false;}function sspUnlock(){try{if(sspModa",
+-        "lOpen())return;if(__musePlayerMenuOpen())return;var bd=document.querySelectorAll('.modal-backdrop');for(var i=0;i<bd.length;i++)kill(bd[i]);var",
++        // 1.8.23：xhamster 上 sspUnlock 不做（与手机版实际行为一致：手机此处抛错被 try 吞掉）。
++        "lOpen())return;if((location.hostname||'').indexOf('xhamster')>=0)return;if(__musePlayerMenuOpen())return;var bd=document.querySelectorAll('.modal-backdrop');for(var i=0;i<bd.length;i++)kill(bd[i]);var",
+         " b=document.body;if(b&&!document.querySelector('.dx-drawer--open')){if(b.classList)b.classList.remove('modal-o",
+         "pen');if(b.style){b.style.overflow='';b.style.paddingRight='';}}}catch(e){}}function killSspSlots(){sspCss();v",
+         "ar n=0,mk=0;var q=[];try{q=document.querySelectorAll('.ssp-layout,[data-ssp-layout-role],[data-ssp-slot-key],.",
+@@ -1254,7 +1255,8 @@
+         "r2.width>=window.innerWidth*0.4||r2.height>=window.innerHeight*0.5){var w=im.parentElement,hid=false;while(w&&",
+         "w!==document.body){var csw=getComputedStyle(w);if(csw.position==='fixed'||csw.position==='absolute'){var rw=w.",
+         "getBoundingClientRect();if(rw.width>=window.innerWidth*0.4||rw.height>=window.innerHeight*0.5){w.style.display",
+-        "='none';hid=true;}break;}w=w.parentElement;}if(!hid)kill(im);}}}}var dvs=document.querySelectorAll('div');for(",
++        // 1.8.23（Liu 2026-12-03）：xhamster 按手机版实际行为处理——手机版 sweep 到这里就因守卫函数嵌套而中断，后面的覆盖层/底部广告大循环等都不跑；电视这里只对 xhamster 直接返回，其他站保持 1.8.19。
++        "='none';hid=true;}break;}w=w.parentElement;}if(!hid)kill(im);}}}}if((location.hostname||'').indexOf('xhamster')>=0)return;var dvs=document.querySelectorAll('div');for(",
+         "var k=0;k<dvs.length;k++){var d=dvs[k];if(!d.isConnected)continue;if(inAgeGate(d))continue;if(inSameHostLink(d",
+         "))continue;if(isContent(d))continue;if(d.querySelector&&d.querySelector('video'))continue;if(__museInPlayer(d)||__musePlayerMenu(d))continue;if(isClickTrap(d)){k",
+         "ill(d);continue;}if(isChallenge(d))continue;if(isModal(d)||isOpaqueModal(d)||isBigOverlay(d))d.style.display='",

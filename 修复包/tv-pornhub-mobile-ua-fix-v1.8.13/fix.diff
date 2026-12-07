@@ -1,0 +1,106 @@
+diff --git a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+index f0818b5..08bbed0 100644
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+@@ -2563,6 +2563,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+                     if ("1".equals(blankVal) && !mBlankRecovered && !TextUtils.isEmpty(mAnchorUrl) && !mAnchorUrl.equals(url)) {
+                         mBlankRecovered = true;
+                         DebugLogStore.add("WebPlay", "blank page, reload anchor url=" + mAnchorUrl);
++                        applySiteUa(mAnchorUrl);
+                         view.loadUrl(mAnchorUrl);
+                     }
+                 });
+@@ -2655,6 +2656,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+                             DebugLogStore.add(LogCategory.AD, "WebPlay", "push v28 放行新窗口 目标=" + url + " 手势=" + isUserGesture
+                                     + " 点=" + (clickSnap == null ? "-" : (clickSnap[0].isEmpty() ? "元素" : clickSnap[0])), false);
+                             mFollowJumpHost = true;
++                            applySiteUa(url);
+                             view.loadUrl(url);
+                         } else {
+                             // push v49/v33：拦下的外站新窗口（window.open / target=_blank）记广告拦截日志。
+@@ -3036,7 +3038,10 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+         if (!TextUtils.isEmpty(b3Host) && isAd(b3Host)) return;
+         String want = clickNoHash(href);
+         if (want.equals(clickNoHash(view.getUrl())) || want.equals(clickNoHash(mClickLastStarted))) return;
+-        view.post(() -> view.loadUrl(href));
++        view.post(() -> {
++            applySiteUa(href);
++            view.loadUrl(href);
++        });
+     }
+ 
+     /** v73:新窗口请求(target="_blank" / window.open)放行判断,与 shouldOverrideUrlLoading 同一套规则。
+@@ -3252,11 +3257,57 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+         else mBinding.web.evaluateJavascript(js, value -> evaluate(script, index + 1));
+     }
+ 
++    // push TV 1.8.13（Liu 2026-12-03 报）：P站在电视上被识别成“智能电视”，服务端下发 TV 版页面（左侧图标栏 + ESC/S 按键提示，
++    // 为遥控方向键设计，鼠标点播放键没反应）。原因是电视 WebView 默认 UA 带电视型号（如 BRAVIA）且没有 "Mobile"。
++    // 只对 pornhub 域名把 UA 换成手机形态（型号换成通用 "K"、补 "Mobile"），拿到和手机一样的页面；其它站点 UA 不动。
++    private static final Pattern TV_UA_DEVICE = Pattern.compile("\\(Linux; Android ([0-9.]+);[^)]*\\)");
++    private String mSiteUaBase;
++
++    private static boolean wantsMobileUa(String url) {
++        try {
++            String host = Uri.parse(url).getHost();
++            if (host == null) return false;
++            host = host.toLowerCase(Locale.ROOT);
++            return host.equals("pornhub.com") || host.endsWith(".pornhub.com");
++        } catch (Exception e) {
++            return false;
++        }
++    }
++
++    private static String toMobileUa(String ua) {
++        if (TextUtils.isEmpty(ua)) return ua;
++        Matcher m = TV_UA_DEVICE.matcher(ua);
++        if (!m.find()) return ua; // 不是 Android 形态的 UA（如用户自设的桌面 UA）就不动
++        String out = ua.substring(0, m.start()) + "(Linux; Android " + m.group(1) + "; K; wv)" + ua.substring(m.end());
++        if (!out.contains(" Mobile ") && out.contains(" Safari/")) out = out.replace(" Safari/", " Mobile Safari/");
++        return out;
++    }
++
++    /** 按将要打开的地址切 UA：pornhub 用手机形态 UA，离开后恢复原 UA。必须在 loadUrl 之前调用。 */
++    private void applySiteUa(String url) {
++        if (mBinding == null || mBinding.web == null) return;
++        WebSettings s = mBinding.web.getSettings();
++        String cur = s.getUserAgentString();
++        if (wantsMobileUa(url)) {
++            if (mSiteUaBase == null) mSiteUaBase = cur;
++            String want = toMobileUa(mSiteUaBase);
++            if (!TextUtils.equals(want, cur)) s.setUserAgentString(want);
++        } else if (mSiteUaBase != null) {
++            s.setUserAgentString(mSiteUaBase);
++            mSiteUaBase = null;
++        }
++    }
++
+     private void loadPage(String url, Map<String, String> header) {
+         if (!UrlUtil.isWebUrl(url)) {
+             Notify.show(R.string.web_load_fail);
+             return;
+         }
++        // 先还原上一次按站点改过的 UA，再套用片源 header 里的 UA，最后按站点决定是否换手机形态。
++        if (mSiteUaBase != null) {
++            mBinding.web.getSettings().setUserAgentString(mSiteUaBase);
++            mSiteUaBase = null;
++        }
+         Map<String, String> extra = new HashMap<>();
+         if (header != null) {
+             for (Map.Entry<String, String> entry : header.entrySet()) {
+@@ -3265,6 +3316,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+                 else extra.put(entry.getKey(), entry.getValue());
+             }
+         }
++        applySiteUa(url);
+         mBinding.web.loadUrl(url, extra);
+     }
+ 
+@@ -4214,6 +4266,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+                 finishBrowserEpisodeClick(seq, false, null, null);
+                 return;
+             }
++            applySiteUa(pageUrl);
+             mBinding.web.loadUrl(pageUrl);
+             scheduleBrowserClickPoll(seq);
+         });
