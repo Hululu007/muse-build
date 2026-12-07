@@ -6,10 +6,12 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -62,6 +64,9 @@ import java.util.Map;
  * 「缩放没有了」）；容器层只在第二指落下瞬间拦截接管，单指事件一律不碰。
  * #80：缩放改每页独立保存（mPageZooms）——翻页不再清缩放，返回某页恢复其存值，
  * 显示百分比与实际 scale 同源，消除「显示 100%、实际 200%」。
+ * 横翻双指捏合缩放（Liu 2026-12-07）：与按钮缩放共用 mZoom/mPageZooms 同一份状态
+ * （范围同为 0.5–3.0、百分比同步、重置可用）；放大后单/双指拖动平移、拦截防误翻页，
+ * 未放大时左右滑翻页不变。条漫不加捏合，双指平移照旧。无双击行为，未新增。
  */
 public class ImageActivity extends BaseActivity {
 
@@ -124,6 +129,22 @@ public class ImageActivity extends BaseActivity {
      * 差就是手指位移，不需要 #63 那种本地坐标 translation 补偿换算。平移目标为第一指
      * 落点下的条目图（两个容器的条目视图本身就是 ImageView）。钳制公式沿用 #63：
      * 按轴 maxT = max(0, (图尺寸 × scale − 容器尺寸) / 2)，无余量的轴锁 0。</p>
+     *
+     * <p>横翻在此基础上加双指捏合缩放与放大后单指平移（条漫不加）：第二指落下即接管
+     * （不要求已放大），指距变化按比例写同一份 mZoom/mPageZooms 并以捏合中心为锚调整
+     * translation，双指同向拖动（指距不变）则纯平移跟手（Liu 2026-12-07 报告
+     * 缩放后双指无法移动：旧锚点公式用当前中心算新旧两边，中心位移被抵消）；
+     * 放大（mZoom&gt;1）时单指移动过触摸阈值即接管平移（OnItemTouchListener 在
+     * RecyclerView 自身滚动判定之前被问，先于横翻滚动接管），到边钳制、不误翻页；
+     * 未放大时单指一律不拦截，左右滑翻页与点按显隐不变。捏合松开一指后剩余单指
+     * 可继续平移（仍放大时），单指平移中第二指落下转捏合。</p>
+     *
+     * <p>防误翻页不能用 ViewPager2.setUserInputEnabled(false)（Liu 2026-12-07
+     * 实机：双指/点击缩放后双指拖不动）：其内层 RecyclerViewImpl 的
+     * onInterceptTouchEvent/onTouchEvent 在输入禁用时直接短路返回 false，
+     * OnItemTouchListener 根本收不到事件——按钮放大后、以及捏合手势结束
+     * （结束时才同步锁定）之后的下一段手势，双指/单指平移全死。横翻输入
+     * 因此恒开（{@link #syncPagerInput}），防翻页只靠本监听拦截接管。</p>
      */
     private final RecyclerView.OnItemTouchListener mPanListener = new RecyclerView.SimpleOnItemTouchListener() {
 
@@ -131,6 +152,16 @@ public class ImageActivity extends BaseActivity {
         private boolean panning;
         private float lastFocusX;
         private float lastFocusY;
+        // 横翻捏合/单指平移状态（条漫不用）
+        private int targetPosition = -1;
+        private boolean pinching;
+        private boolean singlePanning;
+        private float downX;
+        private float downY;
+        private float lastX;
+        private float lastY;
+        private float startSpan;
+        private float startZoom;
 
         @Override
         public boolean onInterceptTouchEvent(RecyclerView rv, MotionEvent e) {
@@ -138,14 +169,46 @@ public class ImageActivity extends BaseActivity {
                 case MotionEvent.ACTION_DOWN: {
                     View child = rv.findChildViewUnder(e.getX(), e.getY());
                     panTarget = child instanceof ImageView ? (ImageView) child : null;
+                    targetPosition = child == null ? -1 : rv.getChildAdapterPosition(child);
+                    pinching = false;
+                    singlePanning = false;
+                    downX = lastX = e.getX();
+                    downY = lastY = e.getY();
                     return false;
                 }
                 case MotionEvent.ACTION_POINTER_DOWN:
-                    if (!panning && e.getPointerCount() == 2 && panTarget != null
-                            && (maxPanOffset(panTarget, rv, true) > 0f || maxPanOffset(panTarget, rv, false) > 0f)) {
-                        panning = true;
+                    if (!panning && e.getPointerCount() == 2 && panTarget != null) {
                         lastFocusX = (e.getX(0) + e.getX(1)) / 2f;
                         lastFocusY = (e.getY(0) + e.getY(1)) / 2f;
+                        if (mVertical) {
+                            // 条漫照旧：仅已放大到有可平移余量才接管双指平移，不加捏合
+                            if (maxPanOffset(panTarget, rv, true) > 0f || maxPanOffset(panTarget, rv, false) > 0f) {
+                                panning = true;
+                                return true;
+                            }
+                            return false;
+                        }
+                        // 横翻：当前页上第二指落下即接管捏合（未放大也能捏大）
+                        if (targetPosition == mCurrentPosition) {
+                            panning = true;
+                            pinching = true;
+                            disallowParentIntercept(rv);
+                            startSpan = span(e);
+                            startZoom = mZoom;
+                            return true;
+                        }
+                    }
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    // 横翻已放大：单指移动过阈值接管平移（小位移点按仍走显隐点击）
+                    if (!mVertical && !panning && panTarget != null && e.getPointerCount() == 1
+                            && mZoom > 1.0f && targetPosition == mCurrentPosition
+                            && Math.hypot(e.getX() - downX, e.getY() - downY) > panThresholdPx()) {
+                        panning = true;
+                        singlePanning = true;
+                        disallowParentIntercept(rv);
+                        lastX = e.getX();
+                        lastY = e.getY();
                         return true;
                     }
                     return false;
@@ -157,8 +220,33 @@ public class ImageActivity extends BaseActivity {
         @Override
         public void onTouchEvent(RecyclerView rv, MotionEvent e) {
             switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    // 已拦截接管后第二指落下（单指平移中途加指）：拦截回调不会再来，
+                    // 在这里转捏合，否则双指只剩第一指平移、捏不动。
+                    if (!mVertical && panTarget != null && e.getPointerCount() == 2
+                            && targetPosition == mCurrentPosition) {
+                        pinching = true;
+                        singlePanning = false;
+                        startSpan = span(e);
+                        startZoom = mZoom;
+                        lastFocusX = (e.getX(0) + e.getX(1)) / 2f;
+                        lastFocusY = (e.getY(0) + e.getY(1)) / 2f;
+                        disallowParentIntercept(rv);
+                    }
+                    break;
                 case MotionEvent.ACTION_MOVE:
-                    if (panning && panTarget != null && e.getPointerCount() >= 2) {
+                    if (pinching && panTarget != null && e.getPointerCount() >= 2) {
+                        float fx = (e.getX(0) + e.getX(1)) / 2f;
+                        float fy = (e.getY(0) + e.getY(1)) / 2f;
+                        if (startSpan > 0f) applyPinchZoom(rv, panTarget, startZoom * span(e) / startSpan, fx, fy, lastFocusX, lastFocusY);
+                        lastFocusX = fx;
+                        lastFocusY = fy;
+                    } else if (singlePanning && panTarget != null && e.getPointerCount() >= 1) {
+                        panTarget.setTranslationX(clampPan(panTarget, rv, panTarget.getTranslationX() + e.getX() - lastX, true));
+                        panTarget.setTranslationY(clampPan(panTarget, rv, panTarget.getTranslationY() + e.getY() - lastY, false));
+                        lastX = e.getX();
+                        lastY = e.getY();
+                    } else if (panning && panTarget != null && e.getPointerCount() >= 2) {
                         float fx = (e.getX(0) + e.getX(1)) / 2f;
                         float fy = (e.getY(0) + e.getY(1)) / 2f;
                         panTarget.setTranslationX(clampPan(panTarget, rv, panTarget.getTranslationX() + fx - lastFocusX, true));
@@ -167,11 +255,36 @@ public class ImageActivity extends BaseActivity {
                         lastFocusY = fy;
                     }
                     break;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (pinching && e.getPointerCount() > 2) {
+                        // 三指松一指仍是双指：以剩余两指重定基准，画面不跳
+                        int up = e.getActionIndex();
+                        int a = up == 0 ? 1 : 0;
+                        int b = up == 2 ? 1 : 2;
+                        startSpan = (float) Math.hypot(e.getX(a) - e.getX(b), e.getY(a) - e.getY(b));
+                        startZoom = mZoom;
+                        lastFocusX = (e.getX(a) + e.getX(b)) / 2f;
+                        lastFocusY = (e.getY(a) + e.getY(b)) / 2f;
+                    } else if (pinching) {
+                        // 松开一指：仍放大则剩余单指接着平移；已缩回 ≤100% 则吞完本段手势防误翻页
+                        pinching = false;
+                        singlePanning = mZoom > 1.0f;
+                        int remain = e.getActionIndex() == 0 ? 1 : 0;
+                        if (remain < e.getPointerCount()) {
+                            lastX = e.getX(remain);
+                            lastY = e.getY(remain);
+                        }
+                    }
+                    break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     // 手势终结必达（框架保证送达拦截方），状态不会残留到下一次手势
                     panning = false;
+                    pinching = false;
+                    singlePanning = false;
                     panTarget = null;
+                    targetPosition = -1;
+                    syncPagerInput();
                     break;
                 default:
                     break;
@@ -187,9 +300,23 @@ public class ImageActivity extends BaseActivity {
     private boolean mPagerDragging;
     private int mScrollAccum;
 
-    /** 某一轴可平移的最大偏移：max(0, (缩放后尺寸 − 容器尺寸) / 2)，容器即手势所在的 RecyclerView。 */
+    /**
+     * 某一轴可平移的最大偏移：max(0, (图实际显示尺寸 × 缩放 − 容器尺寸) / 2)，
+     * 容器即手势所在的 RecyclerView。图是 fitCenter，实际显示尺寸按 drawable
+     * 固有尺寸算（与电视版钳制同口径）：不满屏的方向缩放后仍比容器小则
+     * max=0 不平移、保持居中，不把图推出去留空边。无 drawable 时退回视图尺寸。
+     */
     private float maxPanOffset(View view, RecyclerView host, boolean x) {
         float size = x ? view.getWidth() : view.getHeight();
+        if (view instanceof ImageView) {
+            Drawable drawable = ((ImageView) view).getDrawable();
+            if (drawable != null && drawable.getIntrinsicWidth() > 0 && drawable.getIntrinsicHeight() > 0
+                    && view.getWidth() > 0 && view.getHeight() > 0) {
+                float fit = Math.min((float) view.getWidth() / drawable.getIntrinsicWidth(),
+                        (float) view.getHeight() / drawable.getIntrinsicHeight());
+                size = (x ? drawable.getIntrinsicWidth() : drawable.getIntrinsicHeight()) * fit;
+            }
+        }
         float scale = x ? view.getScaleX() : view.getScaleY();
         float viewport = x ? host.getWidth() : host.getHeight();
         return Math.max(0f, (size * scale - viewport) / 2f);
@@ -199,6 +326,64 @@ public class ImageActivity extends BaseActivity {
         float max = maxPanOffset(view, host, x);
         if (max <= 0f) return 0f;
         return Math.max(-max, Math.min(max, value));
+    }
+
+    /** 两指指距（捏合比例基准）。 */
+    private float span(MotionEvent e) {
+        return (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
+    }
+
+    /** 接管手势后请父级别再拦截（横翻容器外层无滚动父级，纯保险）。 */
+    private void disallowParentIntercept(RecyclerView rv) {
+        if (rv.getParent() != null) rv.getParent().requestDisallowInterceptTouchEvent(true);
+    }
+
+    /**
+     * 放大后单指平移的接管阈值：系统触摸阈值（touch slop）。必须不大于它——
+     * 本监听虽在 RecyclerView 滚动判定之前被问，但若阈值更大，横翻会先在
+     * slop 处开始拖动翻页；等于 slop 时同一 MOVE 里本监听先接管，页面不动。
+     * 位移不超过 slop 的点按仍走显隐点击。
+     */
+    private int panThresholdPx() {
+        return ViewConfiguration.get(this).getScaledTouchSlop();
+    }
+
+    /**
+     * 捏合缩放写回与按钮缩放同一份状态（mZoom/mPageZooms/百分比，范围同 0.5–3.0），
+     * 并以捏合中心为锚调整 translation：上一帧中心（lastFocusX/Y）下的画面点
+     * 跟随到当前中心，边捏边移、双指同向拖动（ratio=1）纯平移跟手，随后按
+     * 既有钳制收边。旧公式新旧都用当前中心，中心位移被抵消，双指移不动。
+     * 不走 setZoom：那条路径按当前页取图且会在手势中途同步横翻锁，这里目标图与锚点
+     * 都在手势里，写完由手势结束统一 syncPagerInput（恒开输入，见其注释）。
+     */
+    private void applyPinchZoom(RecyclerView rv, ImageView target, float zoom,
+                                float focusX, float focusY, float lastFocusX, float lastFocusY) {
+        if (target == null) return;
+        float clamped = Math.max(0.5f, Math.min(3.0f, zoom));
+        float ratio = mZoom > 0f ? clamped / mZoom : 1f;
+        float centerX = target.getLeft() + target.getWidth() / 2f;
+        float centerY = target.getTop() + target.getHeight() / 2f;
+        float tx = (focusX - centerX) - ratio * ((lastFocusX - centerX) - target.getTranslationX());
+        float ty = (focusY - centerY) - ratio * ((lastFocusY - centerY) - target.getTranslationY());
+        mZoom = clamped;
+        mPageZooms.put(mCurrentPosition, mZoom);
+        mBinding.zoomText.setText(Math.round(mZoom * 100.0f) + "%");
+        applyZoom(target, mZoom);
+        target.setTranslationX(clampPan(target, rv, tx, true));
+        target.setTranslationY(clampPan(target, rv, ty, false));
+        if (mZoom == 1.0f) resetPan();
+    }
+
+    /**
+     * 横翻输入恒开，永不 setUserInputEnabled(false)：禁用时 ViewPager2 内层
+     * RecyclerViewImpl 的拦截/触摸直接短路，mPanListener 收不到双指事件，
+     * 放大后双指/单指平移全死（Liu 2026-12-07 实机）。放大防误翻页靠
+     * mPanListener 在滚动判定前拦截接管；未放大滑页照常。本方法保留为
+     * 各缩放状态变化点的统一入口，只做恒开保证。
+     */
+    private void syncPagerInput() {
+        if (mBinding == null || mBinding.pager == null) return;
+        mBinding.pager.setUserInputEnabled(true);
     }
 
     /** 把平移监听挂到横翻 ViewPager2 的内层 RecyclerView（子视图就绪后调用，重复调用无副作用）。 */
@@ -395,6 +580,8 @@ public class ImageActivity extends BaseActivity {
         mBinding.list.setVisibility(View.VISIBLE);
         mBinding.modeToggle.setText("条漫");
         mBinding.modeToggle.setSelected(true);
+        // 条漫模式不显示缩放行（与电视版一致）；横翻切回时 toggleMode 恢复
+        mBinding.zoomRow.setVisibility(View.GONE);
         // 本地漫画续看：跳到进度记录的页（条漫/横翻两个容器同步定位）
         if (!mComicPath.isEmpty() && mComicPage > 0 && mComicPage < mImages.size()) {
             mBinding.list.scrollToPosition(mComicPage);
@@ -679,6 +866,7 @@ public class ImageActivity extends BaseActivity {
         if (current != null) applyZoom(current, mZoom);
         // #63：缩放回到 100% 时平移一并归零（钳制公式下 100% 本无可平移余量，清掉残值防错位）
         if (mZoom == 1.0f) resetPan();
+        syncPagerInput();
     }
 
     private void resetZoom() {
@@ -733,6 +921,8 @@ public class ImageActivity extends BaseActivity {
         mBinding.list.setVisibility(mVertical ? View.VISIBLE : View.GONE);
         mBinding.modeToggle.setText(mVertical ? "条漫" : "横翻");
         mBinding.modeToggle.setSelected(mVertical);
+        mBinding.zoomRow.setVisibility(mVertical ? View.GONE : View.VISIBLE);
+        syncPagerInput();
         resetZoom();
     }
 
@@ -741,6 +931,7 @@ public class ImageActivity extends BaseActivity {
         if (!mComicPath.isEmpty()) LocalComics.saveProgress(mComicPath, mTitle, mImages.isEmpty() ? "" : mImages.get(0), mEpisodePosition, mEpisodePosition < mEpisodeNames.size() ? mEpisodeNames.get(mEpisodePosition) : mTitle, position, mImages.size());
         // #80：页号一变，缩放上下文切到该页的存值（mZoom 与百分比显示同步）
         mZoom = pageZoom(position);
+        syncPagerInput();
         runOnUiThread(() -> {
             mBinding.zoomText.setText(Math.round(mZoom * 100.0f) + "%");
             mBinding.pageCurrent.setText(String.valueOf(position + 1));
