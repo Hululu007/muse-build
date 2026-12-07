@@ -1,6 +1,6 @@
 # MuseTV 修复包存档
 
-2026-12-07 Liu 令存档：单独的修复包（含 README 说明、fix.diff、完整改动文件）存入发布仓库 muse-build。**只存 main 分支一处**，不往各线分支重复塞；逐版修复过程、失败原因与验收结果见仓库根目录《MuseTV-经验教训手册.md》第 14–16 节，版本现状见《MuseTV-保留版本备注.md》。
+2026-12-07 Liu 令存档：单独的修复包（含 README 说明、fix.diff、完整改动文件）存入发布仓库 muse-build。**只存 main 分支一处**，不往各线分支重复塞；逐版修复过程、失败原因与验收结果见仓库根目录《MuseTV-经验教训手册.md》第 14–18 节，版本现状见《MuseTV-保留版本备注.md》。
 
 存档方式：每个包解包存为同名目录（原 zip 的 SHA-256 记在下表，可核对原件）；不含 APK、签名密钥与私人文件；包内 `app/build.gradle` 均为仓库正式签名配置（`signingConfigs.release`，无调试签名），仅 versionName 随包版本。pornhub-hsck 包内 2 张 PNG 分析截图为二进制、未存入，其余文件齐全。今后新修复包验收后按同样方式追加本目录并更新下表。
 
@@ -14,6 +14,7 @@
 | [gz360-btn-fix-20261205](gz360-btn-fix-20261205/) | gz360 多集 v1 | 已被 v3 取代 | 27 | `15f014feb0c97230…` |
 | [mhbl-ad-fix-20261205-v2](mhbl-ad-fix-20261205-v2/) | mhbl 广告规则 v2 | 已被后续取代（12-06 三态整体删除） | 9 | `c70e4e05f1f829c2…` |
 | [mhbl-ad-fix-20261205](mhbl-ad-fix-20261205/) | mhbl 广告规则 v1 | 已被 v2 取代，后随三态删除 | 7 | `be33de567bd7ec77…` |
+| [mobile-epdialog-crash-20261207](mobile-epdialog-crash-20261207/) | 手机全屏选集后台换表崩溃（主线 1.10.44 / push 1.9.24） | 主线 1.10.44 已验收（2026-12-07 18:51）；push 1.9.24 已交付、Liu 未单独表态验收 | 9 | `8d9efa0618f4d033…` |
 | [mobile-pan-11042](mobile-pan-11042/) | 手机 1.10.42 双指平移公式修复 | 已被 1.10.43 取代（实机事件真因另在） | 4 | `b7961b36f3a7b3e3…` |
 | [mobile-pan2-11043](mobile-pan2-11043/) | 手机 1.10.43 双指拖动事件修复 | 已验收（2026-12-07） | 4 | `006098b58143a282…` |
 | [mobile-strip-nozoom-11041](mobile-strip-nozoom-11041/) | 手机 1.10.41 条漫去缩放行+横翻捏合 | 已被 1.10.43 取代 | 5 | `803da190270a99ab…` |
@@ -31,8 +32,13 @@
 | [tabswipe-1842](tabswipe-1842/) | 电视 1.8.42 目录触屏滑动 | 已验收 | 6 | `1ef577743a3f4bc6…` |
 | [translate-20261206-v2](translate-20261206-v2/) | 壳翻译 v2（手机 1.10.37 / 电视 1.8.35） | 已验收 | 31 | `e57ce6f7110ad95d…` |
 | [translate-20261206](translate-20261206/) | 壳翻译 v1 | 已被 v2 取代 | 29 | `686568946dbd8df0…` |
+| [tv-epdialog-crash2-1848](tv-epdialog-crash2-1848/) | 电视 1.8.48 选集延后刷新治崩 | 失败（点段不切），被 1.8.50 回退取代 | 4 | `32983e59a4bac932…` |
+| [tv-epdialog-rollback-1850](tv-epdialog-rollback-1850/) | 电视 1.8.50 选集回退 1.8.46 形态+三处防崩 | 已验收（2026-12-07 19:14） | 4 | `1db70f6f2204b5f9…` |
+| [tv-epdialog-switch-1849](tv-epdialog-switch-1849/) | 电视 1.8.49 选集 dispatch 观察+落点兜底 | 失败（格子滑仍不行），被 1.8.50 回退取代 | 4 | `c5b5a696e721ab6a…` |
+| [tv-epdialog-touch-1847](tv-epdialog-touch-1847/) | 电视 1.8.47 选集全部段页签+格子滑翻段 | 失败（点段崩），被 1.8.50 回退取代 | 4 | `a9442af9ae4eaa27…` |
 | [tv-ime-gz360-1837](tv-ime-gz360-1837/) | 电视 1.8.37 输入法+gz360 电视布局 | 已验收（后续 1.8.38 完善） | 4 | `8e959d86abe42060…` |
 | [tv-modebtn-1845](tv-modebtn-1845/) | 电视 1.8.45 条漫/横翻切换按钮 | 已被 1.8.46 取代 | 5 | `e10b2b95bdfdfc20…` |
+| [tv-novelcat-crash-1850-addon](tv-novelcat-crash-1850-addon/) | 电视 1.8.50 小说/漫画目录同款三处防崩（追加包） | 已验收（随 1.8.50，2026-12-07 19:14） | 3 | `8eb406df55b6d97a…` |
 | [tv-pan-1846](tv-pan-1846/) | 电视 1.8.46 双指拖动坐标修复+工具栏单行改版 | 已验收（2026-12-07） | 5 | `98ecad2d636198a7…` |
 | [tv-pornhub-mobile-ua-fix-v1.8.13](tv-pornhub-mobile-ua-fix-v1.8.13/) | 电视 1.8.13 Pornhub 手机 UA | 已验收 | 4 | `d10a060855eb2e03…` |
 | [tv-quicksearch-desc-fix-v1.8.10](tv-quicksearch-desc-fix-v1.8.10/) | 电视 1.8.10 快搜+简介链接 | 已验收 | 9 | `0b051beb60ed43bd…` |

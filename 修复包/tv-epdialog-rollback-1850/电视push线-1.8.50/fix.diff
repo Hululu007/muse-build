@@ -1,0 +1,447 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.49"
++        versionName "1.8.50"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+--- a/app/src/leanback/java/com/muse/android/tv/ui/dialog/EpisodeDialog.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/dialog/EpisodeDialog.java
+@@ -3,14 +3,12 @@
+ import android.view.KeyEvent;
+ import android.view.LayoutInflater;
+ import android.view.MotionEvent;
+-import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.ViewTreeObserver;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import androidx.fragment.app.FragmentActivity;
+-import androidx.leanback.widget.BaseGridView;
+ import androidx.leanback.widget.OnChildViewHolderSelectedListener;
+ import androidx.recyclerview.widget.RecyclerView;
+ import androidx.viewbinding.ViewBinding;
+@@ -45,35 +43,18 @@
+     private int page;
+     private int spanCount;
+     private int itemCount;
+-    /** 页签行整屏翻：每屏固定 6 个等宽页签，rangeScreen = 当前屏序号（遥控路径）。 */
++    /** 页签行整屏翻：每屏固定 6 个等宽页签，rangeScreen = 当前屏序号。 */
+     private static final int RANGES_PER_SCREEN = 6;
+     private int rangeScreen;
+-    /** 触屏拖动页签行（位移过阈值）期间为 true：拖动只浏览页签，不因落指聚焦就切段。
+-     *  1.8.49：落指（DOWN）不能就置位——leanback 点段标签靠落指聚焦触发选中回调切段，
+-     *  点击监听不保证送达；1.8.48 在 DOWN 置位把选中回调吞了，抬指清标记后选中位置
+-     *  没再变、回调不再派发，于是点哪段都不切段（实机点 26-50/51-75 格子停在 1-20）。 */
+-    private boolean rangesDragging;
+-    private float rangesDownX;
+-    private float rangesDownY;
+-    /** 格子左右滑翻段的时刻：滑后抬指的点击要吞掉，免得误选集关闭弹窗。 */
+-    private long gridSwipeAt;
+-    /** 遥控整屏翻进行中：页签行已对齐屏首，setPage 不再平滑滚动定位，免得和对齐打架。 */
+-    private boolean flippingRanges;
+-    /** 切段刷新延后中（1.8.48）：选中回调在 layout 期间触发时，notify 必须等 layout 结束。 */
+-    private boolean pageRefreshPending;
+-    /** 页签高亮上次已刷新的段号，延后刷新时只刷旧/新两格。 */
+-    private int notifiedPage;
+-    /** 延后刷新时是否跳过页签行平滑定位（遥控整屏翻已对齐屏首）。 */
+-    private boolean pendingSkipSync;
+ 
+     public static EpisodeDialog create() {
+         return new EpisodeDialog();
+     }
+ 
+     public EpisodeDialog episodes(List<Episode> episodes) {
+-        // 快照拷贝（1.8.47）：调用方传的常是适配器活引用，后台详情/切线路会原地 clear+重填同一列表；
+-        // 对话框开着时集表被换小，旧页数切片/下标就会越界崩（手机版全屏选集同类崩溃）。
+-        // 拷贝后对话框与后台解耦，显示打开时的集表，点选回传的仍是同一批 Episode 对象。
++        // 快照拷贝（1.8.50 崩溃修复，回退版保留）：调用方传的常是适配器活引用，后台详情/切线路
++        // 会原地 clear+重填同一列表；对话框开着时集表被换小，旧页数下标就会越界崩。
++        // 拷贝后与后台解耦，显示打开时的集表，点选回传的仍是同一批 Episode 对象。
+         this.episodes = episodes == null ? null : new ArrayList<>(episodes);
+         return this;
+     }
+@@ -115,11 +96,7 @@
+         rangeAdapter = new RangeAdapter();
+         gridAdapter = new GridAdapter();
+         rangeScreen = page / RANGES_PER_SCREEN;
+-        notifiedPage = page;
+         binding.ranges.setItemAnimator(null);
+-        // 触屏联动（1.8.47）：页签行装全部段、每签固定 1/6 行宽，触屏可连续滑动浏览（照手机版）；
+-        // 焦点滚动用最小滚动：遥控在屏内移焦点时行不漂移，整屏翻仍由按键拦截接管对齐到屏首。
+-        binding.ranges.setFocusScrollStrategy(BaseGridView.FOCUS_SCROLL_ITEM);
+         binding.ranges.setAdapter(rangeAdapter);
+         binding.grid.setItemAnimator(null);
+         binding.grid.setNumColumns(spanCount);
+@@ -130,17 +107,14 @@
+         FixedLayout.pinPagedGrid(binding.grid, binding.ranges, 5, 12);
+         capGridHeight();
+         fitGridToWindow();
+-        binding.ranges.scrollToPosition(rangeFirst());
+-        binding.ranges.setSelectedPosition(page);
+-        // 打开时页签行对齐到当前段所在屏的屏首（6 个一屏，当前段在屏内原位）
+-        binding.ranges.post(() -> binding.ranges.scrollToPosition(rangeFirst()));
++        binding.ranges.setSelectedPosition(page - rangeFirst());
+         binding.grid.setSelectedPosition(currentIndex());
+         binding.ranges.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
+             @Override
+             public void onChildViewHolderSelected(@NonNull RecyclerView parent, @Nullable RecyclerView.ViewHolder child, int pos, int subposition) {
+-                // 与详情页分段行一致：页签获得焦点（遥控左右移动）即切到该页（pos 是全局段序号）。
+-                // 触屏拖动页签行时落指会聚焦页签，但拖动只是浏览、不切段，点按由点击监听切段。
+-                if (!rangesDragging && child != null && pos >= 0 && pos < getPageCount() && pos != page) setPage(pos);
++                // 与详情页分段行一致：页签获得焦点（遥控左右移动）即切到该页（pos 是本屏内序号）
++                int target = rangeFirst() + pos;
++                if (child != null && pos >= 0 && pos < rangeCount() && target != page) setPage(target);
+             }
+         });
+         // 本屏最后一个页签按右 → 整屏翻到下一屏，焦点落在下一屏第一个；本屏第一个按左 → 翻到上一屏，焦点落在上一屏最后一个。
+@@ -149,19 +123,18 @@
+             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+             int sel = binding.ranges.getSelectedPosition();
+             int code = event.getKeyCode();
+-            // 遥控照旧：本屏最后一个按右整屏翻到下一屏第一个，本屏第一个按左翻到上一屏最后一个
+-            if (code == KeyEvent.KEYCODE_DPAD_RIGHT && sel % RANGES_PER_SCREEN == RANGES_PER_SCREEN - 1 && sel + 1 < getPageCount()) {
+-                flipRanges(sel / RANGES_PER_SCREEN + 1, 0);
++            if (code == KeyEvent.KEYCODE_DPAD_RIGHT && sel == rangeCount() - 1 && rangeFirst() + RANGES_PER_SCREEN < getPageCount()) {
++                flipRanges(rangeScreen + 1, 0);
+                 return true;
+             }
+-            if (code == KeyEvent.KEYCODE_DPAD_LEFT && sel % RANGES_PER_SCREEN == 0 && sel > 0) {
+-                flipRanges(sel / RANGES_PER_SCREEN - 1, Integer.MAX_VALUE);
++            if (code == KeyEvent.KEYCODE_DPAD_LEFT && sel == 0 && rangeScreen > 0) {
++                flipRanges(rangeScreen - 1, Integer.MAX_VALUE);
+                 return true;
+             }
+             return false;
+         });
+-        addRangeTouchMark();
+-        addGridSwipe();
++        addRangeSwipe();
++        addGridTouchGuard();
+         binding.grid.post(() -> binding.grid.requestFocus());
+     }
+ 
+@@ -214,116 +187,90 @@
+     }
+ 
+     /**
+-     * 触屏页签行（1.8.47 联动，1.8.49 修点选失效）：用 BaseGridView 的 dispatch 级
+-     * OnTouchInterceptListener 观察全部触摸（不消费事件，焦点/点击/滚动走原生路径）。
+-     * 点按（位移未过阈值）：不抑制选中回调，落指聚焦即切段；抬指再按落点段号兜底
+-     * setPage 一次（点击监听不保证送达、已聚焦段再点选中回调也不再派发）。
+-     * 拖动（位移过阈值）：只浏览不切段，抑制选中回调到页签行滚动停稳为止，
+-     * 免得惯性滚动中焦点段变化误切段；停稳后清标记，之后点哪段切哪段。
+-     * 遥控不走触摸路径、不受影响。
++     * 触屏滑动翻屏（1.8.42）：分段行每屏只装 6 个页签、行内放得下没有可滚内容，
++     * 触摸滑动原本无处可去、也触发不了只接遥控键的整屏翻。横向滑过阈值即整屏翻：
++     * 左滑下一屏、右滑上一屏，落点与遥控翻屏一致（下一屏第一个 / 上一屏最后一个），
++     * 底下格子同步切段。拦截后页签子项收到取消、不会误触点击；未过阈值的点按照常点击选段。
++     * 一次手势只翻一屏，连滑需重新落指，不会错段；已在首/末屏时滑动只吞掉、不误触。
+      */
+-    private void addRangeTouchMark() {
+-        binding.ranges.setOnTouchInterceptListener(event -> {
+-            switch (event.getActionMasked()) {
+-                case MotionEvent.ACTION_DOWN:
+-                    rangesDownX = event.getX();
+-                    rangesDownY = event.getY();
+-                    rangesDragging = false;
+-                    break;
+-                case MotionEvent.ACTION_MOVE:
+-                    if (Math.abs(event.getX() - rangesDownX) > ResUtil.dp2px(16)) rangesDragging = true;
+-                    break;
+-                case MotionEvent.ACTION_UP:
+-                    if (!rangesDragging) {
+-                        View child = binding.ranges.findChildViewUnder(event.getX(), event.getY());
+-                        int pos = child == null ? RecyclerView.NO_POSITION
+-                                : binding.ranges.getChildAdapterPosition(child);
+-                        if (pos >= 0 && pos < getPageCount()) {
+-                            setPage(pos);
+-                            binding.ranges.post(() -> binding.grid.requestFocus());
+-                        }
+-                    } else if (binding.ranges.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
+-                        binding.ranges.post(() -> rangesDragging = false);
+-                    }
+-                    break;
+-                case MotionEvent.ACTION_CANCEL:
+-                    if (binding.ranges.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
+-                        binding.ranges.post(() -> rangesDragging = false);
+-                    }
+-                    break;
+-                default:
+-                    break;
+-            }
+-            return false;
+-        });
+-        binding.ranges.addOnScrollListener(new RecyclerView.OnScrollListener() {
++    private void addRangeSwipe() {
++        binding.ranges.addOnItemTouchListener(new RecyclerView.OnItemTouchListener() {
++            private float downX;
++            private float downY;
++            private boolean swiped;
++
+             @Override
+-            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+-                if (newState == RecyclerView.SCROLL_STATE_IDLE && rangesDragging) {
+-                    recyclerView.post(() -> rangesDragging = false);
++            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
++                switch (event.getActionMasked()) {
++                    case MotionEvent.ACTION_DOWN:
++                        downX = event.getX();
++                        downY = event.getY();
++                        swiped = false;
++                        return false;
++                    case MotionEvent.ACTION_MOVE:
++                        if (swiped) return true;
++                        float dx = event.getX() - downX;
++                        float dy = event.getY() - downY;
++                        if (Math.abs(dx) < ResUtil.dp2px(56) || Math.abs(dx) <= Math.abs(dy)) return false;
++                        swiped = true;
++                        if (dx < 0 && rangeFirst() + RANGES_PER_SCREEN < getPageCount()) flipRanges(rangeScreen + 1, 0);
++                        else if (dx > 0 && rangeScreen > 0) flipRanges(rangeScreen - 1, Integer.MAX_VALUE);
++                        return true;
++                    default:
++                        return swiped;
+                 }
+             }
++
++            @Override
++            public void onTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
++            }
++
++            @Override
++            public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) {
++            }
+         });
+     }
+ 
+ 
+     /**
+-     * 集数格子左右滑翻段（1.8.47 联动，1.8.49 改 dispatch 级观察）：横向位移占主导时
+-     * 格子跟手横移（钳制 ±120dp）；松手滑过 56dp 翻相邻段（左滑下一段、右滑上一段），
+-     * 新段同侧滑入，页签行同步定位高亮（见 setPage）。未过阈值弹回，一次手势一段，
+-     * 首/末段只弹回。1.8.48 用 RecyclerView.OnItemTouchListener 拦截，实机滑不动——
+-     * leanback BaseGridView 的触摸分发不保证咨询 item touch listener；改用它自己的
+-     * OnTouchInterceptListener 在 dispatch 层观察（不消费事件），抬指点击用时间戳吞掉，
+-     * 免得滑完误选集。上下滑、点选集、遥控焦点滚动不受影响。
++     * 格子横向拖动拦截（1.8.42）：格子是竖向 VerticalGridView，列数按屏宽定（5/4/3 列），
++     * 每列等宽正好铺满行宽、横向没有可滚内容；但 leanback 网格触摸时仍能被横向拖走，
++     * 露出大片空白、松手弹回，触屏上看着像「左右滑不到底、空位很大」。
++     * 横向位移占主导时拦截并吞掉本次手势，格子不再横移；上下滑（纵向占主导）和点选不受影响，
++     * 遥控焦点滚动也不走触摸路径、不受影响。
+      */
+-    private void addGridSwipe() {
+-        binding.grid.setOnTouchInterceptListener(new BaseGridView.OnTouchInterceptListener() {
++    private void addGridTouchGuard() {
++        binding.grid.addOnItemTouchListener(new RecyclerView.OnItemTouchListener() {
+             private float downX;
+             private float downY;
+-            private boolean swiping;
++            private boolean blocked;
+ 
+             @Override
+-            public boolean onInterceptTouchEvent(MotionEvent event) {
++            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
+                 switch (event.getActionMasked()) {
+                     case MotionEvent.ACTION_DOWN:
+                         downX = event.getX();
+                         downY = event.getY();
+-                        swiping = false;
+-                        break;
+-                    case MotionEvent.ACTION_MOVE: {
++                        blocked = false;
++                        return false;
++                    case MotionEvent.ACTION_MOVE:
++                        if (blocked) return true;
+                         float dx = event.getX() - downX;
+                         float dy = event.getY() - downY;
+-                        if (!swiping && Math.abs(dx) >= ResUtil.dp2px(16) && Math.abs(dx) > Math.abs(dy)) {
+-                            swiping = true;
+-                        }
+-                        if (swiping) {
+-                            float max = ResUtil.dp2px(120);
+-                            binding.grid.setTranslationX(Math.max(-max, Math.min(max, dx)));
+-                        }
+-                        break;
+-                    }
+-                    case MotionEvent.ACTION_UP:
+-                    case MotionEvent.ACTION_CANCEL: {
+-                        if (!swiping) break;
+-                        swiping = false;
+-                        gridSwipeAt = System.currentTimeMillis();
+-                        float dx = event.getX() - downX;
+-                        int target = page;
+-                        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+-                            if (dx < -ResUtil.dp2px(56) && page + 1 < getPageCount()) target = page + 1;
+-                            else if (dx > ResUtil.dp2px(56) && page > 0) target = page - 1;
+-                        }
+-                        if (target != page) {
+-                            setPage(target);
+-                            binding.grid.setTranslationX(dx < 0 ? ResUtil.dp2px(120) : -ResUtil.dp2px(120));
+-                        }
+-                        binding.grid.animate().translationX(0).setDuration(180).start();
+-                        break;
+-                    }
++                        if (Math.abs(dx) < ResUtil.dp2px(16) || Math.abs(dx) <= Math.abs(dy)) return false;
++                        blocked = true;
++                        return true;
+                     default:
+-                        break;
++                        return blocked;
+                 }
+-                return false;
++            }
++
++            @Override
++            public void onTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
++            }
++
++            @Override
++            public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+             }
+         });
+     }
+@@ -336,17 +283,20 @@
+         return Math.max(0, Math.min(RANGES_PER_SCREEN, getPageCount() - rangeFirst()));
+     }
+ 
+-    /** 整屏翻页签（遥控）：页签行对齐到新屏屏首，焦点落在屏内 local 位置，底下格子同步切到该段。 */
++    /** 整屏翻页签：换成新一屏的页签，焦点留在页签行的 local 位置，底下格子同步切到该段。 */
+     private void flipRanges(int screen, int local) {
++        int oldCount = rangeCount();
+         rangeScreen = screen;
+-        int target = rangeFirst() + Math.max(0, Math.min(local, rangeCount() - 1));
+-        binding.ranges.scrollToPosition(rangeFirst());
++        int newCount = rangeCount();
++        int target = Math.max(0, Math.min(local, newCount - 1));
++        // 原地改绑（ItemAnimator 为 null，焦点所在的 ViewHolder 不被换掉），多出/少掉的尾巴单独增删
++        int common = Math.min(oldCount, newCount);
++        if (common > 0) rangeAdapter.notifyItemRangeChanged(0, common);
++        if (newCount > oldCount) rangeAdapter.notifyItemRangeInserted(oldCount, newCount - oldCount);
++        else if (newCount < oldCount) rangeAdapter.notifyItemRangeRemoved(newCount, oldCount - newCount);
+         binding.ranges.setSelectedPosition(target);
+-        flippingRanges = true;
+-        setPage(target);
+-        flippingRanges = false;
++        setPage(rangeFirst() + target);
+         binding.ranges.post(() -> {
+-            binding.ranges.scrollToPosition(rangeFirst());
+             if (!binding.ranges.hasFocus()) binding.ranges.requestFocus();
+         });
+     }
+@@ -380,59 +330,29 @@
+ 
+     private void setPage(int page) {
+         if (page == this.page) return;
+-        // 状态先更新：选中回调/点击随后进来时看到的已是新段，不会重复切段
++        // 先更新状态：随后进来的选中回调/点击看到已是新段，不重复切段。
+         this.page = page;
+-        rangeScreen = page / RANGES_PER_SCREEN;
+-        // 1.8.48：leanback 的 onChildViewHolderSelected 是在 onLayoutChildren 里派发的
+-        // （dispatchChildSelected），此刻直接 notifyItemChanged 会撞 RecyclerView 的
+-        // assertNotInLayoutOrScroll 崩溃（实机点段标签 26-50/51-75 即崩）。
+-        // layout 期间只记状态，刷新延后到下一帧；不在 layout 时照旧立即刷新，手感不变。
+-        pendingSkipSync = flippingRanges;
+-        pageRefreshPending = true;
++        // 崩溃修复（1.8.50，回退版保留）：leanback 选中回调在 GridLayoutManager.onLayoutChildren
++        // 内部派发，此时同步 notify 会撞 assertNotInLayoutOrScroll 崩（1.8.47 实机崩溃同因，
++        // 1.8.46 原代码同有此风险）。正在 layout 时只记状态、刷新延后一帧，并加 80ms 补刷兜底；
++        // 不在 layout 时立即刷新，手感不变。
+         if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+             binding.ranges.post(this::refreshPage);
+-            // 兜底：post 若被吞/延误，80ms 后再刷一次；refreshPage 幂等，已刷过直接返回
+             binding.ranges.postDelayed(this::refreshPage, 80);
+         } else {
+             refreshPage();
+         }
+     }
+ 
+-    /** 切段后的界面刷新：页签只刷旧段、新段两格（不换 ViewHolder，焦点不丢）；格子换成该段的集。 */
++    /** 切段后的界面刷新：本屏页签原地刷新选中态（不换 ViewHolder，焦点不丢）；格子换成该段的集。幂等，可重复调用。 */
+     private void refreshPage() {
+-        if (!pageRefreshPending) return;
+-        // post 到下一帧后若仍在 layout（连续切段），再延一帧，绝不在 layout 中 notify
+         if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+-            binding.ranges.postOnAnimation(this::refreshPage);
++            binding.ranges.post(this::refreshPage);
+             return;
+         }
+-        pageRefreshPending = false;
+-        if (notifiedPage != page) {
+-            rangeAdapter.notifyItemChanged(notifiedPage);
+-            rangeAdapter.notifyItemChanged(page);
+-            notifiedPage = page;
+-        }
++        if (rangeCount() > 0) rangeAdapter.notifyItemRangeChanged(0, rangeCount());
+         gridAdapter.notifyDataSetChanged();
+         binding.grid.setSelectedPosition(currentIndex());
+-        if (pendingSkipSync) pendingSkipSync = false;
+-        else syncRangesToPage();
+-    }
+-
+-    /** 页签行同步定位到当前段：当前段不在可视区时平滑滚过去（触屏滑格子翻段/点远段后高亮跟上）。
+-     *  注意页签行是 leanback HorizontalGridView，装的是 leanback 的 GridLayoutManager，
+-     *  与 recyclerview 的 GridLayoutManager 无继承关系，不能用 instanceof 后者判可见区
+-     *  （真机恒 false，页签行永不滚动定位）。改按子项适配器位置与左右边界判，
+-     *  与 LayoutManager 类型无关；当前段完整在行宽内就不滚，遥控屏内移焦点行不漂移。 */
+-    private void syncRangesToPage() {
+-        if (flippingRanges) return;
+-        int width = binding.ranges.getMeasuredWidth();
+-        for (int i = 0; i < binding.ranges.getChildCount(); i++) {
+-            View child = binding.ranges.getChildAt(i);
+-            if (binding.ranges.getChildAdapterPosition(child) != page) continue;
+-            if (width > 0 && child.getLeft() >= 0 && child.getRight() <= width) return;
+-            break;
+-        }
+-        binding.ranges.smoothScrollToPosition(page);
+     }
+ 
+     class RangeAdapter extends RecyclerView.Adapter<RangeAdapter.ViewHolder> {
+@@ -449,12 +369,14 @@
+             int width = binding.ranges.getMeasuredWidth();
+             ViewGroup.LayoutParams lp = holder.binding.getRoot().getLayoutParams();
+             if (width > 0 && lp != null) lp.width = width / RANGES_PER_SCREEN - ResUtil.dp2px(8);
+-            holder.binding.text.setText(rangeText(pos));
+-            holder.binding.text.setSelected(pos == page);
++            int global = rangeFirst() + pos;
++            holder.binding.text.setText(rangeText(global));
++            holder.binding.text.setSelected(global == page);
+             holder.binding.getRoot().setOnClickListener(v -> {
+-                // 点按/确定键：切到该段（触屏点段集数页随之切换）并把焦点交给格子
++                // 确定键：切到该页（焦点切页已在选中监听里做）并把焦点交给格子
+                 int p = holder.getAdapterPosition();
+                 if (p == RecyclerView.NO_POSITION) return;
++                p += rangeFirst();
+                 if (page != p) setPage(p);
+                 binding.grid.requestFocus();
+             });
+@@ -462,8 +384,7 @@
+ 
+         @Override
+         public int getItemCount() {
+-            // 全部段都在行里（触屏连续滑动浏览）；每签固定 1/6 行宽，遥控仍 6 个一屏整屏翻
+-            return getPageCount();
++            return rangeCount();
+         }
+ 
+         class ViewHolder extends RecyclerView.ViewHolder {
+@@ -487,12 +408,13 @@
+ 
+         @Override
+         public void onBindViewHolder(@NonNull ViewHolder holder, int pos) {
+-            int index = Math.max(0, Math.min(getPageFrom(page) + pos, episodes.size() - 1));
++            // 下标钳制（1.8.50 崩溃修复）：集表快照后正常不会越界，仍挡一层防预取/旧页绑定崩。
++            int index = getPageFrom(page) + pos;
++            if (episodes == null || index < 0 || index >= episodes.size()) return;
+             Episode item = episodes.get(index);
+             holder.binding.text.setText(item.getDesc().concat(item.getName()));
+             holder.binding.text.setSelected(item.isSelected());
+             holder.binding.getRoot().setOnClickListener(v -> {
+-                if (System.currentTimeMillis() - gridSwipeAt < 300) return;
+                 if (listener != null) listener.onItemClick(item);
+                 dismiss();
+             });

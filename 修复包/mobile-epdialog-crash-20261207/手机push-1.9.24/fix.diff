@@ -1,0 +1,108 @@
+diff -ruN a/app/build.gradle b/app/build.gradle
+--- a/app/build.gradle	2026-12-07 08:21:42.063978666 +0000
++++ b/app/build.gradle	2026-12-07 08:22:02.383490088 +0000
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.9.23"
++        versionName "1.9.24"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+diff -ruN a/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java
+--- a/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-07 08:21:40.232783376 +0000
++++ b/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-07 08:22:02.382095147 +0000
+@@ -2267,6 +2267,7 @@
+ 
+     @Override
+     public void renderEpisodes(List<Episode> items) {
++        dismissEpisodeGrid();
+         setEpisodeAdapter(items);
+         if (items == null || items.isEmpty()) refreshWebButton();
+     }
+@@ -2285,6 +2286,7 @@
+ 
+     @Override
+     public void renderReverseEpisodes(List<Episode> items, boolean scroll) {
++        dismissEpisodeGrid();
+         setEpisodeAdapter(items);
+         if (scroll) scrollToPosition(mBinding.episode, mEpisodeAdapter.getPosition());
+         if (items == null || items.isEmpty()) refreshWebButton();
+@@ -2521,6 +2523,16 @@
+         EpisodeGridDialog.create().reverse(isRevSort()).episodes(mEpisodeAdapter.getItems()).show(this);
+     }
+ 
++    /**
++     * 后台换集表（详情晚到恢复线路、切线路、倒序）时若选集对话框开着，先关掉：
++     * 对话框里是旧集表快照，继续点选会选到旧线路的集，与当前线路对不上。
++     */
++    private void dismissEpisodeGrid() {
++        for (Fragment f : getSupportFragmentManager().getFragments()) {
++            if (f instanceof EpisodeGridDialog) ((DialogFragment) f).dismissAllowingStateLoss();
++        }
++    }
++
+     private void onActor() {
+         mBinding.actor.setMaxLines(mBinding.actor.getMaxLines() == 1 ? Integer.MAX_VALUE : 1);
+     }
+diff -ruN a/app/src/mobile/java/com/muse/android/tv/ui/dialog/EpisodeGridDialog.java b/app/src/mobile/java/com/muse/android/tv/ui/dialog/EpisodeGridDialog.java
+--- a/app/src/mobile/java/com/muse/android/tv/ui/dialog/EpisodeGridDialog.java	2026-12-07 08:21:38.284783398 +0000
++++ b/app/src/mobile/java/com/muse/android/tv/ui/dialog/EpisodeGridDialog.java	2026-12-07 08:22:02.380434568 +0000
+@@ -44,7 +44,9 @@
+     }
+ 
+     public EpisodeGridDialog episodes(List<Episode> episodes) {
+-        this.episodes = episodes;
++        // 快照拷贝：调用方传的是适配器活引用，详情晚到/切线路时后台会原地 clear+重填同一列表，
++        // 对话框的段标题与页数按打开时集数建好，若共用活引用，预取旧页 subList 会越界崩溃。
++        this.episodes = episodes == null ? new ArrayList<>() : new ArrayList<>(episodes);
+         return this;
+     }
+ 
+@@ -80,7 +82,10 @@
+     }
+ 
+     private void setTitles() {
+-        if (reverse) for (int i = episodes.size(); i > 0; i -= itemCount) titles.add(i + " - " + Math.max(i - itemCount - 1, 1));
++        // 视图重建（旋转/全屏切换）时 initView 会再跑，先清空避免段标题整份重复追加。
++        titles.clear();
++        if (episodes == null || itemCount <= 0) return;
++        if (reverse) for (int i = episodes.size(); i > 0; i -= itemCount) titles.add(i + " - " + Math.max(i - itemCount + 1, 1));
+         else for (int i = 0; i < episodes.size(); i += itemCount) titles.add((i + 1) + " - " + Math.min(i + itemCount, episodes.size()));
+     }
+ 
+@@ -91,9 +96,11 @@
+     }
+ 
+     private void setCurrentPage() {
++        if (episodes == null || itemCount <= 0) return;
+         for (int i = 0; i < episodes.size(); i++) {
+             if (episodes.get(i).isSelected()) {
+-                binding.pager.setCurrentItem(i / itemCount);
++                // 打开时直接定位当前集所在段，不平滑滚动穿过中间页（避免沿途预取建页）。
++                binding.pager.setCurrentItem(i / itemCount, false);
+                 break;
+             }
+         }
+@@ -108,12 +115,18 @@
+         @NonNull
+         @Override
+         public Fragment createFragment(int position) {
+-            return EpisodeFragment.newInstance(spanCount, episodes.subList(position * itemCount, Math.min(position * itemCount + itemCount, episodes.size())));
++            // 钳制切片范围：页号与集表大小不一致时返回空页，绝不让 subList 越界崩溃。
++            int size = episodes == null ? 0 : episodes.size();
++            int from = itemCount <= 0 ? size : Math.min(position * itemCount, size);
++            int to = itemCount <= 0 ? size : Math.min(from + itemCount, size);
++            return EpisodeFragment.newInstance(spanCount, episodes == null ? new ArrayList<>() : episodes.subList(from, to));
+         }
+ 
+         @Override
+         public int getItemCount() {
+-            return titles.size();
++            // 页数以集表快照为准，与段标题同源生成，互相对应。
++            if (episodes == null || episodes.isEmpty() || itemCount <= 0) return 0;
++            return (episodes.size() + itemCount - 1) / itemCount;
+         }
+     }
+ }
