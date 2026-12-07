@@ -1,0 +1,47 @@
+--- new/m/WebPlayActivity.java	2026-12-05 23:44:53.455467318 +0000
++++ A/onF-m/WebPlayActivity.java	2026-12-05 23:51:04.113776190 +0000
+@@ -1995,6 +1995,16 @@
+     private HashSet<String> mResErrUrls = new HashSet<>();
+     private HashSet<String> mConsoleErrSeen = new HashSet<>();
+     private Runnable mForceShowWeb;
++    // 黑屏修复 A（后备）：本页是否已做过一次重触发（onPageStarted 重置）。
++    private boolean mVideoReattached;
++    // 黑屏修复 A（后备）：主框 + 同源 iframe（一层）里“正在播且已有画面数据”的 video，先 pause，50ms 后再 play，促使重挂画面层。
++    // 只按 video 元素找，不扫整页 DOM；用户自己暂停的（paused=true）不动。跨域 iframe 读不到 contentDocument，这类播放器 A 无效。
++    private static final String REATTACH_VIDEO_JS = "(function(){try{var vids=[];"
++            + "try{var a=document.querySelectorAll('video');for(var i=0;i<a.length;i++)vids.push(a[i]);}catch(e){}"
++            + "var frs=document.querySelectorAll('iframe');"
++            + "for(var i=0;i<frs.length;i++){try{var d=frs[i].contentDocument;if(d){var vs=d.querySelectorAll('video');for(var j=0;j<vs.length;j++)vids.push(vs[j]);}}catch(e){}}"
++            + "vids.forEach(function(v){try{if(!v.paused&&v.readyState>=2){v.pause();setTimeout(function(){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}},50);}}catch(e){}});"
++            + "}catch(e){}})();";
+     // 黑屏修复 F：v96 首扫前“藏页面”改用近透明（不再设 INVISIBLE）。INVISIBLE 会让 WebView 内核把页面当后台，
+     // 站方播放器若在藏着时自动起播，视频画面层挂不上（有声无画、控制栏点不出）。近透明下页面始终在前台。
+     // mWebHidden=true 期间吞掉触摸，等同原来 INVISIBLE 不可点。
+@@ -3031,6 +3041,7 @@
+     /** 黑屏修复 F：首扫前藏页面——保持 VISIBLE，只调近透明并吞输入（替代原 INVISIBLE）。 */
+     private void hideWebForClean(WebView view) {
+         mWebHidden = true;
++        mVideoReattached = false;
+         view.setAlpha(WEB_HIDE_ALPHA);
+     }
+ 
+@@ -3038,6 +3049,19 @@
+     private void showWebAfterClean(WebView view) {
+         mWebHidden = false;
+         view.setAlpha(1f);
++        reattachVideo(view);
++    }
++
++    /** 黑屏修复 A（后备）：页面显示后 300ms，对正在播的 video 做一次 pause→play，每页只做一次。 */
++    private void reattachVideo(WebView view) {
++        if (view == null || mVideoReattached) return;
++        mVideoReattached = true;
++        view.postDelayed(() -> {
++            try {
++                view.evaluateJavascript(REATTACH_VIDEO_JS, null);
++            } catch (Exception ignored) {
++            }
++        }, 300);
+     }
+ 
+     /** push v23 P2'：点按意图记录脚本——window 捕获阶段（早于站方在 document 上的捕获监听、早于广告脚本的 window.open）

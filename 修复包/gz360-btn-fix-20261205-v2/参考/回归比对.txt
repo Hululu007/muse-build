@@ -1,0 +1,349 @@
+SAME mo/mn http://www.wdbay.com/play/15192-0-1.html :: 播放源1*:662[第01集,第02集*,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.wdbay.com/play/15192-0-1.html :: 播放源1*:662[第01集,第02集*,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.wdbay.com/play/15192-0-1.html :: 播放源1*:662[第01集,第02集*,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.wdbay.com/play/15192-0-1.html :: 播放源1*:662[第01集,第02集*,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.wdbay.com/view/15192.html :: 播放源1:662[第663集,第02集,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.wdbay.com/view/15192.html :: 播放源1:662[第663集,第02集,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.wdbay.com/view/15192.html :: 播放源1:662[第663集,第02集,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.wdbay.com/view/15192.html :: 播放源1:662[第663集,第02集,第03集,…] | 播放源2:663[第01集,第02集,第03集,…] | 播放源3:662[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://51cg1.com/archives/144493/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://51cg1.com/archives/144493/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://51cg1.com/archives/144493/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://51cg1.com/archives/144493/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://51cg1.com/archives/187826/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://51cg1.com/archives/187826/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://51cg1.com/archives/187826/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://51cg1.com/archives/187826/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://51cg1.com/archives/285695/ :: 超人气网黄 饼干姐姐 钓系御姐假装躺尸 欲擒故纵进门就勾搭主动榨精无套内射 | 51吃瓜网*:1[正片*] {ms=0-9be3bb5b8450666729a48733969f8c2c&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://51cg1.com/archives/285695/ :: 超人气网黄 饼干姐姐 钓系御姐假装躺尸 欲擒故纵进门就勾搭主动榨精无套内射 | 51吃瓜网*:1[正片*] {ms=0-9be3bb5b8450666729a48733969f8c2c&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://51cg1.com/archives/285695/ :: 超人气网黄 饼干姐姐 钓系御姐假装躺尸 欲擒故纵进门就勾搭主动榨精无套内射 | 51吃瓜网*:1[正片*] {ms=0-9be3bb5b8450666729a48733969f8c2c&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://51cg1.com/archives/285695/ :: 超人气网黄 饼干姐姐 钓系御姐假装躺尸 欲擒故纵进门就勾搭主动榨精无套内射 | 51吃瓜网*:1[正片*] {ms=0-9be3bb5b8450666729a48733969f8c2c&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://51cg1.com/archives/285756/ :: 日本舞蹈生 矢野爱莉 官宣下海后续 与黑人公厕淫欢被捕 罕见AV作品成为绝响！ | 51吃瓜网*:4[第1集*,第2集,第3集,…] {ms=0-c50fe579265b6207f9dbccbc23a21fae&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://51cg1.com/archives/285756/ :: 日本舞蹈生 矢野爱莉 官宣下海后续 与黑人公厕淫欢被捕 罕见AV作品成为绝响！ | 51吃瓜网*:4[第1集*,第2集,第3集,…] {ms=0-c50fe579265b6207f9dbccbc23a21fae&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://51cg1.com/archives/285756/ :: 日本舞蹈生 矢野爱莉 官宣下海后续 与黑人公厕淫欢被捕 罕见AV作品成为绝响！ | 51吃瓜网*:4[第1集*,第2集,第3集,…] {ms=0-c50fe579265b6207f9dbccbc23a21fae&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://51cg1.com/archives/285756/ :: 日本舞蹈生 矢野爱莉 官宣下海后续 与黑人公厕淫欢被捕 罕见AV作品成为绝响！ | 51吃瓜网*:4[第1集*,第2集,第3集,…] {ms=0-c50fe579265b6207f9dbccbc23a21fae&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://51cg1.com/archives/286049/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://51cg1.com/archives/286049/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://51cg1.com/archives/286049/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://51cg1.com/archives/286049/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://chigua.com/archives/284345/ :: 每日大赛之【丁字裤大赛】欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-366c9c69e660956b1bdea6d868eb2e92&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://chigua.com/archives/284345/ :: 每日大赛之【丁字裤大赛】欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-366c9c69e660956b1bdea6d868eb2e92&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://chigua.com/archives/284345/ :: 每日大赛之【丁字裤大赛】欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-366c9c69e660956b1bdea6d868eb2e92&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://chigua.com/archives/284345/ :: 每日大赛之【丁字裤大赛】欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-366c9c69e660956b1bdea6d868eb2e92&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://chigua.com/archives/285661/ :: 每日大赛之【肛交大赛】第七期 欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-c782df28beafaeea589757474311a40d&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://chigua.com/archives/285661/ :: 每日大赛之【肛交大赛】第七期 欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-c782df28beafaeea589757474311a40d&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://chigua.com/archives/285661/ :: 每日大赛之【肛交大赛】第七期 欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-c782df28beafaeea589757474311a40d&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://chigua.com/archives/285661/ :: 每日大赛之【肛交大赛】第七期 欢迎各大网友来评审投稿 | 51吃瓜网*:10[第1集*,第2集,第3集,…] {ms=0-c782df28beafaeea589757474311a40d&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://chigua.com/category/mrds/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://chigua.com/category/mrds/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://chigua.com/category/mrds/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://chigua.com/category/mrds/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://cn.pornhub.com/view_video.php?viewkey=6b088f3769266 :: (无线路) {ms==1&hdl=-1&hash=M27OF1RjWGWrgreyt9el0fxp9OQ%3D kvs=[] defs=4 sub=0 mp=0}
+SAME to/tn https://cn.pornhub.com/view_video.php?viewkey=6b088f3769266 :: (无线路) {ms==1&hdl=-1&hash=M27OF1RjWGWrgreyt9el0fxp9OQ%3D kvs=[] defs=4 sub=0 mp=1}
+SAME m1/mn https://cn.pornhub.com/view_video.php?viewkey=6b088f3769266 :: (无线路) {ms==1&hdl=-1&hash=M27OF1RjWGWrgreyt9el0fxp9OQ%3D kvs=[] defs=4 sub=0 mp=0}
+SAME t1/tn https://cn.pornhub.com/view_video.php?viewkey=6b088f3769266 :: (无线路) {ms==1&hdl=-1&hash=M27OF1RjWGWrgreyt9el0fxp9OQ%3D kvs=[] defs=4 sub=0 mp=1}
+SAME mo/mn https://heiliao.com/archives/127845/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://heiliao.com/archives/127845/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://heiliao.com/archives/127845/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://heiliao.com/archives/127845/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://heiliao.com/archives/127911/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://heiliao.com/archives/127911/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://heiliao.com/archives/127911/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://heiliao.com/archives/127911/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://hl365.com/archives/226855.html :: 线路1*:6[第1集*,第2集,第3集,…] | 线路2:6[第1集*,第2集,第3集,…] | 线路3:6[第1集*,第2集,第3集,…] | 线路4:6[第1集*,第2集,第3集,…] {ms=0-aa501c709a42ed074d0828601fee1374&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://hl365.com/archives/226855.html :: 线路1*:6[第1集*,第2集,第3集,…] | 线路2:6[第1集*,第2集,第3集,…] | 线路3:6[第1集*,第2集,第3集,…] | 线路4:6[第1集*,第2集,第3集,…] {ms=0-aa501c709a42ed074d0828601fee1374&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://hl365.com/archives/226855.html :: 线路1*:6[第1集*,第2集,第3集,…] | 线路2:6[第1集*,第2集,第3集,…] | 线路3:6[第1集*,第2集,第3集,…] | 线路4:6[第1集*,第2集,第3集,…] {ms=0-aa501c709a42ed074d0828601fee1374&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://hl365.com/archives/226855.html :: 线路1*:6[第1集*,第2集,第3集,…] | 线路2:6[第1集*,第2集,第3集,…] | 线路3:6[第1集*,第2集,第3集,…] | 线路4:6[第1集*,第2集,第3集,…] {ms=0-aa501c709a42ed074d0828601fee1374&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://hl365.com/archives/227353.html :: 线路1*:7[第1集*,第2集,第3集,…] | 线路2:7[第1集*,第2集,第3集,…] | 线路3:7[第1集*,第2集,第3集,…] | 线路4:7[第1集*,第2集,第3集,…] {ms=0-e0fd60fd6ba1c410d9235f88e60bff11&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://hl365.com/archives/227353.html :: 线路1*:7[第1集*,第2集,第3集,…] | 线路2:7[第1集*,第2集,第3集,…] | 线路3:7[第1集*,第2集,第3集,…] | 线路4:7[第1集*,第2集,第3集,…] {ms=0-e0fd60fd6ba1c410d9235f88e60bff11&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://hl365.com/archives/227353.html :: 线路1*:7[第1集*,第2集,第3集,…] | 线路2:7[第1集*,第2集,第3集,…] | 线路3:7[第1集*,第2集,第3集,…] | 线路4:7[第1集*,第2集,第3集,…] {ms=0-e0fd60fd6ba1c410d9235f88e60bff11&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://hl365.com/archives/227353.html :: 线路1*:7[第1集*,第2集,第3集,…] | 线路2:7[第1集*,第2集,第3集,…] | 线路3:7[第1集*,第2集,第3集,…] | 线路4:7[第1集*,第2集,第3集,…] {ms=0-e0fd60fd6ba1c410d9235f88e60bff11&v=3&time=0 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://hohoj.tv/video?id=1040 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://hohoj.tv/video?id=1040 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://hohoj.tv/video?id=1040 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://hohoj.tv/video?id=1040 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://www.zxzj.run/voddetail/2699.html :: 线路1:17[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://www.zxzj.run/voddetail/2699.html :: 线路1:17[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.zxzj.run/voddetail/2699.html :: 线路1:17[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.zxzj.run/voddetail/2699.html :: 线路1:17[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.gzbzj.net/tvplay/1196561-3-1.html :: 暴风资源:10[第1集,第2集,第3集,…] | lzm3u8:10[第01集,第02集,第03集,…] | 1080zyk*:10[第01集*,第02集,第03集,…] | 虎牙m3u8:10[第1集,第2集,第3集,…] | ukm3u8:10[第01集,第02集,第03集,…] {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.gzbzj.net/tvplay/1196561-3-1.html :: 暴风资源:10[第1集,第2集,第3集,…] | lzm3u8:10[第01集,第02集,第03集,…] | 1080zyk*:10[第01集*,第02集,第03集,…] | 虎牙m3u8:10[第1集,第2集,第3集,…] | ukm3u8:10[第01集,第02集,第03集,…] {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.gzbzj.net/tvplay/1196561-3-1.html :: 暴风资源:10[第1集,第2集,第3集,…] | lzm3u8:10[第01集,第02集,第03集,…] | 1080zyk*:10[第01集*,第02集,第03集,…] | 虎牙m3u8:10[第1集,第2集,第3集,…] | ukm3u8:10[第01集,第02集,第03集,…] {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.gzbzj.net/tvplay/1196561-3-1.html :: 暴风资源:10[第1集,第2集,第3集,…] | lzm3u8:10[第01集,第02集,第03集,…] | 1080zyk*:10[第01集*,第02集,第03集,…] | 虎牙m3u8:10[第1集,第2集,第3集,…] | ukm3u8:10[第01集,第02集,第03集,…] {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.gzbzj.net/tvplay/1196562-1-1.html :: (无线路) {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.gzbzj.net/tvplay/1196562-1-1.html :: (无线路) {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.gzbzj.net/tvplay/1196562-1-1.html :: (无线路) {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.gzbzj.net/tvplay/1196562-1-1.html :: (无线路) {ms=0-play.com/20261202/62420_36818bed/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://www.mtyy1.cc/vodplay/45233-1-1.html :: FF源*:1155[第1集*,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=yread1.com/20230329/10135_3e7ea150/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://www.mtyy1.cc/vodplay/45233-1-1.html :: FF源*:1155[第1集*,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=yread1.com/20230329/10135_3e7ea150/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.mtyy1.cc/vodplay/45233-1-1.html :: FF源*:1155[第1集*,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=yread1.com/20230329/10135_3e7ea150/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.mtyy1.cc/vodplay/45233-1-1.html :: FF源*:1155[第1集*,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=yread1.com/20230329/10135_3e7ea150/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://www.mtyy1.cc/voddetail/45233.html :: FF源:1155[第1集,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://www.mtyy1.cc/voddetail/45233.html :: FF源:1155[第1集,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.mtyy1.cc/voddetail/45233.html :: FF源:1155[第1集,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.mtyy1.cc/voddetail/45233.html :: FF源:1155[第1集,第2集,第3集,…] | LZ源:1180[第1集,第2集,第3集,…] | YZ源:1152[第1集,第2集,第3集,…] | NB源:1177[第1集,第2集,第3集,…] | TT源:1155[第1集,第2集,第3集,…] | MD源:1180[第1集,第2集,第3集,…] | BF源:1180[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://www.hanime19.net/watch?v=409582 :: (无线路) {ms=p4?secure=LOgMbmES2gsU9s4VwWIOjw==,1796407259 kvs=['720p', '480p', '1080p'] defs=0 sub=0 mp=1}
+SAME to/tn https://www.hanime19.net/watch?v=409582 :: (无线路) {ms=p4?secure=LOgMbmES2gsU9s4VwWIOjw==,1796407259 kvs=['720p', '480p', '1080p'] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.hanime19.net/watch?v=409582 :: (无线路) {ms=p4?secure=LOgMbmES2gsU9s4VwWIOjw==,1796407259 kvs=['720p', '480p', '1080p'] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.hanime19.net/watch?v=409582 :: (无线路) {ms=p4?secure=LOgMbmES2gsU9s4VwWIOjw==,1796407259 kvs=['720p', '480p', '1080p'] defs=0 sub=0 mp=1}
+SAME mo/mn https://xanimu.ws/zh-CN/26024-x/ :: (无线路) {ms=m68OlnsuMePwgMAsAQyA1IjG4od1XpO0NimIAbZgiA%3D kvs=['high', 'low'] defs=0 sub=0 mp=1}
+SAME to/tn https://xanimu.ws/zh-CN/26024-x/ :: (无线路) {ms=m68OlnsuMePwgMAsAQyA1IjG4od1XpO0NimIAbZgiA%3D kvs=['high', 'low'] defs=0 sub=0 mp=1}
+SAME m1/mn https://xanimu.ws/zh-CN/26024-x/ :: (无线路) {ms=m68OlnsuMePwgMAsAQyA1IjG4od1XpO0NimIAbZgiA%3D kvs=['high', 'low'] defs=0 sub=0 mp=1}
+SAME t1/tn https://xanimu.ws/zh-CN/26024-x/ :: (无线路) {ms=m68OlnsuMePwgMAsAQyA1IjG4od1XpO0NimIAbZgiA%3D kvs=['high', 'low'] defs=0 sub=0 mp=1}
+SAME mo/mn https://www.zxzj.run/vodplay/2699-1-1.html :: 线路1*:17[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://www.zxzj.run/vodplay/2699-1-1.html :: 线路1*:17[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.zxzj.run/vodplay/2699-1-1.html :: 线路1*:17[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.zxzj.run/vodplay/2699-1-1.html :: 线路1*:17[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://www.missav321.net/cn/fns-281 :: (无线路) {ms=d8b-5536-43b4-b320-288ddb3ff666/playlist.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://www.missav321.net/cn/fns-281 :: (无线路) {ms=d8b-5536-43b4-b320-288ddb3ff666/playlist.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.missav321.net/cn/fns-281 :: (无线路) {ms=d8b-5536-43b4-b320-288ddb3ff666/playlist.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.missav321.net/cn/fns-281 :: (无线路) {ms=d8b-5536-43b4-b320-288ddb3ff666/playlist.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://huangguo04.net/asian/zh-CN/video/cid/mrec-016 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://huangguo04.net/asian/zh-CN/video/cid/mrec-016 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://huangguo04.net/asian/zh-CN/video/cid/mrec-016 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://huangguo04.net/asian/zh-CN/video/cid/mrec-016 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://huangguo04.net/domestic/zh-CN/video/vid/eac8b72b7681c46d :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://huangguo04.net/domestic/zh-CN/video/vid/eac8b72b7681c46d :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://huangguo04.net/domestic/zh-CN/video/vid/eac8b72b7681c46d :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://huangguo04.net/domestic/zh-CN/video/vid/eac8b72b7681c46d :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://jable02.net/videos/vdd-211/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://jable02.net/videos/vdd-211/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://jable02.net/videos/vdd-211/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://jable02.net/videos/vdd-211/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://zh.xhamster02.net/videos/towel-slip-in-front-of-delivery-guy-xhGzvM1 :: (无线路) {ms=20x1080:1080p:/031/516/514/_TPL_.av1.mp4.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://zh.xhamster02.net/videos/towel-slip-in-front-of-delivery-guy-xhGzvM1 :: (无线路) {ms=20x1080:1080p:/031/516/514/_TPL_.av1.mp4.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://zh.xhamster02.net/videos/towel-slip-in-front-of-delivery-guy-xhGzvM1 :: (无线路) {ms=20x1080:1080p:/031/516/514/_TPL_.av1.mp4.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://zh.xhamster02.net/videos/towel-slip-in-front-of-delivery-guy-xhGzvM1 :: (无线路) {ms=20x1080:1080p:/031/516/514/_TPL_.av1.mp4.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://rou66.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://rou66.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://rou66.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://rou66.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://hsex02.net/video-1264540.htm :: (无线路) {ms=bYceYg6kMEoUTwH4YGXF1g/hls/1264540/index.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://hsex02.net/video-1264540.htm :: (无线路) {ms=bYceYg6kMEoUTwH4YGXF1g/hls/1264540/index.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://hsex02.net/video-1264540.htm :: (无线路) {ms=bYceYg6kMEoUTwH4YGXF1g/hls/1264540/index.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://hsex02.net/video-1264540.htm :: (无线路) {ms=bYceYg6kMEoUTwH4YGXF1g/hls/1264540/index.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://321av.art/vodplay/272460-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://321av.art/vodplay/272460-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://321av.art/vodplay/272460-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://321av.art/vodplay/272460-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://rou123.ws/vodplay/8461-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://rou123.ws/vodplay/8461-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://rou123.ws/vodplay/8461-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://rou123.ws/vodplay/8461-1-1.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://18av1.net/zh/uncensored_content/60569/070825_01.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://18av1.net/zh/uncensored_content/60569/070825_01.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://18av1.net/zh/uncensored_content/60569/070825_01.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://18av1.net/zh/uncensored_content/60569/070825_01.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://cableav.men/v/178051 :: (无线路) {ms=https://cableav.men/play/mrds/204700.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://cableav.men/v/178051 :: (无线路) {ms=https://cableav.men/play/mrds/204700.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://cableav.men/v/178051 :: (无线路) {ms=https://cableav.men/play/mrds/204700.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://cableav.men/v/178051 :: (无线路) {ms=https://cableav.men/play/mrds/204700.m3u8 kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://dage.one/play/728067.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://dage.one/play/728067.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://dage.one/play/728067.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://dage.one/play/728067.html :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://cn.pornhub6.com/view_video.php?viewkey=ph6388dd35a60d2 :: (无线路) {ms=&hdl=-1&hash=zV5mlUL19Kijz9nQnRNHTmk%2FbM4%3D kvs=[] defs=4 sub=0 mp=0}
+SAME to/tn https://cn.pornhub6.com/view_video.php?viewkey=ph6388dd35a60d2 :: (无线路) {ms=&hdl=-1&hash=zV5mlUL19Kijz9nQnRNHTmk%2FbM4%3D kvs=[] defs=4 sub=0 mp=1}
+SAME m1/mn https://cn.pornhub6.com/view_video.php?viewkey=ph6388dd35a60d2 :: (无线路) {ms=&hdl=-1&hash=zV5mlUL19Kijz9nQnRNHTmk%2FbM4%3D kvs=[] defs=4 sub=0 mp=0}
+SAME t1/tn https://cn.pornhub6.com/view_video.php?viewkey=ph6388dd35a60d2 :: (无线路) {ms=&hdl=-1&hash=zV5mlUL19Kijz9nQnRNHTmk%2FbM4%3D kvs=[] defs=4 sub=0 mp=1}
+SAME mo/mn https://xanimu.ws/zh-CN/9478-%E9%A9%AC-hentai/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://xanimu.ws/zh-CN/9478-%E9%A9%AC-hentai/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://xanimu.ws/zh-CN/9478-%E9%A9%AC-hentai/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://xanimu.ws/zh-CN/9478-%E9%A9%AC-hentai/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://cn.avjoy.ws/video/1665/ :: (无线路) {ms=0v_e0wLJZR5X0uLwXCOw/1796387835/1665_720p.mp4 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://cn.avjoy.ws/video/1665/ :: (无线路) {ms=0v_e0wLJZR5X0uLwXCOw/1796387835/1665_720p.mp4 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://cn.avjoy.ws/video/1665/ :: (无线路) {ms=0v_e0wLJZR5X0uLwXCOw/1796387835/1665_720p.mp4 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://cn.avjoy.ws/video/1665/ :: (无线路) {ms=0v_e0wLJZR5X0uLwXCOw/1796387835/1665_720p.mp4 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://cn.superporn.ws/video/unbridled-sex-on-board :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://cn.superporn.ws/video/unbridled-sex-on-board :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://cn.superporn.ws/video/unbridled-sex-on-board :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://cn.superporn.ws/video/unbridled-sex-on-board :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://591av.ws/v/5wdzni/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://591av.ws/v/5wdzni/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://591av.ws/v/5wdzni/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://591av.ws/v/5wdzni/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://cn.yesporn.ws/video/75646/first-dibbs-on-her-asshole-morpd4/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://cn.yesporn.ws/video/75646/first-dibbs-on-her-asshole-morpd4/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://cn.yesporn.ws/video/75646/first-dibbs-on-her-asshole-morpd4/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://cn.yesporn.ws/video/75646/first-dibbs-on-her-asshole-morpd4/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://www.amdcomic.art/vodplay-54368-1-1.html :: 线路1*:131[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://www.amdcomic.art/vodplay-54368-1-1.html :: 线路1*:131[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.amdcomic.art/vodplay-54368-1-1.html :: 线路1*:131[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.amdcomic.art/vodplay-54368-1-1.html :: 线路1*:131[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://www.cartoonporno.vip/v/96697/desenho-porno-features-homem-peludo?hl=zh :: (无线路) {ms=5.mp4?utc=foKOYKa-Qzo3qFJr0Zvmtg&e=1796464340 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://www.cartoonporno.vip/v/96697/desenho-porno-features-homem-peludo?hl=zh :: (无线路) {ms=5.mp4?utc=foKOYKa-Qzo3qFJr0Zvmtg&e=1796464340 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://www.cartoonporno.vip/v/96697/desenho-porno-features-homem-peludo?hl=zh :: (无线路) {ms=5.mp4?utc=foKOYKa-Qzo3qFJr0Zvmtg&e=1796464340 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://www.cartoonporno.vip/v/96697/desenho-porno-features-homem-peludo?hl=zh :: (无线路) {ms=5.mp4?utc=foKOYKa-Qzo3qFJr0Zvmtg&e=1796464340 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://okav.art/video/811002/ :: (无线路) {ms=dbbc766acfb845/811000/811002/811002_720p.mp4/ kvs=['Auto 360p', '480p', '720p'] defs=0 sub=0 mp=1}
+SAME to/tn https://okav.art/video/811002/ :: (无线路) {ms=dbbc766acfb845/811000/811002/811002_720p.mp4/ kvs=['Auto 360p', '480p', '720p'] defs=0 sub=0 mp=1}
+SAME m1/mn https://okav.art/video/811002/ :: (无线路) {ms=dbbc766acfb845/811000/811002/811002_720p.mp4/ kvs=['Auto 360p', '480p', '720p'] defs=0 sub=0 mp=1}
+SAME t1/tn https://okav.art/video/811002/ :: (无线路) {ms=dbbc766acfb845/811000/811002/811002_720p.mp4/ kvs=['Auto 360p', '480p', '720p'] defs=0 sub=0 mp=1}
+SAME mo/mn https://ptt6.com/692158 :: (无线路) {ms=2-play.com/20261017/52656_348f4f99/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://ptt6.com/692158 :: (无线路) {ms=2-play.com/20261017/52656_348f4f99/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn https://ptt6.com/692158 :: (无线路) {ms=2-play.com/20261017/52656_348f4f99/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://ptt6.com/692158 :: (无线路) {ms=2-play.com/20261017/52656_348f4f99/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn https://rou66.net/v/cmx7v54k30004s6uywxfd7ewt :: 选集*:6[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://rou66.net/v/cmx7v54k30004s6uywxfd7ewt :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://rou66.net/v/cmx7v54k30004s6uywxfd7ewt :: 选集*:6[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://rou66.net/v/cmx7v54k30004s6uywxfd7ewt :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://rou07.net/v/cmx7v54k30004s6uywxfd7ewt :: 选集*:6[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn https://rou07.net/v/cmx7v54k30004s6uywxfd7ewt :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://rou07.net/v/cmx7v54k30004s6uywxfd7ewt :: 选集*:6[第1集*,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn https://rou07.net/v/cmx7v54k30004s6uywxfd7ewt :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://rou07.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://rou07.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://rou07.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://rou07.net/v/cmx4wv0v80000s6uod3bwzlia :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:1 剧集22集+猜你喜欢(maccms,卡链详情) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:1 剧集22集+猜你喜欢(maccms,卡链详情) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:1 剧集22集+猜你喜欢(maccms,卡链详情) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:1 剧集22集+猜你喜欢(maccms,卡链详情) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:2 剧集+猜你喜欢(卡链别片播放页) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:2 剧集+猜你喜欢(卡链别片播放页) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:2 剧集+猜你喜欢(卡链别片播放页) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:2 剧集+猜你喜欢(卡链别片播放页) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/p/xyz/1/1#mock:3 剧集+猜你喜欢(id认不出,img卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/p/xyz/1/1#mock:3 剧集+猜你喜欢(id认不出,img卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/p/xyz/1/1#mock:3 剧集+猜你喜欢(id认不出,img卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/p/xyz/1/1#mock:3 剧集+猜你喜欢(id认不出,img卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/p/xyz/1/1#mock:4 剧集+猜你喜欢(id认不出,邻图卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/p/xyz/1/1#mock:4 剧集+猜你喜欢(id认不出,邻图卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/p/xyz/1/1#mock:4 剧集+猜你喜欢(id认不出,邻图卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/p/xyz/1/1#mock:4 剧集+猜你喜欢(id认不出,邻图卡) :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/vodplay/888-1-1.html#mock:5 单正片电影+猜你喜欢(多卡) :: 线路A*:1[正片*] | 线路B:1[正片] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/vodplay/888-1-1.html#mock:5 单正片电影+猜你喜欢(多卡) :: 线路A*:1[正片*] | 线路B:1[正片] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/vodplay/888-1-1.html#mock:5 单正片电影+猜你喜欢(多卡) :: 线路A*:1[正片*] | 线路B:1[正片] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/vodplay/888-1-1.html#mock:5 单正片电影+猜你喜欢(多卡) :: 线路A*:1[正片*] | 线路B:1[正片] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/vodplay/888-1-1.html#mock:6 单正片电影+猜你喜欢(单卡) :: 线路A*:1[正片*] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/vodplay/888-1-1.html#mock:6 单正片电影+猜你喜欢(单卡) :: 线路A*:1[正片*] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/vodplay/888-1-1.html#mock:6 单正片电影+猜你喜欢(单卡) :: 线路A*:1[正片*] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/vodplay/888-1-1.html#mock:6 单正片电影+猜你喜欢(单卡) :: 线路A*:1[正片*] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/vodplay/777-1-1.html#mock:7 多版本电影 HD中字/国语/粤语 :: 线路A*:3[HD中字*,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/vodplay/777-1-1.html#mock:7 多版本电影 HD中字/国语/粤语 :: 线路A*:3[HD中字*,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/vodplay/777-1-1.html#mock:7 多版本电影 HD中字/国语/粤语 :: 线路A*:3[HD中字*,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/vodplay/777-1-1.html#mock:7 多版本电影 HD中字/国语/粤语 :: 线路A*:3[HD中字*,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/play/id/777/sid/1/nid/1#mock:8 多版本电影(非NNN地址 /play/id/sid/nid) :: 线路A*:3[HD中字,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/play/id/777/sid/1/nid/1#mock:8 多版本电影(非NNN地址 /play/id/sid/nid) :: 线路A*:3[HD中字,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/play/id/777/sid/1/nid/1#mock:8 多版本电影(非NNN地址 /play/id/sid/nid) :: 线路A*:3[HD中字,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/play/id/777/sid/1/nid/1#mock:8 多版本电影(非NNN地址 /play/id/sid/nid) :: 线路A*:3[HD中字,国语,粤语] | 线路B:2[HD中字,TC] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:9 选集带缩略图链本片 :: 1080zyk*:6[第01集*,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:9 选集带缩略图链本片 :: 1080zyk*:6[第01集*,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:9 选集带缩略图链本片 :: 1080zyk*:6[第01集*,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:9 选集带缩略图链本片 :: 1080zyk*:6[第01集*,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:10 无推荐(对照) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:10 无推荐(对照) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/vodplay/1234-1-1.html#mock:10 无推荐(对照) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/vodplay/1234-1-1.html#mock:10 无推荐(对照) :: 1080zyk*:22[第01集*,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/watch/abc#mock:11 gaze式按钮集(data-id,无href) :: 线路一*:5[第1集,第2集,第3集,…] | 线路二:5[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/watch/abc#mock:11 gaze式按钮集(data-id,无href) :: 线路一*:5[第1集,第2集,第3集,…] | 线路二:5[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/watch/abc#mock:11 gaze式按钮集(data-id,无href) :: 线路一*:5[第1集,第2集,第3集,…] | 线路二:5[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/watch/abc#mock:11 gaze式按钮集(data-id,无href) :: 线路一*:5[第1集,第2集,第3集,…] | 线路二:5[第1集,第2集,第3集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/voddetail/1234.html#mock:12 详情页(voddetail)剧集+猜你喜欢 :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/voddetail/1234.html#mock:12 详情页(voddetail)剧集+猜你喜欢 :: 1080zyk:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/voddetail/1234.html#mock:12 详情页(voddetail)剧集+猜你喜欢 :: 1080zyk*:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/voddetail/1234.html#mock:12 详情页(voddetail)剧集+猜你喜欢 :: 1080zyk:22[第01集,第02集,第03集,…] | lzm3u8:22[第01集,第02集,第03集,…] {ms=- kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/archives/5000/#mock:13 吃瓜子帖表(文章内链子帖,无播放器) :: (无线路) {ms=- kvs=[] defs=0 sub=4 mp=1}
+SAME to/tn http://www.example-vod.test/archives/5000/#mock:13 吃瓜子帖表(文章内链子帖,无播放器) :: (无线路) {ms=- kvs=[] defs=0 sub=4 mp=1}
+SAME m1/mn http://www.example-vod.test/archives/5000/#mock:13 吃瓜子帖表(文章内链子帖,无播放器) :: (无线路) {ms=- kvs=[] defs=0 sub=4 mp=1}
+SAME t1/tn http://www.example-vod.test/archives/5000/#mock:13 吃瓜子帖表(文章内链子帖,无播放器) :: (无线路) {ms=- kvs=[] defs=0 sub=4 mp=1}
+SAME mo/mn http://www.example-vod.test/archives/6000/#mock:14 吃瓜多视频(DPlayer x3) :: 视频*:3[第1集*,第2集,第3集] {ms=https://v.example.test/v1/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.example-vod.test/archives/6000/#mock:14 吃瓜多视频(DPlayer x3) :: 视频*:3[第1集*,第2集,第3集] {ms=https://v.example.test/v1/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.example-vod.test/archives/6000/#mock:14 吃瓜多视频(DPlayer x3) :: 视频*:3[第1集*,第2集,第3集] {ms=https://v.example.test/v1/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.example-vod.test/archives/6000/#mock:14 吃瓜多视频(DPlayer x3) :: 视频*:3[第1集*,第2集,第3集] {ms=https://v.example.test/v1/index.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.example-vod.test/videos/123/abc/#mock:15 KVS flashvars 多画质 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn http://www.example-vod.test/videos/123/abc/#mock:15 KVS flashvars 多画质 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn http://www.example-vod.test/videos/123/abc/#mock:15 KVS flashvars 多画质 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn http://www.example-vod.test/videos/123/abc/#mock:15 KVS flashvars 多画质 :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME mo/mn https://x99dh.pro/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn https://x99dh.pro/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn https://x99dh.pro/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn https://x99dh.pro/ :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+DIFF mo/mn http://www.mock-div.test/play/777?ep=3#mock:m1_query_ep3 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-div.test/play/777?ep=3#mock:m1_query_ep3 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?ep=3#mock:m1_query_ep3 :: 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?ep=3#mock:m1_query_ep3 :: 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-div.test/play/777?ep=03&from=x#mock:m2_zero_ep03 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-div.test/play/777?ep=03&from=x#mock:m2_zero_ep03 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?ep=03&from=x#mock:m2_zero_ep03 :: 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?ep=03&from=x#mock:m2_zero_ep03 :: 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777#mock:m3_noparam :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777#mock:m3_noparam :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777#mock:m3_noparam :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777#mock:m3_noparam :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777#mock:m3b_title_only :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777#mock:m3b_title_only :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777#mock:m3b_title_only :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777#mock:m3b_title_only :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?q=2#mock:m4_quality :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?q=2#mock:m4_quality :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?q=2#mock:m4_quality :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?q=2#mock:m4_quality :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?page=2#mock:m5_comment_page :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?page=2#mock:m5_comment_page :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?page=2#mock:m5_comment_page :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?page=2#mock:m5_comment_page :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?cp=2#mock:m5b_pagenav_word :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?cp=2#mock:m5b_pagenav_word :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?cp=2#mock:m5b_pagenav_word :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?cp=2#mock:m5b_pagenav_word :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?x=2#mock:m5c_pagination_cls :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?x=2#mock:m5c_pagination_cls :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?x=2#mock:m5c_pagination_cls :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?x=2#mock:m5c_pagination_cls :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?pg=2#mock:m5d_pg_param :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?pg=2#mock:m5d_pg_param :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?pg=2#mock:m5d_pg_param :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?pg=2#mock:m5d_pg_param :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?ep=2#mock:m6_gap :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?ep=2#mock:m6_gap :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?ep=2#mock:m6_gap :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?ep=2#mock:m6_gap :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?ep=52#mock:m7_seg2 :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?ep=52#mock:m7_seg2 :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/play/777?ep=52#mock:m7_seg2 :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/play/777?ep=52#mock:m7_seg2 :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?ep=3#mock:m8_novideo :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn http://www.mock-div.test/play/777?ep=3#mock:m8_novideo :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME m1/mn http://www.mock-div.test/play/777?ep=3#mock:m8_novideo :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME t1/tn http://www.mock-div.test/play/777?ep=3#mock:m8_novideo :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+DIFF mo/mn http://www.mock-div.test/videoDetail/555?episode=4#mock:m9_span_indicator keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:8[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-div.test/videoDetail/555?episode=4#mock:m9_span_indicator keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:8[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-div.test/videoDetail/555?episode=4#mock:m9_span_indicator :: 选集*:8[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-div.test/videoDetail/555?episode=4#mock:m9_span_indicator :: 选集*:8[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-gz.test/videoDetail/136609?episode=2#mock:g1_ep2 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集*,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-gz.test/videoDetail/136609?episode=2#mock:g1_ep2 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集*,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-gz.test/videoDetail/136609?episode=2#mock:g1_ep2 :: 选集*:26[第1集,第2集*,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-gz.test/videoDetail/136609?episode=2#mock:g1_ep2 :: 选集*:26[第1集,第2集*,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-gz.test/videoDetail/136609?episode=26#mock:g2_ep26 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-gz.test/videoDetail/136609?episode=26#mock:g2_ep26 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-gz.test/videoDetail/136609?episode=26#mock:g2_ep26 :: 选集*:26[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-gz.test/videoDetail/136609?episode=26#mock:g2_ep26 :: 选集*:26[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-gz.test/videoDetail/136609#mock:g3_bare keys=['vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-gz.test/videoDetail/136609#mock:g3_bare keys=['vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME m1/mn http://www.mock-gz.test/videoDetail/136609#mock:g3_bare :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME t1/tn http://www.mock-gz.test/videoDetail/136609#mock:g3_bare :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+same=312 diff=12
