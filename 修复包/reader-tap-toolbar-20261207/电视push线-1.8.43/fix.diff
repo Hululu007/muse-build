@@ -1,0 +1,152 @@
+diff --git a/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java
+index d54a1c3..3dab1fc 100644
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java
+@@ -11,6 +11,7 @@ import android.speech.tts.TextToSpeech;
+ import android.speech.tts.UtteranceProgressListener;
+ import android.text.TextUtils;
+ import android.view.KeyEvent;
++import android.view.MotionEvent;
+ import android.view.View;
+ import android.widget.ListView;
+ 
+@@ -223,6 +224,7 @@ public class NovelActivity extends BaseActivity {
+         mBinding.getRoot().setFocusableInTouchMode(true);
+         mBinding.getRoot().requestFocus();
+         mBinding.scrollView.getViewTreeObserver().addOnScrollChangedListener(this::updateProgress);
++        installTapToggle(mBinding.scrollView);
+         mBinding.prevChapter.setOnClickListener(view -> {
+             if (hasEpisodes() && mEpisodePosition > 0) gotoEpisode(mEpisodePosition - 1);
+         });
+@@ -967,6 +969,48 @@ public class NovelActivity extends BaseActivity {
+             .show();
+     }
+ 
++    // 触屏/鼠标轻点切换工具栏（Liu 2026-12-07）：正文区轻点（<400ms、位移 <24dp、
++    // 单指）显/隐工具栏，与遥控 OK 同一状态机（showControls/hideControls）。
++    // 监听只挂正文容器、恒返回 false 不消费：滑动滚动、按钮点击（工具栏是上层
++    // 兄弟视图，点按钮不落到正文）都不受影响；长按/拖动/多指不触发。
++    private long mTapDownTime;
++    private float mTapDownX;
++    private float mTapDownY;
++
++    private void installTapToggle(View view) {
++        view.setOnTouchListener((v, event) -> {
++            switch (event.getActionMasked()) {
++                case MotionEvent.ACTION_DOWN:
++                    mTapDownTime = System.currentTimeMillis();
++                    mTapDownX = event.getX();
++                    mTapDownY = event.getY();
++                    break;
++                case MotionEvent.ACTION_POINTER_DOWN:
++                case MotionEvent.ACTION_CANCEL:
++                    mTapDownTime = 0;
++                    break;
++                case MotionEvent.ACTION_UP:
++                    float slop = 24 * getResources().getDisplayMetrics().density;
++                    if (mTapDownTime > 0
++                            && System.currentTimeMillis() - mTapDownTime < 400
++                            && Math.abs(event.getX() - mTapDownX) < slop
++                            && Math.abs(event.getY() - mTapDownY) < slop) {
++                        toggleControlsByTap();
++                    }
++                    mTapDownTime = 0;
++                    break;
++                default:
++                    break;
++            }
++            return false;
++        });
++    }
++
++    private void toggleControlsByTap() {
++        if (mBinding.titleBar.getVisibility() == View.VISIBLE) hideControls();
++        else showControls();
++    }
++
+     // 照漫画版 ImageActivity 的 showControls：显示功能区并进入控件模式，焦点落到
+     // 第一个可用的功能键（目录优先，其次下一章/上一章/书签/收藏/朗读）。功能栏有
+     // 恒在的书签/朗读键，故无章节列表时也进控件模式（旧的「只显隐」随之取消）。
+diff --git a/app/src/leanback/java/com/muse/android/tv/ui/activity/ImageActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/ImageActivity.java
+index fc7db21..e87a9af 100644
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/ImageActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/ImageActivity.java
+@@ -6,6 +6,7 @@ import android.content.Intent;
+ import android.graphics.drawable.Drawable;
+ import android.os.Bundle;
+ import android.view.KeyEvent;
++import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.widget.ImageView;
+@@ -259,6 +260,8 @@ public class ImageActivity extends BaseActivity {
+         mBinding.getRoot().setFocusable(true);
+         mBinding.getRoot().setFocusableInTouchMode(true);
+         mBinding.getRoot().requestFocus();
++        installTapToggle(mBinding.recyclerView);
++        installTapToggle(mBinding.imageView);
+         mBinding.prevEpisode.setOnClickListener(view -> {
+             if (hasEpisodes() && mEpisodePosition > 0) gotoEpisode(mEpisodePosition - 1);
+         });
+@@ -516,6 +519,48 @@ public class ImageActivity extends BaseActivity {
+         mBinding.getRoot().requestFocus();
+     }
+ 
++    // 触屏/鼠标轻点切换工具栏（Liu 2026-12-07）：正文区轻点（<400ms、位移 <24dp、
++    // 单指）显/隐工具栏，与遥控 OK 同一状态机（showControls/hideControls）。
++    // 监听只挂正文容器、恒返回 false 不消费：滑动滚动、按钮点击（工具栏是上层
++    // 兄弟视图，点按钮不落到正文）都不受影响；长按/拖动/多指不触发。
++    private long mTapDownTime;
++    private float mTapDownX;
++    private float mTapDownY;
++
++    private void installTapToggle(View view) {
++        view.setOnTouchListener((v, event) -> {
++            switch (event.getActionMasked()) {
++                case MotionEvent.ACTION_DOWN:
++                    mTapDownTime = System.currentTimeMillis();
++                    mTapDownX = event.getX();
++                    mTapDownY = event.getY();
++                    break;
++                case MotionEvent.ACTION_POINTER_DOWN:
++                case MotionEvent.ACTION_CANCEL:
++                    mTapDownTime = 0;
++                    break;
++                case MotionEvent.ACTION_UP:
++                    float slop = 24 * getResources().getDisplayMetrics().density;
++                    if (mTapDownTime > 0
++                            && System.currentTimeMillis() - mTapDownTime < 400
++                            && Math.abs(event.getX() - mTapDownX) < slop
++                            && Math.abs(event.getY() - mTapDownY) < slop) {
++                        toggleControlsByTap();
++                    }
++                    mTapDownTime = 0;
++                    break;
++                default:
++                    break;
++            }
++            return false;
++        });
++    }
++
++    private void toggleControlsByTap() {
++        if (mBinding.titleBar.getVisibility() == View.VISIBLE) hideControls();
++        else showControls();
++    }
++
+     private void showControls() {
+         mControlsMode = true;
+         mBinding.titleBar.setVisibility(View.VISIBLE);
+diff --git a/app/build.gradle b/app/build.gradle
+index 53a4377..37917ed 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@ android {
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.42"
++        versionName "1.8.43"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""

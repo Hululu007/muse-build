@@ -1,0 +1,1552 @@
+diff -ruN a/app/build.gradle b/app/build.gradle
+--- a/app/build.gradle	2026-12-06 04:00:45.113075438 +0000
++++ b/app/build.gradle	2026-12-06 04:00:45.107075438 +0000
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.34"
++        versionName "1.8.35"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/activity/SettingActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/SettingActivity.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/SettingActivity.java	2026-12-06 04:00:45.122517394 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/SettingActivity.java	2026-12-06 04:00:45.118086194 +0000
+@@ -56,6 +56,7 @@
+ import java.io.File;
+ import java.util.ArrayList;
+ import java.util.List;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class SettingActivity extends BaseActivity implements ConfigListener, SiteListener, LiveListener, DohDialog.Listener {
+ 
+@@ -96,6 +97,7 @@
+         mBinding.dohText.setText(getDohList()[getDohIndex()]);
+         setLocalSourceText();
+         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
++        setTranslateText();
+         setFileHideText();
+         mBinding.sizeText.setText((size = ResUtil.getStringArray(R.array.select_size))[PlayerSetting.getSize()]);
+         setSearchCapText();
+@@ -163,6 +165,8 @@
+         mBinding.liveHome.setOnClickListener(this::onLiveHome);
+         mBinding.wall.setOnLongClickListener(this::onWallEdit);
+         mBinding.incognito.setOnClickListener(this::setIncognito);
++        mBinding.translate.setOnClickListener(this::setTranslate);
++        mBinding.translateApi.setOnClickListener(this::setTranslateApi);
+         mBinding.fileHide.setOnClickListener(this::setFileHide);
+         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
+         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
+@@ -368,6 +372,20 @@
+         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+     }
+ 
++    private void setTranslateText() {
++        mBinding.translateText.setText(Setting.getSwitch(Translator.isOn()));
++        mBinding.translateApiText.setText(Translator.getApiSummary());
++    }
++
++    private void setTranslate(View view) {
++        Translator.setOn(!Translator.isOn());
++        setTranslateText();
++    }
++
++    private void setTranslateApi(View view) {
++        Translator.showApiDialog(this, this::setTranslateText);
++    }
++
+     private void setSize(View view) {
+         int index = (PlayerSetting.getSize() + 1) % size.length;
+         mBinding.sizeText.setText(size[index]);
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-06 04:00:45.141075439 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-06 04:00:45.129075439 +0000
+@@ -124,6 +124,7 @@
+ import java.util.Objects;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, CustomKeyDownVod.Listener, ParseDialog.Listener, ArrayAdapter.OnClickListener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, Clock.Callback {
+ 
+@@ -622,7 +623,7 @@
+ 
+     @Override
+     public String getVodName() {
+-        String name = mBinding.name.getText().toString();
++        String name = Translator.raw(mBinding.name);
+         return name.isEmpty() ? getName() : name;
+     }
+ 
+@@ -2011,7 +2012,7 @@
+     public void renderDetail(Vod item, History history) {
+         mHistory = history;
+         mBinding.progressLayout.showContent();
+-        mBinding.name.setText(item.getName());
++        Translator.bind(mBinding.name, item.getName());
+         mBinding.video.requestFocus();
+         App.removeCallbacks(mR4);
+         setArtwork(item.getPic());
+@@ -2030,7 +2031,7 @@
+ 
+     private void renderVodMetadata(String name, String pic) {
+         if (name.isEmpty() && pic.isEmpty()) return;
+-        if (!name.isEmpty()) mBinding.name.setText(name);
++        if (!name.isEmpty()) Translator.bind(mBinding.name, name);
+         if (!name.isEmpty()) setPartAdapter();
+         if (!pic.isEmpty()) setArtwork();
+         updateKeep();
+@@ -2044,7 +2045,7 @@
+ 
+     @Override
+     public void renderFallbackName(String name) {
+-        mBinding.name.setText(name);
++        Translator.bind(mBinding.name, name);
+     }
+ 
+     @Override
+@@ -2154,7 +2155,7 @@
+     @Override
+     public void renderPlaybackMetadata(MediaMetadata metadata) {
+         if (service() != null && isOwner()) player().setMetadata(metadata);
+-        mBinding.widget.title.setText(metadata.displayTitle);
++        Translator.bindPart(mBinding.widget.title, metadata.displayTitle, metadata.title);
+         mBinding.widget.title.setSelected(true);
+     }
+ 
+@@ -2248,6 +2249,7 @@
+         view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+         view.setLinkTextColor(ThemeTone.isLight(this) ? ResUtil.getColor(R.color.muse_tone_accent) : MDColor.YELLOW_500);
+         CustomMovement.bind(view);
++        if (view == mBinding.director || view == mBinding.actor) Translator.spans(view);
+     }
+ 
+     private ClickableSpan clickableSpan(Result result) {
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/adapter/TypeAdapter.java b/app/src/leanback/java/com/muse/android/tv/ui/adapter/TypeAdapter.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/adapter/TypeAdapter.java	2026-12-06 04:00:45.153090715 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/adapter/TypeAdapter.java	2026-12-06 04:00:45.146178562 +0000
+@@ -14,6 +14,7 @@
+ 
+ import java.util.ArrayList;
+ import java.util.List;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
+ 
+@@ -53,7 +54,7 @@
+     @Override
+     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+         Class item = mItems.get(position);
+-        holder.binding.text.setText(item.getTypeName());
++        Translator.bind(holder.binding.text, item.getTypeName());
+         holder.binding.text.setCompoundDrawablePadding(ResUtil.dp2px(4));
+         holder.binding.text.setCompoundDrawablesWithIntrinsicBounds(0, 0, getIcon(item), 0);
+         holder.binding.text.setListener(() -> mListener.onRefresh(item));
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/dialog/ContentDialog.java b/app/src/leanback/java/com/muse/android/tv/ui/dialog/ContentDialog.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/dialog/ContentDialog.java	2026-12-06 04:00:45.161924622 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/dialog/ContentDialog.java	2026-12-06 04:00:45.157518891 +0000
+@@ -9,6 +9,7 @@
+ import com.muse.android.tv.ui.custom.CustomMovement;
+ import com.github.bassaer.library.MDColor;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class ContentDialog extends BaseAlertDialog {
+ 
+@@ -41,6 +42,7 @@
+     @Override
+     protected void initView() {
+         binding.text.setText(content, TextView.BufferType.SPANNABLE);
++        Translator.spans(binding.text);
+         binding.text.setLinkTextColor(MDColor.YELLOW_500);
+         CustomMovement.bind(binding.text);
+     }
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/holder/VodListHolder.java b/app/src/leanback/java/com/muse/android/tv/ui/holder/VodListHolder.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/holder/VodListHolder.java	2026-12-06 04:00:45.172602016 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/holder/VodListHolder.java	2026-12-06 04:00:45.166083444 +0000
+@@ -8,6 +8,7 @@
+ import com.muse.android.tv.ui.base.BaseVodHolder;
+ import com.muse.android.tv.ui.presenter.VodPresenter;
+ import com.muse.android.tv.utils.ImgUtil;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class VodListHolder extends BaseVodHolder {
+ 
+@@ -22,7 +23,7 @@
+ 
+     @Override
+     public void initView(Vod item) {
+-        binding.name.setText(item.getName());
++        Translator.bind(binding.name, item.getName());
+         binding.remark.setText(item.getRemarks());
+         binding.name.setVisibility(item.getNameVisible());
+         binding.remark.setVisibility(item.getRemarkVisible());
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/holder/VodOvalHolder.java b/app/src/leanback/java/com/muse/android/tv/ui/holder/VodOvalHolder.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/holder/VodOvalHolder.java	2026-12-06 04:00:45.181075441 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/holder/VodOvalHolder.java	2026-12-06 04:00:45.177197803 +0000
+@@ -8,6 +8,7 @@
+ import com.muse.android.tv.ui.base.BaseVodHolder;
+ import com.muse.android.tv.ui.presenter.VodPresenter;
+ import com.muse.android.tv.utils.ImgUtil;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class VodOvalHolder extends BaseVodHolder {
+ 
+@@ -28,7 +29,7 @@
+ 
+     @Override
+     public void initView(Vod item) {
+-        binding.name.setText(item.getName());
++        Translator.bind(binding.name, item.getName());
+         binding.name.setVisibility(item.getNameVisible());
+         binding.getRoot().setOnClickListener(v -> listener.onItemClick(item));
+         binding.getRoot().setOnLongClickListener(v -> listener.onLongClick(item));
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/holder/VodRectHolder.java b/app/src/leanback/java/com/muse/android/tv/ui/holder/VodRectHolder.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/holder/VodRectHolder.java	2026-12-06 04:00:45.189824011 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/holder/VodRectHolder.java	2026-12-06 04:00:45.185665190 +0000
+@@ -8,6 +8,7 @@
+ import com.muse.android.tv.ui.base.BaseVodHolder;
+ import com.muse.android.tv.ui.presenter.VodPresenter;
+ import com.muse.android.tv.utils.ImgUtil;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class VodRectHolder extends BaseVodHolder {
+ 
+@@ -28,7 +29,7 @@
+ 
+     @Override
+     public void initView(Vod item) {
+-        binding.name.setText(item.getName());
++        Translator.bind(binding.name, item.getName());
+         binding.year.setText(item.getYear());
+         binding.site.setText(item.getSiteName());
+         binding.remark.setText(item.getRemarks());
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/presenter/ClassPresenter.java b/app/src/leanback/java/com/muse/android/tv/ui/presenter/ClassPresenter.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/presenter/ClassPresenter.java	2026-12-06 04:00:45.198530447 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/presenter/ClassPresenter.java	2026-12-06 04:00:45.194201200 +0000
+@@ -11,6 +11,7 @@
+ import com.muse.android.tv.bean.Class;
+ import com.muse.android.tv.databinding.AdapterTypeBinding;
+ import com.muse.android.tv.utils.ResUtil;
++import com.muse.android.tv.utils.Translator;
+ 
+ /**
+  * 分类条 presenter（原版 OK 5.1.6 大屏版 R3/P 的移植）。
+@@ -48,7 +49,7 @@
+     public void onBindViewHolder(@NonNull Presenter.ViewHolder viewHolder, Object object) {
+         Class item = (Class) object;
+         ViewHolder holder = (ViewHolder) viewHolder;
+-        holder.binding.text.setText(item.getTypeName());
++        Translator.bind(holder.binding.text, item.getTypeName());
+         boolean hasFilter = !Cache.get(item).isEmpty();
+         int icon = !hasFilter ? 0 : item.getFilter() ? R.drawable.ic_vod_filter_off : R.drawable.ic_vod_filter_on;
+         holder.binding.text.setCompoundDrawablesWithIntrinsicBounds(0, 0, icon, 0);
+diff -ruN a/app/src/leanback/java/com/muse/android/tv/ui/presenter/HistoryPresenter.java b/app/src/leanback/java/com/muse/android/tv/ui/presenter/HistoryPresenter.java
+--- a/app/src/leanback/java/com/muse/android/tv/ui/presenter/HistoryPresenter.java	2026-12-06 04:00:45.206805836 +0000
++++ b/app/src/leanback/java/com/muse/android/tv/ui/presenter/HistoryPresenter.java	2026-12-06 04:00:45.202487616 +0000
+@@ -13,6 +13,7 @@
+ import com.muse.android.tv.databinding.AdapterVodBinding;
+ import com.muse.android.tv.utils.ImgUtil;
+ import com.muse.android.tv.utils.ResUtil;
++import com.muse.android.tv.utils.Translator;
+ 
+ public class HistoryPresenter extends Presenter {
+ 
+@@ -72,7 +73,7 @@
+         boolean same = item.getVodName().equals(item.getVodRemarks());
+         ViewHolder holder = (ViewHolder) viewHolder;
+         setClickListener(holder.view, item);
+-        holder.binding.name.setText(item.getVodName());
++        Translator.bind(holder.binding.name, item.getVodName());
+         holder.binding.site.setText(item.getSiteName());
+         holder.binding.remark.setText(item.getVodRemarks());
+         holder.binding.site.setVisibility(item.getSiteVisible());
+diff -ruN a/app/src/leanback/res/layout/activity_setting.xml b/app/src/leanback/res/layout/activity_setting.xml
+--- a/app/src/leanback/res/layout/activity_setting.xml	2026-12-06 04:00:45.214735867 +0000
++++ b/app/src/leanback/res/layout/activity_setting.xml	2026-12-06 04:00:45.210765779 +0000
+@@ -281,6 +281,64 @@
+         </androidx.appcompat.widget.LinearLayoutCompat>
+ 
+         <androidx.appcompat.widget.LinearLayoutCompat
++            android:id="@+id/translate"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="16dp"
++            android:background="?attr/museSelItem"
++            android:focusable="true"
++            android:focusableInTouchMode="true"
++            android:orientation="horizontal">
++
++            <com.google.android.material.textview.MaterialTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_marginEnd="16dp"
++                android:text="@string/setting_translate"
++                android:textColor="?attr/museToneText"
++                android:textSize="18sp" />
++
++            <com.google.android.material.textview.MaterialTextView
++                android:id="@+id/translateText"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:gravity="end"
++                android:textColor="?attr/museToneText"
++                android:textSize="18sp"
++                tools:text="Off" />
++
++        </androidx.appcompat.widget.LinearLayoutCompat>
++
++        <androidx.appcompat.widget.LinearLayoutCompat
++            android:id="@+id/translateApi"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="16dp"
++            android:background="?attr/museSelItem"
++            android:focusable="true"
++            android:focusableInTouchMode="true"
++            android:orientation="horizontal">
++
++            <com.google.android.material.textview.MaterialTextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_marginEnd="16dp"
++                android:text="@string/setting_translate_api"
++                android:textColor="?attr/museToneText"
++                android:textSize="18sp" />
++
++            <com.google.android.material.textview.MaterialTextView
++                android:id="@+id/translateApiText"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:gravity="end"
++                android:textColor="?attr/museToneText"
++                android:textSize="18sp"
++                tools:text="Off" />
++
++        </androidx.appcompat.widget.LinearLayoutCompat>
++
++        <androidx.appcompat.widget.LinearLayoutCompat
+             android:id="@+id/fileHide"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+diff -ruN a/app/src/main/java/com/muse/android/tv/utils/TranslateApiDialog.java b/app/src/main/java/com/muse/android/tv/utils/TranslateApiDialog.java
+--- a/app/src/main/java/com/muse/android/tv/utils/TranslateApiDialog.java	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/muse/android/tv/utils/TranslateApiDialog.java	2026-12-06 04:00:45.227924529 +0000
+@@ -0,0 +1,185 @@
++package com.muse.android.tv.utils;
++
++import android.app.Activity;
++import android.content.Context;
++import android.content.DialogInterface;
++import android.text.InputType;
++import android.util.TypedValue;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.CheckBox;
++import android.widget.EditText;
++import android.widget.LinearLayout;
++import android.widget.RadioButton;
++import android.widget.RadioGroup;
++import android.widget.ScrollView;
++import android.widget.TextView;
++
++import androidx.appcompat.app.AlertDialog;
++
++import com.muse.android.tv.R;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++
++import java.util.List;
++
++/**
++ * 设置页「翻译接口」弹窗（手机、电视共用，壳子现有的 Material 对话框风格；电视用遥控上下选、确认键勾选/输入）。
++ * <ul>
++ * <li>接口多选列表：内置在前（固定轮询顺序），自定义接口在后（名字前加「自定义：」）；勾选即保存，至少保留一个。</li>
++ * <li>「添加自定义接口」「编辑自定义接口」两个按钮；编辑界面里可「测试」「保存」「删除」。</li>
++ * </ul>
++ */
++final class TranslateApiDialog {
++
++    private TranslateApiDialog() {
++    }
++
++    static void show(Activity activity, Runnable onChange) {
++        List<Translator.Api> table = Translator.table();
++        CharSequence[] names = new CharSequence[table.size()];
++        boolean[] checked = new boolean[table.size()];
++        for (int i = 0; i < table.size(); i++) {
++            Translator.Api a = table.get(i);
++            names[i] = a.isCustom() ? activity.getString(R.string.translate_custom_prefix) + a.name : a.name;
++            checked[i] = Translator.isEnabled(a);
++        }
++        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity).setTitle(R.string.translate_api_title).setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> {
++            if (!Translator.setEnabled(table.get(which).key, isChecked)) {
++                checked[which] = true;
++                ((AlertDialog) dialog).getListView().setItemChecked(which, true);
++                Notify.show(R.string.translate_api_keep_one);
++                return;
++            }
++            checked[which] = isChecked;
++            if (onChange != null) onChange.run();
++        });
++        builder.setPositiveButton(R.string.dialog_positive, (dialog, which) -> Translator.resetHealth());
++        builder.setNeutralButton(R.string.translate_custom_add, (dialog, which) -> edit(activity, null, onChange));
++        if (!Translator.customs().isEmpty()) builder.setNegativeButton(R.string.translate_custom_manage, (dialog, which) -> manage(activity, onChange));
++        builder.show();
++    }
++
++    /** 「编辑自定义接口」：先选哪一个。 */
++    private static void manage(Activity activity, Runnable onChange) {
++        List<Translator.Custom> list = Translator.customs();
++        CharSequence[] names = new CharSequence[list.size()];
++        for (int i = 0; i < list.size(); i++) names[i] = list.get(i).name;
++        new MaterialAlertDialogBuilder(activity).setTitle(R.string.translate_custom_manage).setItems(names, (dialog, which) -> edit(activity, list.get(which), onChange)).setNegativeButton(R.string.dialog_negative, (dialog, which) -> show(activity, onChange)).show();
++    }
++
++    /** 添加（old == null）或编辑一个自定义接口。保存/删除/取消后回到接口列表。 */
++    private static void edit(Activity activity, Translator.Custom old, Runnable onChange) {
++        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity);
++        Context ctx = builder.getContext();
++        ScrollView scroll = new ScrollView(ctx);
++        LinearLayout box = new LinearLayout(ctx);
++        box.setOrientation(LinearLayout.VERTICAL);
++        int pad = dp(ctx, 20);
++        box.setPadding(pad, dp(ctx, 8), pad, dp(ctx, 4));
++        scroll.addView(box, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++
++        EditText name = field(ctx, box, R.string.translate_custom_name, R.string.translate_custom_name_hint, old == null ? "" : old.name, false);
++        EditText url = field(ctx, box, R.string.translate_custom_url, R.string.translate_custom_url_hint, old == null ? "" : old.url, true);
++        label(ctx, box, R.string.translate_custom_method);
++        RadioGroup method = new RadioGroup(ctx);
++        method.setOrientation(LinearLayout.HORIZONTAL);
++        RadioButton get = new RadioButton(ctx), post = new RadioButton(ctx);
++        get.setId(View.generateViewId());
++        post.setId(View.generateViewId());
++        get.setText("GET");
++        post.setText("POST");
++        method.addView(get);
++        method.addView(post);
++        box.addView(method);
++        method.check(old != null && old.isPost() ? post.getId() : get.getId());
++        EditText body = field(ctx, box, R.string.translate_custom_body, R.string.translate_custom_body_hint, old == null ? "" : old.body, true);
++        EditText ctype = field(ctx, box, R.string.translate_custom_ctype, R.string.translate_custom_ctype_hint, old == null ? "" : old.ctype, false);
++        EditText headers = field(ctx, box, R.string.translate_custom_headers, R.string.translate_custom_headers_hint, old == null ? "" : old.headers, true);
++        EditText path = field(ctx, box, R.string.translate_custom_path, R.string.translate_custom_path_hint, old == null ? "" : old.path, false);
++        CheckBox batch = new CheckBox(ctx);
++        batch.setText(R.string.translate_custom_batch);
++        batch.setChecked(old != null && old.batch);
++        box.addView(batch);
++        TextView result = new TextView(ctx);
++        result.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
++        result.setPadding(0, dp(ctx, 6), 0, dp(ctx, 6));
++        result.setTextIsSelectable(false);
++        box.addView(result);
++
++        AlertDialog dialog = builder.setTitle(old == null ? R.string.translate_custom_add : R.string.translate_custom_edit).setView(scroll).setPositiveButton(R.string.translate_custom_save, null).setNeutralButton(R.string.translate_custom_test, null).setNegativeButton(old == null ? R.string.dialog_negative : R.string.translate_custom_delete, null).create();
++        dialog.setOnShowListener(d -> {
++            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
++                Translator.Custom c = collect(old, name, url, method.getCheckedRadioButtonId() == post.getId(), body, ctype, headers, path, batch);
++                String err = c.validate();
++                if (err != null) {
++                    result.setText(err);
++                    return;
++                }
++                Translator.saveCustom(c);
++                dialog.dismiss();
++                if (onChange != null) onChange.run();
++                show(activity, onChange);
++            });
++            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
++                Translator.Custom c = collect(old, name, url, method.getCheckedRadioButtonId() == post.getId(), body, ctype, headers, path, batch);
++                String err = c.validate();
++                if (err != null) {
++                    result.setText(err);
++                    return;
++                }
++                result.setText(R.string.translate_custom_testing);
++                Translator.test(c, (ok, message) -> {
++                    if (dialog.isShowing()) result.setText((ok ? "✓ " : "✗ ") + message);
++                });
++            });
++            dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v -> {
++                if (old != null) {
++                    Translator.deleteCustom(old.key);
++                    if (onChange != null) onChange.run();
++                }
++                dialog.dismiss();
++                show(activity, onChange);
++            });
++        });
++        dialog.show();
++    }
++
++    private static Translator.Custom collect(Translator.Custom old, EditText name, EditText url, boolean isPost, EditText body, EditText ctype, EditText headers, EditText path, CheckBox batch) {
++        String key = old == null ? Translator.newCustomKey() : old.key;
++        return new Translator.Custom(key, text(name), text(url), isPost ? "POST" : "GET", body.getText().toString(), text(ctype), headers.getText().toString(), text(path), batch.isChecked());
++    }
++
++    private static String text(EditText e) {
++        return e.getText().toString().trim();
++    }
++
++    private static void label(Context ctx, LinearLayout box, int res) {
++        TextView t = new TextView(ctx);
++        t.setText(res);
++        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
++        t.setPadding(0, dp(ctx, 8), 0, 0);
++        box.addView(t);
++    }
++
++    private static EditText field(Context ctx, LinearLayout box, int labelRes, int hintRes, String value, boolean multi) {
++        label(ctx, box, labelRes);
++        EditText e = new EditText(ctx);
++        e.setHint(hintRes);
++        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
++        if (multi) {
++            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
++            e.setMinLines(1);
++            e.setMaxLines(4);
++        } else {
++            e.setSingleLine(true);
++            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
++        }
++        e.setText(value);
++        box.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++        return e;
++    }
++
++    private static int dp(Context ctx, int v) {
++        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics());
++    }
++}
+diff -ruN a/app/src/main/java/com/muse/android/tv/utils/Translator.java b/app/src/main/java/com/muse/android/tv/utils/Translator.java
+--- a/app/src/main/java/com/muse/android/tv/utils/Translator.java	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/muse/android/tv/utils/Translator.java	2026-12-06 04:00:45.223075442 +0000
+@@ -0,0 +1,994 @@
++package com.muse.android.tv.utils;
++
++import android.app.Activity;
++import android.os.Handler;
++import android.os.Looper;
++import android.text.SpannableStringBuilder;
++import android.text.Spanned;
++import android.text.TextUtils;
++import android.text.style.ClickableSpan;
++import android.util.LruCache;
++import android.widget.TextView;
++
++import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.Prefers;
++import com.github.catvod.utils.Trans;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++import org.json.JSONTokener;
++
++import java.io.IOException;
++import java.net.ConnectException;
++import java.net.NoRouteToHostException;
++import java.net.SocketException;
++import java.net.SocketTimeoutException;
++import java.net.URLEncoder;
++import java.net.UnknownHostException;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.Iterator;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.Set;
++import java.util.WeakHashMap;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.TimeUnit;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++import javax.net.ssl.SSLException;
++
++import okhttp3.FormBody;
++import okhttp3.HttpUrl;
++import okhttp3.MediaType;
++import okhttp3.OkHttpClient;
++import okhttp3.Request;
++import okhttp3.RequestBody;
++import okhttp3.Response;
++
++/**
++ * 壳子翻译（Liu 2026-12-06）：分类标题、影片卡片标题、详情页导演/演员、播放页影片标题、简介。
++ * <p>
++ * 只改「显示文字」：搜索/快搜关键词、推送、历史、收藏、链接点击用的都还是原文（见 {@link #raw(TextView)}）。
++ * v2：接口表 {@link #table()}——表的先后就是轮询顺序（内置：谷歌词典 → 微软必应网页翻译 → 谷歌 gtx → appworlds，
++ * 之后是设置里添加的自定义接口）。勾选按接口 key 存（存的是「没勾的」，新加的接口默认勾上）。
++ * 同一条文本按顺序逐个试，前一个翻出来就结束，后面的不请求（不并发竞速）；失败/超时/限流才轮到下一个；全失败显示原文。
++ * 连不上（DNS 失败、连接被拒/超时、TLS 被掐）或 429 → 该接口跳过 10 分钟；连接超时约 2 秒，读超时约 4 秒。
++ * 中文字符 ≥30% 不翻；结果按原文缓存。先显示原文，译文回来再替换，不阻塞任何加载。浏览器、字幕不做。
++ */
++public final class Translator {
++
++    // ---------------- 接口表 ----------------
++
++    /** 一个翻译接口。 */
++    public abstract static class Api {
++        public final String key;
++        public final String name;
++        public final String shortName;
++        /** 能否把多行用换行拼成一次请求（返回须保持行数）。 */
++        public final boolean batch;
++
++        Api(String key, String name, String shortName, boolean batch) {
++            this.key = key;
++            this.name = name;
++            this.shortName = shortName;
++            this.batch = batch;
++        }
++
++        /** 返回译文原样（不判中文）；接口没给出结果返回 null；网络/HTTP 失败抛异常。 */
++        abstract String call(String q) throws Exception;
++
++        public boolean isCustom() {
++            return false;
++        }
++    }
++
++    /** 谷歌 dict-chrome-ex（Liu xHamster 源 g_dict）。 */
++    static final class GoogleDict extends Api {
++        GoogleDict() {
++            super("g_dict", "谷歌 词典接口（dict-chrome-ex）", "谷歌词典", true);
++        }
++
++        @Override
++        String call(String q) throws Exception {
++            HttpUrl url = HttpUrl.parse("https://clients5.google.com/translate_a/t").newBuilder().addQueryParameter("client", "dict-chrome-ex").addQueryParameter("sl", "auto").addQueryParameter("tl", "zh-CN").addQueryParameter("q", q).build();
++            Resp r = send(this, new Request.Builder().url(url).header("User-Agent", UA).build());
++            r.requireJson(this);
++            Object x = new JSONArray(r.body).get(0);
++            return x instanceof JSONArray ? ((JSONArray) x).optString(0, null) : String.valueOf(x);
++        }
++    }
++
++    /** 谷歌 gtx（Liu xHamster 源 g_gtx）。 */
++    static final class GoogleGtx extends Api {
++        GoogleGtx() {
++            super("g_gtx", "谷歌 gtx 接口", "谷歌gtx", true);
++        }
++
++        @Override
++        String call(String q) throws Exception {
++            HttpUrl url = HttpUrl.parse("https://translate.googleapis.com/translate_a/single").newBuilder().addQueryParameter("client", "gtx").addQueryParameter("sl", "auto").addQueryParameter("tl", "zh-CN").addQueryParameter("dt", "t").addQueryParameter("q", q).build();
++            Resp r = send(this, new Request.Builder().url(url).header("User-Agent", UA).build());
++            r.requireJson(this);
++            return flatten(new JSONArray(r.body).getJSONArray(0));
++        }
++    }
++
++    /** appworlds（国内可直连，Liu xHamster 源）。 */
++    static final class Appworlds extends Api {
++        Appworlds() {
++            super("appworlds", "appworlds（国内可直连）", "appworlds", true);
++        }
++
++        @Override
++        String call(String q) throws Exception {
++            HttpUrl url = HttpUrl.parse("https://translate.appworlds.cn").newBuilder().addQueryParameter("text", q).addQueryParameter("from", "auto").addQueryParameter("to", "zh-CN").build();
++            Resp r = send(this, new Request.Builder().url(url).header("User-Agent", UA).build());
++            r.requireOk();
++            JSONObject j = new JSONObject(r.body);
++            return j.optInt("code") == 200 ? j.optString("data", null) : null;
++        }
++    }
++
++    /**
++     * 微软：必应网页翻译（www.bing.com/translator；国内可能被转到 cn.bing.com——取 token 和翻译都用最终的 host）。
++     * 旧的 edge.microsoft.com/translate/auth 免费 token 接口已下线（固定 404），v2 不再用。
++     * token 从翻译页取（IG、IID、params_AbusePreventionHelper = [key,"token",有效毫秒]），缓存到过期前 1 分钟（最长 1 小时）；
++     * 翻译返回不是 JSON 数组（如 {"statusCode":205}）就清 token 重取一次。
++     */
++    static final class Bing extends Api {
++        private static final Pattern P_IG = Pattern.compile("IG:\"([0-9A-Fa-f]+)\"");
++        private static final Pattern P_IID = Pattern.compile("data-iid=\"([^\"]+)\"");
++        private static final Pattern P_APH = Pattern.compile("params_AbusePreventionHelper\\s*=\\s*\\[\\s*(\\d+)\\s*,\\s*\"([^\"]+)\"\\s*,\\s*(\\d+)");
++        private String host, ig, iid, tkey, token;
++        private long until;
++
++        Bing() {
++            super("ms_bing", "微软 必应网页翻译（bing.com/translator）", "微软", true);
++        }
++
++        synchronized void reset() {
++            token = null;
++        }
++
++        /** {host, IG, IID, key, token} */
++        synchronized String[] auth() throws IOException {
++            long now = System.currentTimeMillis();
++            if (token != null && now < until) return new String[]{host, ig, iid, tkey, token};
++            Request req = new Request.Builder().url("https://www.bing.com/translator").header("User-Agent", UA).header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8").build();
++            Resp r = send(this, req);
++            r.requireOk();
++            String[] t = parseAuth(r.body);
++            if (t == null) throw new Skip("bing 翻译页里没找到 token");
++            host = TextUtils.isEmpty(r.host) ? "www.bing.com" : r.host;
++            ig = t[0];
++            iid = t[1];
++            tkey = t[2];
++            token = t[3];
++            long ttl = Math.min(Long.parseLong(t[4]), 3600000L);
++            until = now + Math.max(60000L, ttl - 60000L);
++            return new String[]{host, ig, iid, tkey, token};
++        }
++
++        /** 从翻译页 html 取 {IG, IID, key, token, 有效毫秒}；取不全返回 null。 */
++        static String[] parseAuth(String html) {
++            if (html == null) return null;
++            Matcher ig = P_IG.matcher(html), iid = P_IID.matcher(html), aph = P_APH.matcher(html);
++            if (!ig.find() || !iid.find() || !aph.find()) return null;
++            return new String[]{ig.group(1), iid.group(1), aph.group(1), aph.group(2), aph.group(3)};
++        }
++
++        @Override
++        String call(String q) throws Exception {
++            for (int round = 0; round < 2; round++) {
++                String[] a = auth();
++                HttpUrl url = HttpUrl.parse("https://" + a[0] + "/ttranslatev3").newBuilder().addQueryParameter("isVertical", "1").addQueryParameter("IG", a[1]).addQueryParameter("IID", a[2] + ".1").build();
++                RequestBody body = new FormBody.Builder().add("fromLang", "auto-detect").add("to", "zh-Hans").add("text", q).add("token", a[4]).add("key", a[3]).build();
++                Request req = new Request.Builder().url(url).header("User-Agent", UA).header("Referer", "https://" + a[0] + "/translator").post(body).build();
++                Resp r = send(this, req);
++                String b = r.body == null ? "" : r.body.trim();
++                if (r.code == 200 && b.startsWith("[")) {
++                    return new JSONArray(b).getJSONObject(0).getJSONArray("translations").getJSONObject(0).optString("text", null);
++                }
++                reset();
++            }
++            return null;
++        }
++    }
++
++    /** 设置里添加的自定义接口：地址模板 {q}、GET/POST、请求体模板、Content-Type、请求头、结果路径。 */
++    public static final class Custom extends Api {
++        public final String url, method, body, ctype, headers, path;
++
++        public Custom(String key, String name, String url, String method, String body, String ctype, String headers, String path, boolean batch) {
++            super(key, name, name, batch);
++            this.url = nz(url).trim();
++            this.method = "POST".equalsIgnoreCase(nz(method).trim()) ? "POST" : "GET";
++            this.body = nz(body);
++            this.ctype = nz(ctype).trim();
++            this.headers = nz(headers);
++            this.path = nz(path).trim();
++        }
++
++        @Override
++        public boolean isCustom() {
++            return true;
++        }
++
++        boolean isPost() {
++            return "POST".equals(method);
++        }
++
++        /** 填写检查：有问题返回提示，没问题返回 null。 */
++        public String validate() {
++            if (name.trim().isEmpty()) return "名称不能为空";
++            String u = url.toLowerCase(Locale.ROOT);
++            if (!u.startsWith("http://") && !u.startsWith("https://")) return "地址要以 http:// 或 https:// 开头";
++            if (HttpUrl.parse(url.replace("{q}", "x")) == null) return "地址格式不对";
++            if (!url.contains("{q}") && !(isPost() && body.contains("{q}"))) return "地址或请求体里要有 {q}（代表要翻的原文）";
++            if (isPost() && body.trim().isEmpty()) return "POST 需要填请求体模板";
++            return null;
++        }
++
++        String contentType() {
++            if (!ctype.isEmpty()) return ctype;
++            String b = body.trim();
++            return b.startsWith("{") || b.startsWith("[") ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded";
++        }
++
++        Request build(String q) throws IOException {
++            String enc = urlEnc(q);
++            HttpUrl u = HttpUrl.parse(url.replace("{q}", enc));
++            if (u == null) throw new IOException("地址格式不对");
++            Request.Builder b = new Request.Builder().url(u).header("User-Agent", UA);
++            for (String line : headers.split("\n")) {
++                int i = line.indexOf(':');
++                if (i <= 0) continue;
++                String k = line.substring(0, i).trim(), v = line.substring(i + 1).trim();
++                if (k.isEmpty()) continue;
++                try {
++                    b.header(k, v);
++                } catch (IllegalArgumentException ignored) {
++                }
++            }
++            if (isPost()) {
++                String ct = contentType();
++                String filled = body.replace("{q}", ct.toLowerCase(Locale.ROOT).contains("json") ? jsonEsc(q) : enc);
++                b.post(RequestBody.create(filled, MediaType.parse(ct)));
++            }
++            return b.build();
++        }
++
++        @Override
++        String call(String q) throws Exception {
++            Resp r = send(this, build(q));
++            r.requireOk();
++            String out = pick(r.body, path);
++            if (out == null) throw new IOException("结果路径「" + path + "」没取到值，返回开头：" + snippet(r.body));
++            return out;
++        }
++
++        JSONObject toJson() throws JSONException {
++            return new JSONObject().put("key", key).put("name", name).put("url", url).put("method", method).put("body", body).put("ctype", ctype).put("headers", headers).put("path", path).put("batch", batch);
++        }
++
++        static Custom fromJson(JSONObject o) {
++            return new Custom(o.optString("key"), o.optString("name"), o.optString("url"), o.optString("method"), o.optString("body"), o.optString("ctype"), o.optString("headers"), o.optString("path"), o.optBoolean("batch", false));
++        }
++    }
++
++    /** 内置接口，顺序 = 轮询顺序（Liu 2026-12-06 11:16 定）。加内置接口：写一个 Api 子类，放进这张表。 */
++    static final List<Api> BUILTIN = Collections.unmodifiableList(Arrays.asList(new GoogleDict(), new Bing(), new GoogleGtx(), new Appworlds()));
++
++    // ---------------- 常量与状态 ----------------
++
++    private static final String KEY_ON = "translate_on";
++    private static final String KEY_OFF = "translate_api_off";
++    private static final String KEY_CUSTOM = "translate_custom";
++    private static final int CONNECT_TIMEOUT = 2000;
++    private static final int READ_TIMEOUT = 4000;
++    private static final int CALL_TIMEOUT = 8000;
++    /** appworlds 服务器本身慢（2026-12-06 实测首字节约 3.5 s、总 4.0–4.6 s），读超时放宽到 7 s，连接超时仍 2 s。 */
++    private static final int SLOW_READ_TIMEOUT = 7000;
++    private static final int SLOW_CALL_TIMEOUT = 10000;
++    static final long SKIP_MS = 10 * 60 * 1000L;
++    private static final int MAX_Q = 1000;
++    private static final int SHORT_MAX = 200;
++    private static final int BATCH_MAX = 40;
++    private static final long BATCH_DELAY = 150;
++    private static final int MAX_INFLIGHT = 2;
++    static final String TEST_TEXT = "Hello, how are you today?";
++    static final String UA = "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
++
++    private static final LruCache<String, String> CACHE = new LruCache<>(800);
++    /** 接口 key → 跳过到这个时间点（连不上 / 429）。 */
++    static final Map<String, Long> DEAD = new ConcurrentHashMap<>();
++    /** 已确认连得上的接口（收到过 HTTP 响应）。没确认的接口同一时刻只让一个请求去探，其余直接轮到下一个。 */
++    static final Set<String> REACHED = ConcurrentHashMap.newKeySet();
++    private static final Set<String> PROBING = ConcurrentHashMap.newKeySet();
++    // 以下三个只在主线程读写
++    private static final Map<String, List<Sink>> WAIT = new HashMap<>();
++    private static final LinkedHashSet<String> QUEUE = new LinkedHashSet<>();
++    private static final Map<TextView, String[]> SHOWN = new WeakHashMap<>();
++    private static final ExecutorService POOL = Executors.newFixedThreadPool(MAX_INFLIGHT + 1);
++
++    private static Handler handler;
++    private static OkHttpClient client;
++    private static OkHttpClient slowClient;
++    private static volatile List<Custom> customs;
++    private static boolean flushPosted;
++    private static int inflight;
++
++    private interface Sink {
++        boolean alive();
++
++        void done(String out);
++    }
++
++    /** 自定义接口「测试」结果回调（主线程）。 */
++    public interface TestCallback {
++        void onResult(boolean ok, String message);
++    }
++
++    private Translator() {
++    }
++
++    // ---------------- 设置 ----------------
++
++    public static boolean isOn() {
++        return Prefers.getBoolean(KEY_ON, false);
++    }
++
++    public static void setOn(boolean on) {
++        Prefers.put(KEY_ON, on);
++        resetHealth();
++    }
++
++    /** 清掉「跳过 10 分钟」等记录（开关翻译、在接口弹窗点确定时调用——比如刚开/关了 VPN）。 */
++    public static void resetHealth() {
++        DEAD.clear();
++        REACHED.clear();
++    }
++
++    /** 全部接口：内置在前（固定顺序），自定义在后（添加顺序）。 */
++    public static List<Api> table() {
++        List<Api> list = new ArrayList<>(BUILTIN);
++        list.addAll(customs());
++        return list;
++    }
++
++    private static Set<String> offKeys() {
++        Set<String> set = new HashSet<>();
++        try {
++            JSONArray a = new JSONArray(Prefers.getString(KEY_OFF, "[]"));
++            for (int i = 0; i < a.length(); i++) set.add(a.optString(i));
++        } catch (Exception ignored) {
++        }
++        return set;
++    }
++
++    private static void saveOff(Set<String> off) {
++        Prefers.put(KEY_OFF, new JSONArray(off).toString());
++    }
++
++    public static boolean isEnabled(Api api) {
++        return !offKeys().contains(api.key);
++    }
++
++    /** 勾选/取消；取消后一个都不剩就拒绝并返回 false。 */
++    public static boolean setEnabled(String key, boolean on) {
++        Set<String> off = offKeys();
++        if (on) off.remove(key);
++        else {
++            off.add(key);
++            boolean any = false;
++            for (Api a : table()) if (!off.contains(a.key)) any = true;
++            if (!any) return false;
++        }
++        saveOff(off);
++        return true;
++    }
++
++    /** 按表的顺序列出勾选了的接口；万一一个都没勾（比如删掉了唯一勾选的自定义接口），按全选处理。 */
++    static List<Api> chosen() {
++        Set<String> off = offKeys();
++        List<Api> all = table(), list = new ArrayList<>();
++        for (Api a : all) if (!off.contains(a.key)) list.add(a);
++        return list.isEmpty() ? all : list;
++    }
++
++    public static String getApiSummary() {
++        List<String> names = new ArrayList<>();
++        for (Api a : chosen()) names.add(a.shortName);
++        return TextUtils.join("、", names);
++    }
++
++    public static synchronized List<Custom> customs() {
++        if (customs != null) return customs;
++        List<Custom> list = new ArrayList<>();
++        try {
++            JSONArray a = new JSONArray(Prefers.getString(KEY_CUSTOM, "[]"));
++            for (int i = 0; i < a.length(); i++) {
++                JSONObject o = a.optJSONObject(i);
++                if (o != null && !o.optString("key").isEmpty()) list.add(Custom.fromJson(o));
++            }
++        } catch (Exception ignored) {
++        }
++        return customs = Collections.unmodifiableList(list);
++    }
++
++    public static String newCustomKey() {
++        return "c_" + System.currentTimeMillis();
++    }
++
++    /** 新增或按 key 覆盖一个自定义接口（新增的默认勾选）。 */
++    public static synchronized void saveCustom(Custom c) {
++        List<Custom> list = new ArrayList<>(customs());
++        boolean replaced = false;
++        for (int i = 0; i < list.size(); i++) {
++            if (list.get(i).key.equals(c.key)) {
++                list.set(i, c);
++                replaced = true;
++            }
++        }
++        if (!replaced) list.add(c);
++        storeCustoms(list);
++        DEAD.remove(c.key);
++        REACHED.remove(c.key);
++    }
++
++    public static synchronized void deleteCustom(String key) {
++        List<Custom> list = new ArrayList<>(customs());
++        Iterator<Custom> it = list.iterator();
++        while (it.hasNext()) if (it.next().key.equals(key)) it.remove();
++        storeCustoms(list);
++        Set<String> off = offKeys();
++        if (off.remove(key)) saveOff(off);
++        DEAD.remove(key);
++    }
++
++    private static void storeCustoms(List<Custom> list) {
++        JSONArray a = new JSONArray();
++        for (Custom c : list) {
++            try {
++                a.put(c.toJson());
++            } catch (JSONException ignored) {
++            }
++        }
++        Prefers.put(KEY_CUSTOM, a.toString());
++        customs = Collections.unmodifiableList(list);
++    }
++
++    /** 设置页「翻译接口」：多选（至少保留一个），可添加/编辑/删除自定义接口。界面见 {@link TranslateApiDialog}。 */
++    public static void showApiDialog(Activity activity, Runnable onChange) {
++        TranslateApiDialog.show(activity, onChange);
++    }
++
++    /** 自定义接口「测试」：用一句英文直接调这个接口（不走轮询，不影响跳过记录），结果回主线程。 */
++    public static void test(Custom c, TestCallback cb) {
++        POOL.execute(() -> {
++            long t0 = System.currentTimeMillis();
++            boolean ok;
++            String msg;
++            try {
++                String out = c.call(TEST_TEXT);
++                out = out == null ? "" : out.trim();
++                long ms = System.currentTimeMillis() - t0;
++                ok = hasCjk(out);
++                msg = (ok ? "成功（" : "返回了结果，但没有中文（") + ms + " ms）：" + snippet(out);
++            } catch (Throwable e) {
++                ok = false;
++                msg = "失败：" + describe(e);
++            }
++            boolean fok = ok;
++            String fmsg = msg;
++            main().post(() -> cb.onResult(fok, fmsg));
++        });
++    }
++
++    // ---------------- 显示钩子（主线程） ----------------
++
++    /** 代替 view.setText(text)：先显示原文，译文回来且这个 view 仍显示同一条时再替换。 */
++    public static void bind(TextView view, CharSequence text) {
++        String raw = text == null ? "" : text.toString();
++        view.setText(raw);
++        SHOWN.put(view, new String[]{raw, raw});
++        if (!isOn() || !needs(raw)) return;
++        Sink sink = new Sink() {
++            @Override
++            public boolean alive() {
++                String[] s = SHOWN.get(view);
++                return s != null && raw.equals(s[0]) && s[1].equals(view.getText().toString());
++            }
++
++            @Override
++            public void done(String out) {
++                if (out == null) return;
++                if (raw.indexOf('\n') < 0) out = out.replace('\n', ' ');
++                String next = keepEdges(raw, out);
++                view.setText(next);
++                SHOWN.put(view, new String[]{raw, next});
++            }
++        };
++        String hit = CACHE.get(raw.trim());
++        if (hit != null) sink.done(hit);
++        else request(raw, sink);
++    }
++
++    /** 代替 view.setText(full)：只翻 full 里的 part（播放页标题里的片名），其余（集名等）不动。 */
++    public static void bindPart(TextView view, CharSequence full, CharSequence part) {
++        String all = full == null ? "" : full.toString();
++        String p = part == null ? "" : part.toString().trim();
++        view.setText(full);
++        SHOWN.put(view, new String[]{all, all});
++        if (!isOn() || p.isEmpty() || !all.contains(p) || !needs(p)) return;
++        Sink sink = new Sink() {
++            @Override
++            public boolean alive() {
++                String[] s = SHOWN.get(view);
++                return s != null && all.equals(s[0]) && s[1].equals(view.getText().toString());
++            }
++
++            @Override
++            public void done(String out) {
++                if (out == null) return;
++                String next = all.replace(p, out.replace('\n', ' '));
++                view.setText(next);
++                SHOWN.put(view, new String[]{all, next});
++            }
++        };
++        String hit = CACHE.get(p);
++        if (hit != null) sink.done(hit);
++        else request(p, sink);
++    }
++
++    /** 被翻译过的 view 取原文（片名搜索、历史/收藏记录等必须用原文）；没翻过就是当前文字。 */
++    public static String raw(TextView view) {
++        String now = view.getText().toString();
++        String[] s = SHOWN.get(view);
++        return s != null && now.equals(s[1]) ? s[0] : now;
++    }
++
++    /**
++     * 在 view.setText(Sniffer.buildClickable(...), SPANNABLE) 之后调用：导演/演员/简介。
++     * 只翻显示出来的文字段（链接文字和普通文字分段翻），链接对象原样挂回去——点击仍按原来的 Result 搜原名。
++     */
++    public static void spans(TextView view) {
++        if (!isOn()) return;
++        CharSequence cs = view.getText();
++        if (cs == null || cs.length() == 0) return;
++        String whole = cs.toString();
++        List<int[]> segs = new ArrayList<>();
++        List<Object> marks = new ArrayList<>();
++        if (cs instanceof Spanned) {
++            Spanned src = (Spanned) cs;
++            ClickableSpan[] links = src.getSpans(0, src.length(), ClickableSpan.class);
++            Arrays.sort(links, (a, b) -> Integer.compare(src.getSpanStart(a), src.getSpanStart(b)));
++            int pos = 0;
++            for (ClickableSpan link : links) {
++                int s = src.getSpanStart(link), e = src.getSpanEnd(link);
++                if (s < pos || e <= s) continue;
++                if (s > pos) {
++                    segs.add(new int[]{pos, s});
++                    marks.add(null);
++                }
++                segs.add(new int[]{s, e});
++                marks.add(link);
++                pos = e;
++            }
++            if (pos < whole.length()) {
++                segs.add(new int[]{pos, whole.length()});
++                marks.add(null);
++            }
++        } else {
++            segs.add(new int[]{0, whole.length()});
++            marks.add(null);
++        }
++        int n = segs.size();
++        String[] pieces = new String[n];
++        String[] outs = new String[n];
++        int[] left = {0};
++        for (int i = 0; i < n; i++) {
++            pieces[i] = whole.substring(segs.get(i)[0], segs.get(i)[1]);
++            if (needs(pieces[i])) left[0]++;
++        }
++        if (left[0] == 0) return;
++        Runnable apply = () -> {
++            if (!isOn() || !whole.equals(view.getText().toString())) return;
++            SpannableStringBuilder b = new SpannableStringBuilder();
++            for (int i = 0; i < n; i++) {
++                int st = b.length();
++                b.append(outs[i] != null ? keepEdges(pieces[i], outs[i]) : pieces[i]);
++                if (marks.get(i) != null) b.setSpan(marks.get(i), st, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++            }
++            view.setText(b, TextView.BufferType.SPANNABLE);
++        };
++        for (int i = 0; i < n; i++) {
++            if (!needs(pieces[i])) continue;
++            final int idx = i;
++            Sink sink = new Sink() {
++                @Override
++                public boolean alive() {
++                    return isOn() && whole.equals(view.getText().toString());
++                }
++
++                @Override
++                public void done(String out) {
++                    outs[idx] = out;
++                    if (--left[0] == 0) apply.run();
++                }
++            };
++            String hit = CACHE.get(pieces[i].trim());
++            if (hit != null) sink.done(hit);
++            else request(pieces[i], sink);
++        }
++    }
++
++    // ---------------- 调度（主线程） ----------------
++
++    private static Handler main() {
++        if (handler == null) handler = new Handler(Looper.getMainLooper());
++        return handler;
++    }
++
++    private static void request(String text, Sink sink) {
++        String key = text.trim();
++        List<Sink> list = WAIT.get(key);
++        if (list != null) {
++            list.add(sink);
++            return;
++        }
++        list = new ArrayList<>();
++        list.add(sink);
++        WAIT.put(key, list);
++        if (key.length() <= SHORT_MAX && key.indexOf('\n') < 0) {
++            QUEUE.add(key);
++            if (!flushPosted) {
++                flushPosted = true;
++                main().postDelayed(Translator::flush, BATCH_DELAY);
++            }
++        } else {
++            List<Api> apis = chosen();
++            POOL.execute(() -> {
++                String out = translateLong(key, apis);
++                main().post(() -> deliver(key, out));
++            });
++        }
++    }
++
++    /** 列表短文本合批：发之前先把已经滑走（没有活着的显示位）的丢掉，同时最多 2 批在途，防滑动时请求风暴。 */
++    private static void flush() {
++        flushPosted = false;
++        List<Api> apis = chosen();
++        while (inflight < MAX_INFLIGHT && !QUEUE.isEmpty()) {
++            List<String> batch = new ArrayList<>();
++            int chars = 0;
++            Iterator<String> it = QUEUE.iterator();
++            while (it.hasNext() && batch.size() < BATCH_MAX) {
++                String key = it.next();
++                if (!anyAlive(key)) {
++                    it.remove();
++                    WAIT.remove(key);
++                    continue;
++                }
++                if (!batch.isEmpty() && chars + key.length() + 1 > MAX_Q) break;
++                it.remove();
++                batch.add(key);
++                chars += key.length() + 1;
++            }
++            if (batch.isEmpty()) continue;
++            inflight++;
++            POOL.execute(() -> {
++                Map<String, String> res = translateBatch(batch, apis);
++                main().post(() -> {
++                    inflight--;
++                    for (String key : batch) deliver(key, res.get(key));
++                    if (!QUEUE.isEmpty() && !flushPosted) flush();
++                });
++            });
++        }
++    }
++
++    private static boolean anyAlive(String key) {
++        List<Sink> list = WAIT.get(key);
++        if (list == null) return false;
++        for (Sink sink : list) if (sink.alive()) return true;
++        return false;
++    }
++
++    private static void deliver(String key, String out) {
++        if (out != null) CACHE.put(key, out);
++        List<Sink> list = WAIT.remove(key);
++        if (list == null || !isOn()) return;
++        for (Sink sink : list) if (sink.alive()) sink.done(out);
++    }
++
++    // ---------------- 翻译（后台线程） ----------------
++
++    /** 中文字符 ≥30% 不翻（同 Liu 源）；纯数字/符号不翻。 */
++    public static boolean needs(String text) {
++        if (text == null) return false;
++        String t = text.trim();
++        if (t.isEmpty()) return false;
++        int cjk = 0, letters = 0;
++        for (int i = 0; i < t.length(); i++) {
++            char c = t.charAt(i);
++            if (c >= '\u4e00' && c <= '\u9fff') cjk++;
++            else if (Character.isLetter(c)) letters++;
++        }
++        return letters >= 2 && cjk < t.length() * 0.3;
++    }
++
++    static boolean hasCjk(String text) {
++        if (text == null) return false;
++        for (int i = 0; i < text.length(); i++) {
++            char c = text.charAt(i);
++            if (c >= '\u4e00' && c <= '\u9fff') return true;
++        }
++        return false;
++    }
++
++    private static String keepEdges(String raw, String out) {
++        int a = 0, b = raw.length();
++        while (a < b && Character.isWhitespace(raw.charAt(a))) a++;
++        while (b > a && Character.isWhitespace(raw.charAt(b - 1))) b--;
++        return raw.substring(0, a) + out + raw.substring(b);
++    }
++
++    static boolean usable(Api a) {
++        Long t = DEAD.get(a.key);
++        if (t == null) return true;
++        if (System.currentTimeMillis() >= t) {
++            DEAD.remove(a.key);
++            return true;
++        }
++        return false;
++    }
++
++    static void kill(Api a) {
++        DEAD.put(a.key, System.currentTimeMillis() + SKIP_MS);
++        REACHED.remove(a.key);
++    }
++
++    /**
++     * 用一个接口翻一次：返回含中文的译文（已按系统简繁转换），否则 null。不抛异常。
++     * 连不上 / 429 → 这个接口跳过 10 分钟。没确认连得上的接口同一时刻只放一个请求去探（别的请求直接轮到下一个接口）。
++     */
++    static String attempt(Api a, String q) {
++        if (!usable(a)) return null;
++        boolean probe = !REACHED.contains(a.key);
++        if (probe && !PROBING.add(a.key)) return null;
++        try {
++            String out = a.call(q);
++            if (out == null) return null;
++            out = out.trim();
++            return !out.isEmpty() && hasCjk(out) ? Trans.s2t(out) : null;
++        } catch (Throwable e) {
++            if (unreachable(e)) kill(a);
++            return null;
++        } finally {
++            if (probe) PROBING.remove(a.key);
++        }
++    }
++
++    /** 连接层失败（不是「连上了但慢/出错」）：DNS、拒绝、连接超时、TLS 被掐；以及 429 等 Skip。 */
++    static boolean unreachable(Throwable e) {
++        for (Throwable t = e; t != null; t = t.getCause()) {
++            if (t instanceof Skip || t instanceof UnknownHostException || t instanceof ConnectException || t instanceof NoRouteToHostException || t instanceof SSLException) return true;
++            String m = t.getMessage() == null ? "" : t.getMessage().toLowerCase(Locale.ROOT);
++            if (t instanceof SocketTimeoutException && m.contains("connect")) return true;
++            if (t instanceof SocketException && (m.contains("reset") || m.contains("refused") || m.contains("unreachable"))) return true;
++            if (t == t.getCause()) break;
++        }
++        return false;
++    }
++
++    /** 按勾选的顺序逐个试；前一个成功（返回含中文）就结束，后面的不请求。 */
++    static String translate(String q, List<Api> apis) {
++        if (q.length() > MAX_Q) q = q.substring(0, MAX_Q);
++        for (Api a : apis) {
++            String out = attempt(a, q);
++            if (out != null) return out;
++        }
++        return null;
++    }
++
++    /**
++     * 列表短文本：按接口顺序，支持合批的接口把剩下的多条用换行拼成一次请求、按行拆回；
++     * 行数对得上就算这个接口答完了（某行没有中文就保持原文，不再问后面的接口）；行数对不上、或接口不支持合批（自定义接口默认不合批），
++     * 就用这个接口逐条翻。接口整批失败才轮到下一个接口，只问还没翻出来的那些。
++     */
++    static Map<String, String> translateBatch(List<String> batch, List<Api> apis) {
++        Map<String, String> res = new HashMap<>();
++        List<String> pending = new ArrayList<>(batch);
++        for (Api a : apis) {
++            if (pending.isEmpty()) break;
++            if (!usable(a)) continue;
++            if (a.batch && pending.size() > 1) {
++                String out = attempt(a, TextUtils.join("\n", pending));
++                if (out == null) continue;
++                List<String> lines = new ArrayList<>(Arrays.asList(out.replace("\r", "").split("\n", -1)));
++                while (!lines.isEmpty() && lines.get(lines.size() - 1).trim().isEmpty()) lines.remove(lines.size() - 1);
++                if (lines.size() == pending.size()) {
++                    for (int i = 0; i < pending.size(); i++) {
++                        String line = lines.get(i).trim();
++                        res.put(pending.get(i), !line.isEmpty() && hasCjk(line) ? line : null);
++                    }
++                    pending.clear();
++                    break;
++                }
++            }
++            for (Iterator<String> it = pending.iterator(); it.hasNext(); ) {
++                if (!usable(a)) break;
++                String s = it.next();
++                String out = attempt(a, s);
++                if (out != null) {
++                    res.put(s, out);
++                    it.remove();
++                }
++            }
++        }
++        return res;
++    }
++
++    /** 长文本（简介）按行拼成 ≤1000 字的块逐块翻；某块失败保留原文；一块都没成功返回 null。 */
++    static String translateLong(String text, List<Api> apis) {
++        List<String> chunks = new ArrayList<>();
++        StringBuilder cur = new StringBuilder();
++        for (String line : text.split("\n", -1)) {
++            while (line.length() > MAX_Q) {
++                if (cur.length() > 0) {
++                    chunks.add(cur.toString());
++                    cur.setLength(0);
++                }
++                chunks.add(line.substring(0, MAX_Q));
++                line = line.substring(MAX_Q);
++            }
++            if (cur.length() > 0 && cur.length() + 1 + line.length() > MAX_Q) {
++                chunks.add(cur.toString());
++                cur.setLength(0);
++            }
++            if (cur.length() > 0) cur.append('\n');
++            cur.append(line);
++        }
++        if (cur.length() > 0) chunks.add(cur.toString());
++        StringBuilder sb = new StringBuilder();
++        boolean any = false;
++        for (int i = 0; i < chunks.size(); i++) {
++            String c = chunks.get(i);
++            String out = needs(c) ? translate(c, apis) : null;
++            if (out != null) any = true;
++            if (i > 0) sb.append('\n');
++            sb.append(out != null ? out : c);
++        }
++        return any ? sb.toString() : null;
++    }
++
++    // ---------------- 网络 ----------------
++
++    /** 429 / 被限流 / 接口失效：这个接口跳过 10 分钟。 */
++    static final class Skip extends IOException {
++        Skip(String msg) {
++            super(msg);
++        }
++    }
++
++    static final class Resp {
++        int code;
++        String body;
++        String host;
++
++        void requireOk() throws IOException {
++            if (code != 200) throw new IOException("HTTP " + code);
++        }
++
++        /** 谷歌被限流时会跳到验证页（HTML），当成 429。 */
++        void requireJson(Api a) throws IOException {
++            requireOk();
++            String b = body == null ? "" : body.trim();
++            if (b.startsWith("<")) throw new Skip(a.shortName + " 返回网页（被限流）");
++        }
++    }
++
++    static Resp send(Api a, Request req) throws IOException {
++        try (Response res = (a instanceof Appworlds ? slowHttp() : http()).newCall(req).execute()) {
++            REACHED.add(a.key);
++            Resp r = new Resp();
++            r.code = res.code();
++            r.host = res.request().url().host();
++            r.body = res.body() == null ? "" : res.body().string();
++            if (r.code == 429) throw new Skip("HTTP 429");
++            return r;
++        }
++    }
++
++    private static synchronized OkHttpClient slowHttp() {
++        if (slowClient == null) slowClient = http().newBuilder().readTimeout(SLOW_READ_TIMEOUT, TimeUnit.MILLISECONDS).callTimeout(SLOW_CALL_TIMEOUT, TimeUnit.MILLISECONDS).build();
++        return slowClient;
++    }
++
++    private static synchronized OkHttpClient http() {
++        if (client == null) client = OkHttp.client(READ_TIMEOUT).newBuilder().connectTimeout(CONNECT_TIMEOUT, TimeUnit.MILLISECONDS).readTimeout(READ_TIMEOUT, TimeUnit.MILLISECONDS).callTimeout(CALL_TIMEOUT, TimeUnit.MILLISECONDS).build();
++        return client;
++    }
++
++    // ---------------- 工具 ----------------
++
++    static String nz(String s) {
++        return s == null ? "" : s;
++    }
++
++    static String urlEnc(String q) {
++        try {
++            return URLEncoder.encode(q, "UTF-8").replace("+", "%20");
++        } catch (Exception e) {
++            return q;
++        }
++    }
++
++    static String jsonEsc(String q) {
++        String s = JSONObject.quote(q);
++        return s.substring(1, s.length() - 1);
++    }
++
++    static String snippet(String s) {
++        if (s == null) return "";
++        s = s.replace('\n', ' ').trim();
++        return s.length() > 120 ? s.substring(0, 120) + "…" : s;
++    }
++
++    static String describe(Throwable e) {
++        String m = e.getMessage();
++        if (e instanceof UnknownHostException) return "域名解析失败（" + nz(m) + "）";
++        if (e instanceof ConnectException || (e instanceof SocketTimeoutException && nz(m).toLowerCase(Locale.ROOT).contains("connect"))) return "连不上（" + nz(m) + "）";
++        if (e instanceof SocketTimeoutException) return "等待返回超时";
++        if (e instanceof JSONException) return "返回不是 JSON，或结果路径对不上（" + nz(m) + "）";
++        return TextUtils.isEmpty(m) ? e.getClass().getSimpleName() : m;
++    }
++
++    /**
++     * 按结果路径从返回里取译文。路径写法：{@code data}、{@code [0][0]}、{@code translations.0.text}、{@code [0].translations[0].text}；
++     * 留空 = 返回本身就是译文（纯文本）。取到的是数组时，把每一项（或每一项的第一个元素）拼起来——兼容谷歌 gtx 那种分段返回。
++     */
++    static String pick(String body, String path) throws JSONException {
++        String b = body == null ? "" : body.trim();
++        String p = path == null ? "" : path.trim();
++        if (p.isEmpty()) return b.isEmpty() ? null : b;
++        Object cur = new JSONTokener(b).nextValue();
++        for (String tok : p.replace("[", ".").replace("]", "").split("\\.")) {
++            tok = tok.trim();
++            if (tok.isEmpty()) continue;
++            if (cur instanceof JSONObject) cur = ((JSONObject) cur).opt(tok);
++            else if (cur instanceof JSONArray && tok.matches("\\d+")) cur = ((JSONArray) cur).opt(Integer.parseInt(tok));
++            else return null;
++            if (cur == null || cur == JSONObject.NULL) return null;
++        }
++        if (cur instanceof JSONArray) return flatten((JSONArray) cur);
++        if (cur instanceof JSONObject) return null;
++        String s = String.valueOf(cur);
++        return s.isEmpty() ? null : s;
++    }
++
++    static String flatten(JSONArray arr) {
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < arr.length(); i++) {
++            Object item = arr.opt(i);
++            if (item instanceof JSONArray) {
++                Object first = ((JSONArray) item).opt(0);
++                if (first instanceof String) sb.append((String) first);
++            } else if (item instanceof String) {
++                sb.append((String) item);
++            }
++        }
++        return sb.length() == 0 ? null : sb.toString();
++    }
++}
+diff -ruN a/app/src/main/res/values/strings_translate.xml b/app/src/main/res/values/strings_translate.xml
+--- a/app/src/main/res/values/strings_translate.xml	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/res/values/strings_translate.xml	2026-12-06 04:00:45.232391102 +0000
+@@ -0,0 +1,29 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="setting_translate">翻译</string>
++    <string name="setting_translate_api">翻译接口</string>
++    <string name="translate_api_title">翻译接口（按顺序轮询，前一个成功后面的不再请求）</string>
++    <string name="translate_api_keep_one">至少保留一个翻译接口</string>
++    <string name="translate_custom_prefix">自定义：</string>
++    <string name="translate_custom_add">添加自定义接口</string>
++    <string name="translate_custom_manage">编辑自定义接口</string>
++    <string name="translate_custom_edit">编辑自定义接口</string>
++    <string name="translate_custom_save">保存</string>
++    <string name="translate_custom_test">测试</string>
++    <string name="translate_custom_delete">删除</string>
++    <string name="translate_custom_testing">测试中…（用一句英文调用这个接口）</string>
++    <string name="translate_custom_name">名称</string>
++    <string name="translate_custom_name_hint">比如：我的接口</string>
++    <string name="translate_custom_url">地址模板（{q} = 要翻的原文，自动编码）</string>
++    <string name="translate_custom_url_hint">https://example.com/translate?to=zh&amp;text={q}</string>
++    <string name="translate_custom_method">请求方式</string>
++    <string name="translate_custom_body">请求体模板（POST 用，{q} 按 Content-Type 自动编码）</string>
++    <string name="translate_custom_body_hint">{\"text\":\"{q}\",\"to\":\"zh\"}</string>
++    <string name="translate_custom_ctype">Content-Type（POST 用，可空）</string>
++    <string name="translate_custom_ctype_hint">application/json</string>
++    <string name="translate_custom_headers">请求头（可空，每行一个 Key: Value）</string>
++    <string name="translate_custom_headers_hint">Authorization: Bearer xxx</string>
++    <string name="translate_custom_path">结果路径（留空 = 返回本身就是译文）</string>
++    <string name="translate_custom_path_hint">data 或 [0][0] 或 translations.0.text</string>
++    <string name="translate_custom_batch">允许合批（多行一起翻；接口必须按行原样返回）</string>
++</resources>

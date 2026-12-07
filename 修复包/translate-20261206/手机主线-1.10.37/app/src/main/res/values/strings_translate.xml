@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_translate">翻译</string>
+    <string name="setting_translate_api">翻译接口</string>
+    <string name="translate_api_title">翻译接口（按顺序轮询，前一个成功后面的不再请求）</string>
+    <string name="translate_api_keep_one">至少保留一个翻译接口</string>
+</resources>
