@@ -2,6 +2,7 @@ package com.muse.android.tv.ui.dialog;
 
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
@@ -132,6 +133,8 @@ public class NovelCatalogDialog extends BaseAlertDialog {
             }
             return false;
         });
+        addRangeSwipe();
+        addGridTouchGuard();
         // 打开即聚焦当前章（选中位已设为当前章，与 EpisodeDialog 同做法）
         binding.grid.post(() -> binding.grid.requestFocus());
     }
@@ -179,6 +182,95 @@ public class NovelCatalogDialog extends BaseAlertDialog {
                 if (over <= 0) return true;
                 FixedLayout.setHeight(binding.grid, Math.max(params.height - over, ResUtil.dp2px(48)));
                 return false;
+            }
+        });
+    }
+
+    /**
+     * 触屏滑动翻屏（1.8.42）：分段行每屏只装 6 个页签、行内放得下没有可滚内容，
+     * 触摸滑动原本无处可去、也触发不了只接遥控键的整屏翻。横向滑过阈值即整屏翻：
+     * 左滑下一屏、右滑上一屏，落点与遥控翻屏一致（下一屏第一个 / 上一屏最后一个），
+     * 底下格子同步切段。拦截后页签子项收到取消、不会误触点击；未过阈值的点按照常点击选段。
+     * 一次手势只翻一屏，连滑需重新落指，不会错段；已在首/末屏时滑动只吞掉、不误触。
+     */
+    private void addRangeSwipe() {
+        binding.ranges.addOnItemTouchListener(new RecyclerView.OnItemTouchListener() {
+            private float downX;
+            private float downY;
+            private boolean swiped;
+
+            @Override
+            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getX();
+                        downY = event.getY();
+                        swiped = false;
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        if (swiped) return true;
+                        float dx = event.getX() - downX;
+                        float dy = event.getY() - downY;
+                        if (Math.abs(dx) < ResUtil.dp2px(56) || Math.abs(dx) <= Math.abs(dy)) return false;
+                        swiped = true;
+                        if (dx < 0 && rangeFirst() + RANGES_PER_SCREEN < getPageCount()) flipRanges(rangeScreen + 1, 0);
+                        else if (dx > 0 && rangeScreen > 0) flipRanges(rangeScreen - 1, Integer.MAX_VALUE);
+                        return true;
+                    default:
+                        return swiped;
+                }
+            }
+
+            @Override
+            public void onTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
+            }
+
+            @Override
+            public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+            }
+        });
+    }
+
+
+    /**
+     * 格子横向拖动拦截（1.8.42）：格子是竖向 VerticalGridView，列数按屏宽定（5/4/3 列），
+     * 每列等宽正好铺满行宽、横向没有可滚内容；但 leanback 网格触摸时仍能被横向拖走，
+     * 露出大片空白、松手弹回，触屏上看着像「左右滑不到底、空位很大」。
+     * 横向位移占主导时拦截并吞掉本次手势，格子不再横移；上下滑（纵向占主导）和点选不受影响，
+     * 遥控焦点滚动也不走触摸路径、不受影响。
+     */
+    private void addGridTouchGuard() {
+        binding.grid.addOnItemTouchListener(new RecyclerView.OnItemTouchListener() {
+            private float downX;
+            private float downY;
+            private boolean blocked;
+
+            @Override
+            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getX();
+                        downY = event.getY();
+                        blocked = false;
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        if (blocked) return true;
+                        float dx = event.getX() - downX;
+                        float dy = event.getY() - downY;
+                        if (Math.abs(dx) < ResUtil.dp2px(16) || Math.abs(dx) <= Math.abs(dy)) return false;
+                        blocked = true;
+                        return true;
+                    default:
+                        return blocked;
+                }
+            }
+
+            @Override
+            public void onTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
+            }
+
+            @Override
+            public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) {
             }
         });
     }
