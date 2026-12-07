@@ -20,6 +20,7 @@ import com.muse.android.tv.databinding.DialogNovelCatalogBinding;
 import com.muse.android.tv.ui.custom.FixedLayout;
 import com.muse.android.tv.utils.ResUtil;
 
+import java.util.ArrayList;
 import java.util.List;
 
 // 小说目录（电视版）：照选集次级页面 EpisodeDialog 同构——
@@ -56,7 +57,10 @@ public class NovelCatalogDialog extends BaseAlertDialog {
     }
 
     public NovelCatalogDialog names(List<String> names) {
-        this.names = names;
+        // 快照拷贝（1.8.50 崩溃修复，与选集 EpisodeDialog 同款）：调用方传的常是阅读器目录活引用，
+        // 后台刷新/换源若原地 clear+重填同一列表，对话框开着时目录被换小，旧页数下标就会越界崩。
+        // 拷贝后与后台解耦，显示打开时的目录，点选回传的仍是同一序号。
+        this.names = names == null ? null : new ArrayList<>(names);
         return this;
     }
 
@@ -321,8 +325,26 @@ public class NovelCatalogDialog extends BaseAlertDialog {
 
     private void setPage(int page) {
         if (page == this.page) return;
+        // 先更新状态：随后进来的选中回调/点击看到已是新段，不重复切段。
         this.page = page;
-        // 本屏页签原地刷新选中态（不换 ViewHolder，焦点不丢）；格子换成该段的章
+        // 崩溃修复（1.8.50，与选集 EpisodeDialog 同款）：leanback 选中回调在 GridLayoutManager.onLayoutChildren
+        // 内部派发，此时同步 notify 会撞 assertNotInLayoutOrScroll 崩（1.8.47 选集实机崩溃同因，
+        // 本对话框选中回调形状相同、原代码同有此风险）。正在 layout 时只记状态、刷新延后一帧，
+        // 并加 80ms 补刷兜底；不在 layout 时立即刷新，手感不变。
+        if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+            binding.ranges.post(this::refreshPage);
+            binding.ranges.postDelayed(this::refreshPage, 80);
+        } else {
+            refreshPage();
+        }
+    }
+
+    /** 切段后的界面刷新：本屏页签原地刷新选中态（不换 ViewHolder，焦点不丢）；格子换成该段的章。幂等，可重复调用。 */
+    private void refreshPage() {
+        if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+            binding.ranges.post(this::refreshPage);
+            return;
+        }
         if (rangeCount() > 0) rangeAdapter.notifyItemRangeChanged(0, rangeCount());
         gridAdapter.notifyDataSetChanged();
         binding.grid.setSelectedPosition(currentIndex());
@@ -389,7 +411,10 @@ public class NovelCatalogDialog extends BaseAlertDialog {
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int pos) {
+            // 下标钳制（1.8.50 崩溃修复，与选集同款）：目录快照后正常不会越界，
+            // 仍挡一层防预取/旧页绑定时 catalogLabel 里 names.get(absolute) 越界崩。
             int absolute = getPageFrom(page) + pos;
+            if (names == null || absolute < 0 || absolute >= names.size()) return;
             holder.binding.text.setText(catalogLabel(absolute));
             holder.binding.text.setSelected(absolute == position);
             holder.binding.getRoot().setOnClickListener(v -> {

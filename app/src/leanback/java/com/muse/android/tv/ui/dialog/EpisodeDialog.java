@@ -22,6 +22,7 @@ import com.muse.android.tv.ui.custom.FixedLayout;
 import com.muse.android.tv.utils.ResUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -51,7 +52,10 @@ public class EpisodeDialog extends BaseAlertDialog {
     }
 
     public EpisodeDialog episodes(List<Episode> episodes) {
-        this.episodes = episodes;
+        // 快照拷贝（1.8.50 崩溃修复，回退版保留）：调用方传的常是适配器活引用，后台详情/切线路
+        // 会原地 clear+重填同一列表；对话框开着时集表被换小，旧页数下标就会越界崩。
+        // 拷贝后与后台解耦，显示打开时的集表，点选回传的仍是同一批 Episode 对象。
+        this.episodes = episodes == null ? null : new ArrayList<>(episodes);
         return this;
     }
 
@@ -325,10 +329,27 @@ public class EpisodeDialog extends BaseAlertDialog {
     }
 
     private void setPage(int page) {
-        // 钉死布局批：页签只刷旧页、新页两格
         if (page == this.page) return;
+        // 先更新状态：随后进来的选中回调/点击看到已是新段，不重复切段。
         this.page = page;
-        // 本屏页签原地刷新选中态（不换 ViewHolder，焦点不丢）；格子换成该段的集
+        // 崩溃修复（1.8.50，回退版保留）：leanback 选中回调在 GridLayoutManager.onLayoutChildren
+        // 内部派发，此时同步 notify 会撞 assertNotInLayoutOrScroll 崩（1.8.47 实机崩溃同因，
+        // 1.8.46 原代码同有此风险）。正在 layout 时只记状态、刷新延后一帧，并加 80ms 补刷兜底；
+        // 不在 layout 时立即刷新，手感不变。
+        if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+            binding.ranges.post(this::refreshPage);
+            binding.ranges.postDelayed(this::refreshPage, 80);
+        } else {
+            refreshPage();
+        }
+    }
+
+    /** 切段后的界面刷新：本屏页签原地刷新选中态（不换 ViewHolder，焦点不丢）；格子换成该段的集。幂等，可重复调用。 */
+    private void refreshPage() {
+        if (binding.ranges.isComputingLayout() || binding.grid.isComputingLayout()) {
+            binding.ranges.post(this::refreshPage);
+            return;
+        }
         if (rangeCount() > 0) rangeAdapter.notifyItemRangeChanged(0, rangeCount());
         gridAdapter.notifyDataSetChanged();
         binding.grid.setSelectedPosition(currentIndex());
@@ -387,7 +408,10 @@ public class EpisodeDialog extends BaseAlertDialog {
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int pos) {
-            Episode item = episodes.get(getPageFrom(page) + pos);
+            // 下标钳制（1.8.50 崩溃修复）：集表快照后正常不会越界，仍挡一层防预取/旧页绑定崩。
+            int index = getPageFrom(page) + pos;
+            if (episodes == null || index < 0 || index >= episodes.size()) return;
+            Episode item = episodes.get(index);
             holder.binding.text.setText(item.getDesc().concat(item.getName()));
             holder.binding.text.setSelected(item.isSelected());
             holder.binding.getRoot().setOnClickListener(v -> {
