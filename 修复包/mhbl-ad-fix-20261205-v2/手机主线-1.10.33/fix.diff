@@ -1,0 +1,138 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.10.32"
++        versionName "1.10.33"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+--- a/app/src/mobile/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
++++ b/app/src/mobile/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+@@ -1099,7 +1099,36 @@
+         "f(rest.length>12)continue;hit.push(e);}for(var m=0;m<hit.length;m++){var h0=hit[m];var deeper=false;for(var o=",
+         "0;o<hit.length;o++){if(o!==m&&h0!==hit[o]&&h0.contains(hit[o])){deeper=true;break;}}if(deeper)continue;h0.setA",
+         "ttribute('data-muse-lf','1');try{h0.style.setProperty('display','none','important');}catch(x){}try{noteHide('l",
+-        "f',h0);}catch(x){}}}/*push v30 R32-2*/function brandOf(h){var l=lfReg(h).split('.')[0]||'';return l.replace(/[",
++        "f',h0);}catch(x){}}}",
++        "/*mhbl R33*/function lfEmb(a){var h=String(a.getAttribute('href')||'').trim();return /\\S\\s+\\S/.test(h)&&/https",
++        "?:\\/\\//i.test(h);}function lfHostOf(a){var h=String(a.getAttribute('href')||'').trim();if(lfEmb(a)){var m=/htt",
++        "ps?:\\/\\/([^\\/?#:\\s]+)/i.exec(h);return m?m[1].toLowerCase():'';}try{return new URL(a.href,location.href).hostn",
++        "ame.toLowerCase();}catch(e){return '';}}function lfFix(){var hr=lfReg(location.hostname);function real(a){var ",
++        "h=(a.getAttribute('href')||'').trim().toLowerCase();return !!h&&h.charAt(0)!=='#'&&h.indexOf('javascript:')!==",
++        "0;}function fo(a){if(lfEmb(a))return true;var h=lfHostOf(a);return !!h&&lfReg(h)!==hr;}var al=document.querySe",
++        "lectorAll('a[href]');var tot=0,ss=0,em=[];for(var i=0;i<al.length;i++){var a=al[i];if(!real(a))continue;tot++;",
++        "if(lfEmb(a)){em.push(a);continue;}if(!fo(a))ss++;}if(ss<20||ss*4<tot)return;for(var j=0;j<em.length;j++){var e",
++        "=em[j].parentElement;if(!e||e===document.body||e.closest('[data-muse-lf]'))continue;if(!/^(P|DIV|UL|OL|NAV|SEC",
++        "TION|TD|LI|DL|FOOTER)$/.test(e.tagName))continue;var as=e.querySelectorAll('a[href]');var n=0,bad=false,hs={},",
++        "hn=0;for(var k=0;k<as.length;k++){var b=as[k];if(!real(b))continue;n++;if(!fo(b)){bad=true;break;}var rh=lfReg",
++        "(lfHostOf(b));if(rh&&!hs[rh]){hs[rh]=1;hn++;}}if(bad||n<8||hn<8)continue;if(e.querySelector('img,picture,video",
++        ",audio,iframe,canvas,form,input,button,select,textarea,svg'))continue;var c=e.cloneNode(true);var rm=c.querySe",
++        "lectorAll('a,script,style');for(var q=0;q<rm.length;q++)if(rm[q].parentNode)rm[q].parentNode.removeChild(rm[q]",
++        ");if((c.textContent||'').replace(/[\\s|｜/、，,·•:：\\-–—]+/g,'').length>12)continue;e.setAttribute('data-muse-lf','",
++        "2');try{e.style.setProperty('display','none','important');}catch(x){}try{noteHide('lfe',e);}catch(x){}}var hid",
++        "=document.querySelectorAll('[data-muse-lf=\\'2\\'] a[href]');var set={},sn=0;for(var u=0;u<hid.length;u++){var h",
++        "h=String(hid[u].getAttribute('href')||'').trim();if(hh&&!set[hh]){set[hh]=1;sn++;}}if(sn>=8){for(var v=0;v<al.",
++        "length;v++){var d=al[v];if(!d.isConnected||d.closest('[data-muse-lf]')||d.getAttribute('data-muse-lfd'))contin",
++        "ue;var dh=String(d.getAttribute('href')||'').trim();if(!set[dh]||!fo(d))continue;if(d.querySelector('img,pictu",
++        "re,video,svg,canvas'))continue;if((d.textContent||'').replace(/\\s+/g,'').length>20)continue;d.setAttribute('da",
++        "ta-muse-lfd','1');try{d.style.setProperty('display','none','important');}catch(x){}try{noteHide('lfd',d);}catc",
++        "h(x){}}}var ct=document.querySelectorAll('div[style*=fixed]');for(var w=0;w<ct.length;w++){var t=ct[w];if(t.ge",
++        "tAttribute('data-muse-ct'))continue;if(t.children.length||(t.textContent||'').replace(/\\s+/g,'').length)contin",
++        "ue;var cs=null;try{cs=getComputedStyle(t);}catch(x){continue;}if(cs.position!=='fixed'||cs.display==='none')co",
++        "ntinue;var op=parseFloat(cs.opacity);if(!(op<0.05))continue;var r=t.getBoundingClientRect();if(r.width<4||r.he",
++        "ight<4)continue;t.setAttribute('data-muse-ct','1');try{t.style.setProperty('display','none','important');}catc",
++        "h(x){}try{noteHide('ct',t);}catch(x){}}}",
++        "/*push v30 R32-2*/function brandOf(h){var l=lfReg(h).split('.')[0]||'';return l.replace(/[",
+         "0-9]+/g,'');}function sameBrand(u){try{var x=new URL(u,location.href);var a=brandOf(x.hostname),b=brandOf(loca",
+         "tion.hostname);return a.length>=3&&a===b;}catch(e){return false;}}/*push v28 F1*/function adFrameDoc(d){try{if",
+         "(!d||!d.body)return false;var loc='';try{loc=String(d.location&&d.location.href||'');}catch(e){}if(/cdn-cgi\\/c",
+@@ -1245,7 +1274,7 @@
+         "d=b[m];if(!md.isConnected||md.__museTip)continue;if(!sspTipModal(md))continue;md.__museTip=1;if(md.querySelect",
+         "or('form,input,textarea,select')||isChallenge(md)){sspKeep(md);continue;}noteHide('tipModal',md);sspLog('tipMo",
+         "dal',md);kill(md);n++;mk++;}if(mk){window.__museSSPDone=1;sspUnlock();}return n;}function sweep(){try{killAdFr",
+-        "ames();}catch(e){}try{killClSpots();}catch(e){}try{killLinkFarms();}catch(e){}try{killInsAds();}catch(e){}try{",
++        "ames();}catch(e){}try{killClSpots();}catch(e){}try{killLinkFarms();}catch(e){}try{lfFix();}catch(e){}try{killInsAds();}catch(e){}try{",
+         "killPaidLinks();}catch(e){}try{killAdFloatShells();}catch(e){}try{killBlankAdFrames();}catch(e){}try{killSspSl",
+         "ots();}catch(e){}try{killEmptyAdShells();}catch(e){}killLoaderPadding();killPreRoll();pruneExtraVideos();",
+         // v76：假分类/假视频（跳转完成后，外链 <a> 藏掉；真分类/真视频是站内相对路径）+ 赌博横幅墙（javascript:void(0) 含图 <a> 藏掉）。
+--- a/app/src/mobile/java/com/muse/android/tv/ui/activity/FileTransferActivity.java
++++ b/app/src/mobile/java/com/muse/android/tv/ui/activity/FileTransferActivity.java
+@@ -1,6 +1,7 @@
+ package com.muse.android.tv.ui.activity;
+ 
+ import android.content.Intent;
++import android.content.res.ColorStateList;
+ import android.database.Cursor;
+ import android.net.Uri;
+ import android.os.Bundle;
+@@ -31,6 +32,7 @@
+ import com.muse.android.tv.utils.FileBrowse;
+ import com.muse.android.tv.utils.Notify;
+ import com.muse.android.tv.utils.PermissionUtil;
++import com.muse.android.tv.utils.ThemeTone;
+ 
+ import java.io.File;
+ import java.io.FileInputStream;
+@@ -89,6 +91,8 @@
+     private final List<File> allSubDirs = new ArrayList<>();
+     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+     private boolean saving = false;
++    /** 浅色壁纸时的正文色（0 = 深色原样，不着色）。 */
++    private int mToneInk = 0;
+ 
+     private final ActivityResultLauncher<String[]> pickSourceLauncher =
+             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+@@ -364,6 +368,32 @@
+             mBinding.transferPanel.transferNewDir.setTextColor(hintColor);
+         } catch (Throwable ignored) {
+         }
++        applyLightTone();
++    }
++
++    /** 2026-12-05 浅色壁纸（羊皮纸/护眼绿）：本页是叠壁纸的 Activity，Material 深色父主题的 colorOnSurface /
++     *  textColorPrimary / colorControlNormal 都是浅色，压在浅色壁纸上看不清。浅色时改用壁纸色 museToneText /
++     *  museToneTextSub（与搜索页、设置页同一套）；深色壁纸不进这里，原样不变。 */
++    private void applyLightTone() {
++        if (!ThemeTone.isLight(this)) return;
++        try {
++            int ink = ThemeTone.inkColor(this);
++            int sub = LocalSourceHub.resolveThemeColor(this, R.attr.museToneTextSub, ink);
++            mToneInk = ink;
++            mBinding.transferPanel.transferPath.setTextColor(ink);
++            mBinding.transferPanel.transferUp.setTextColor(ink);
++            mBinding.transferPanel.transferPathBox.setTextColor(sub);
++            mBinding.transferPanel.transferEmpty.setTextColor(sub);
++            mBinding.transferPanel.transferHint.setTextColor(sub);
++            mBinding.transferPanel.transferSize.setTextColor(sub);
++            ColorStateList line = ColorStateList.valueOf(sub);
++            for (TextView edit : new TextView[]{mBinding.transferPanel.transferSearch, mBinding.transferPanel.transferName, mBinding.transferPanel.transferNewDir}) {
++                edit.setTextColor(ink);
++                edit.setHintTextColor(sub);
++                edit.setBackgroundTintList(line);
++            }
++        } catch (Throwable ignored) {
++        }
+     }
+ 
+     // ---------------- 保存 ----------------
+@@ -501,6 +531,7 @@
+         public void onBindViewHolder(@NonNull Holder holder, int position) {
+             File dir = items.get(position);
+             holder.text.setText(dir.getName());
++            if (mToneInk != 0) holder.text.setTextColor(mToneInk);
+             holder.itemView.setOnClickListener(v -> {
+                 currentDir = dir;
+                 mBinding.transferPanel.transferSearch.setText("");
+--- a/app/src/mobile/res/layout/activity_file_transfer.xml
++++ b/app/src/mobile/res/layout/activity_file_transfer.xml
+@@ -5,6 +5,7 @@
+ <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+     android:layout_width="match_parent"
+     android:layout_height="match_parent"
++    android:fitsSystemWindows="true"
+     android:orientation="vertical">
+ 
+     <include

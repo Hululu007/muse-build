@@ -1,0 +1,57 @@
+DIFF mo/mn http://www.mock-div.test/play/777?ep=3#mock:m1_query_ep3 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-div.test/play/777?ep=3#mock:m1_query_ep3 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-div.test/play/777?ep=03&from=x#mock:m2_zero_ep03 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-div.test/play/777?ep=03&from=x#mock:m2_zero_ep03 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:12[第1集,第2集,第3集*,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777#mock:m3_noparam :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777#mock:m3_noparam :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777#mock:m3b_title_only :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777#mock:m3b_title_only :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?q=2#mock:m4_quality :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?q=2#mock:m4_quality :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?page=2#mock:m5_comment_page :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?page=2#mock:m5_comment_page :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?cp=2#mock:m5b_pagenav_word :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?cp=2#mock:m5b_pagenav_word :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?x=2#mock:m5c_pagination_cls :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?x=2#mock:m5c_pagination_cls :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?pg=2#mock:m5d_pg_param :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?pg=2#mock:m5d_pg_param :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?ep=2#mock:m6_gap :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?ep=2#mock:m6_gap :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?ep=52#mock:m7_seg2 :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME to/tn http://www.mock-div.test/play/777?ep=52#mock:m7_seg2 :: (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+SAME mo/mn http://www.mock-div.test/play/777?ep=3#mock:m8_novideo :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+SAME to/tn http://www.mock-div.test/play/777?ep=3#mock:m8_novideo :: (无线路) {ms=- kvs=[] defs=0 sub=0 mp=0}
+DIFF mo/mn http://www.mock-div.test/videoDetail/555?episode=4#mock:m9_span_indicator keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:8[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-div.test/videoDetail/555?episode=4#mock:m9_span_indicator keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:8[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-gz.test/videoDetail/136609?episode=2#mock:g1_ep2 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集*,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-gz.test/videoDetail/136609?episode=2#mock:g1_ep2 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集*,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-gz.test/videoDetail/136609?episode=26#mock:g2_ep26 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-gz.test/videoDetail/136609?episode=26#mock:g2_ep26 keys=['curEpName', 'lines', 'vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new 选集*:26[第1集,第2集,第3集,…] {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF mo/mn http://www.mock-gz.test/videoDetail/136609#mock:g3_bare keys=['vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+DIFF to/tn http://www.mock-gz.test/videoDetail/136609#mock:g3_bare keys=['vid']
+   old (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+   new (无线路) {ms=https://cdn.example-vod.test/v/main.m3u8 kvs=[] defs=0 sub=0 mp=1}
+same=20 diff=12

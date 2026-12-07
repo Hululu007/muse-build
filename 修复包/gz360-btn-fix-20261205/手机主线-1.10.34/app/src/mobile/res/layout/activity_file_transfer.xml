@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 转存页：复用 dialog_source_transfer.xml 的载体（列表定高 284dp、底部提示 maxLines=3、输入框主题色），
+     底部操作栏是 Activity 自己的：选择源文件（仅无源文件时可见）、新建文件夹、保存到这里、取消。
+     不另起一套转存布局，避免两套 id 漂移。 -->
+<androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <include
+        android:id="@+id/transferPanel"
+        layout="@layout/dialog_source_transfer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <androidx.appcompat.widget.LinearLayoutCompat
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal"
+        android:padding="12dp">
+
+        <!-- 底部胶囊：等宽(weight)、等高(固定 56dp，含上下 6dp inset → 可见 44dp)、单行；
+             左右内边距 24→8dp，字号 14sp 起按宽度自动缩小(最小 9sp)，窄屏/大字体不再折成两行；
+             baselineAligned=false：不按首行文字基线对齐，各按钮顶端对齐。 -->
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/transferPick"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="3dp"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:insetTop="6dp"
+            android:insetBottom="6dp"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="0dp"
+            app:autoSizeMaxTextSize="14sp"
+            app:autoSizeMinTextSize="9sp"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform"
+            android:text="@string/transfer_open_save_to"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/transferCreateDir"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="3dp"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:insetTop="6dp"
+            android:insetBottom="6dp"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="0dp"
+            app:autoSizeMaxTextSize="14sp"
+            app:autoSizeMinTextSize="9sp"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform"
+            android:text="@string/transfer_new_dir" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/transferSave"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="3dp"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:insetTop="6dp"
+            android:insetBottom="6dp"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="0dp"
+            app:autoSizeMaxTextSize="14sp"
+            app:autoSizeMinTextSize="9sp"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform"
+            android:text="@string/transfer_save_here" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/transferCancel"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="3dp"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:insetTop="6dp"
+            android:insetBottom="6dp"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="0dp"
+            app:autoSizeMaxTextSize="14sp"
+            app:autoSizeMinTextSize="9sp"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform"
+            android:text="@string/transfer_cancel" />
+
+    </androidx.appcompat.widget.LinearLayoutCompat>
+
+</androidx.appcompat.widget.LinearLayoutCompat>
