@@ -11,6 +11,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.TextUtils;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ListView;
 
@@ -223,6 +224,7 @@ public class NovelActivity extends BaseActivity {
         mBinding.getRoot().setFocusableInTouchMode(true);
         mBinding.getRoot().requestFocus();
         mBinding.scrollView.getViewTreeObserver().addOnScrollChangedListener(this::updateProgress);
+        installTapToggle(mBinding.scrollView);
         mBinding.prevChapter.setOnClickListener(view -> {
             if (hasEpisodes() && mEpisodePosition > 0) gotoEpisode(mEpisodePosition - 1);
         });
@@ -965,6 +967,48 @@ public class NovelActivity extends BaseActivity {
             })
             .setNegativeButton(R.string.dialog_negative, null)
             .show();
+    }
+
+    // 触屏/鼠标轻点切换工具栏（Liu 2026-12-07）：正文区轻点（<400ms、位移 <24dp、
+    // 单指）显/隐工具栏，与遥控 OK 同一状态机（showControls/hideControls）。
+    // 监听只挂正文容器、恒返回 false 不消费：滑动滚动、按钮点击（工具栏是上层
+    // 兄弟视图，点按钮不落到正文）都不受影响；长按/拖动/多指不触发。
+    private long mTapDownTime;
+    private float mTapDownX;
+    private float mTapDownY;
+
+    private void installTapToggle(View view) {
+        view.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    mTapDownTime = System.currentTimeMillis();
+                    mTapDownX = event.getX();
+                    mTapDownY = event.getY();
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    mTapDownTime = 0;
+                    break;
+                case MotionEvent.ACTION_UP:
+                    float slop = 24 * getResources().getDisplayMetrics().density;
+                    if (mTapDownTime > 0
+                            && System.currentTimeMillis() - mTapDownTime < 400
+                            && Math.abs(event.getX() - mTapDownX) < slop
+                            && Math.abs(event.getY() - mTapDownY) < slop) {
+                        toggleControlsByTap();
+                    }
+                    mTapDownTime = 0;
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
+    }
+
+    private void toggleControlsByTap() {
+        if (mBinding.titleBar.getVisibility() == View.VISIBLE) hideControls();
+        else showControls();
     }
 
     // 照漫画版 ImageActivity 的 showControls：显示功能区并进入控件模式，焦点落到
