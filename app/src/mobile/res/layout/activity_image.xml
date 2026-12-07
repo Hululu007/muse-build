@@ -171,12 +171,15 @@
                 android:textSize="@dimen/hh_text_t2" />
         </LinearLayout>
 
+        <!-- 缩放行：只在横翻（单张）模式显示，条漫模式 GONE 不留空位（条漫隐藏、横翻显示，电视版同） -->
         <LinearLayout
+            android:id="@+id/zoomRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/hh_space_2"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:visibility="gone">
 
             <TextView
                 android:layout_width="wrap_content"
