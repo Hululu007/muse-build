@@ -17,63 +17,180 @@
         android:clipToPadding="false"
         android:visibility="gone" />
 
+    <!-- 工具栏单行紧凑布局（Liu 2026-12-07 截图改版）：旧版标题/页码、按钮行、
+         缩放行竖排三层，条漫时约 150dp 高；改单行后约 56dp，不到一半。
+         左：标题+页码块；中：上一话/目录/下一话（无话列表时 GONE）+ 条漫/横翻
+         胶囊；胶囊右边紧贴缩放行（只横翻显示，条漫 GONE）。左右各一个等权
+         占位（左占位装标题块），按钮组整体居中，条漫无缩放无话按钮时胶囊
+         正好居中；所有子项 center_vertical，胶囊中心高度与左文中心对齐。 -->
     <androidx.appcompat.widget.LinearLayoutCompat
         android:id="@+id/titleBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#80000000"
-        android:orientation="vertical"
-        android:padding="16dp">
-
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/titleText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="marquee"
-            android:singleLine="true"
-            android:textColor="@color/white"
-            android:textSize="18sp" />
-
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/pageText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="@color/white"
-            android:textSize="14sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp">
 
         <androidx.appcompat.widget.LinearLayoutCompat
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:orientation="horizontal">
+            android:layout_marginEnd="16dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
 
-            <Button
-                android:id="@+id/prevEpisode"
-                android:layout_width="wrap_content"
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/titleText"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:focusable="true"
-                android:text="上一话"
-                android:visibility="gone" />
+                android:ellipsize="marquee"
+                android:singleLine="true"
+                android:textColor="@color/white"
+                android:textSize="18sp" />
 
-            <Button
-                android:id="@+id/tocEpisode"
-                android:layout_width="wrap_content"
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/pageText"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:layout_marginEnd="16dp"
-                android:focusable="true"
-                android:text="目录"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/nextEpisode"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:focusable="true"
-                android:text="下一话"
-                android:visibility="gone" />
+                android:textColor="@color/white"
+                android:textSize="14sp" />
         </androidx.appcompat.widget.LinearLayoutCompat>
+
+        <Button
+            android:id="@+id/prevEpisode"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:focusable="true"
+            android:minHeight="0dp"
+            android:paddingStart="16dp"
+            android:paddingTop="0dp"
+                android:paddingEnd="16dp"
+            android:paddingBottom="0dp"
+            android:text="上一话"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/tocEpisode"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:focusable="true"
+            android:minHeight="0dp"
+            android:paddingStart="16dp"
+            android:paddingTop="0dp"
+                android:paddingEnd="16dp"
+            android:paddingBottom="0dp"
+            android:text="目录"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/nextEpisode"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:focusable="true"
+            android:minHeight="0dp"
+            android:paddingStart="16dp"
+            android:paddingTop="0dp"
+                android:paddingEnd="16dp"
+            android:paddingBottom="0dp"
+            android:text="下一话"
+            android:visibility="gone" />
+
+        <!-- 条漫/横翻切换胶囊：文案照手机版显示当前模式；触摸/鼠标可点，
+             遥控可聚焦，菜单键切换保留 -->
+        <Button
+            android:id="@+id/modeToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:minHeight="0dp"
+            android:paddingStart="16dp"
+            android:paddingTop="0dp"
+                android:paddingEnd="16dp"
+            android:paddingBottom="0dp"
+            android:text="条漫" />
+
+        <!-- 缩放行：横翻时在胶囊右边同行对齐，条漫 GONE 不占位、不进焦点链 -->
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/zoomRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="缩放"
+                android:textColor="@color/white"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/zoomOut"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:minHeight="0dp"
+                android:paddingStart="16dp"
+                android:paddingTop="0dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="0dp"
+                android:text="−" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/zoomText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:text="100%"
+                android:textColor="@color/white"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/zoomIn"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:minHeight="0dp"
+                android:paddingStart="16dp"
+                android:paddingTop="0dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="0dp"
+                android:text="+" />
+
+            <Button
+                android:id="@+id/zoomReset"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:minHeight="0dp"
+                android:paddingStart="16dp"
+                android:paddingTop="0dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="0dp"
+                android:text="重置" />
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
     </androidx.appcompat.widget.LinearLayoutCompat>
 
     <com.google.android.material.textview.MaterialTextView
