@@ -2363,6 +2363,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void renderEpisodes(List<Episode> items) {
+        dismissEpisodeGrid();
         setEpisodeAdapter(items);
         if (items == null || items.isEmpty()) refreshWebButton();
     }
@@ -2381,6 +2382,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void renderReverseEpisodes(List<Episode> items, boolean scroll) {
+        dismissEpisodeGrid();
         setEpisodeAdapter(items);
         if (scroll) scrollToPosition(mBinding.episode, mEpisodeAdapter.getPosition());
         if (items == null || items.isEmpty()) refreshWebButton();
@@ -2615,6 +2617,16 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void onMore() {
         EpisodeGridDialog.create().reverse(isRevSort()).episodes(mEpisodeAdapter.getItems()).show(this);
+    }
+
+    /**
+     * 后台换集表（详情晚到恢复线路、切线路、倒序）时若选集对话框开着，先关掉：
+     * 对话框里是旧集表快照，继续点选会选到旧线路的集，与当前线路对不上。
+     */
+    private void dismissEpisodeGrid() {
+        for (Fragment f : getSupportFragmentManager().getFragments()) {
+            if (f instanceof EpisodeGridDialog) ((DialogFragment) f).dismissAllowingStateLoss();
+        }
     }
 
     private void onActor() {

@@ -44,7 +44,9 @@ public class EpisodeGridDialog extends BaseBottomSheetDialog {
     }
 
     public EpisodeGridDialog episodes(List<Episode> episodes) {
-        this.episodes = episodes;
+        // 快照拷贝：调用方传的是适配器活引用，详情晚到/切线路时后台会原地 clear+重填同一列表，
+        // 对话框的段标题与页数按打开时集数建好，若共用活引用，预取旧页 subList 会越界崩溃。
+        this.episodes = episodes == null ? new ArrayList<>() : new ArrayList<>(episodes);
         return this;
     }
 
@@ -80,7 +82,10 @@ public class EpisodeGridDialog extends BaseBottomSheetDialog {
     }
 
     private void setTitles() {
-        if (reverse) for (int i = episodes.size(); i > 0; i -= itemCount) titles.add(i + " - " + Math.max(i - itemCount - 1, 1));
+        // 视图重建（旋转/全屏切换）时 initView 会再跑，先清空避免段标题整份重复追加。
+        titles.clear();
+        if (episodes == null || itemCount <= 0) return;
+        if (reverse) for (int i = episodes.size(); i > 0; i -= itemCount) titles.add(i + " - " + Math.max(i - itemCount + 1, 1));
         else for (int i = 0; i < episodes.size(); i += itemCount) titles.add((i + 1) + " - " + Math.min(i + itemCount, episodes.size()));
     }
 
@@ -91,9 +96,11 @@ public class EpisodeGridDialog extends BaseBottomSheetDialog {
     }
 
     private void setCurrentPage() {
+        if (episodes == null || itemCount <= 0) return;
         for (int i = 0; i < episodes.size(); i++) {
             if (episodes.get(i).isSelected()) {
-                binding.pager.setCurrentItem(i / itemCount);
+                // 打开时直接定位当前集所在段，不平滑滚动穿过中间页（避免沿途预取建页）。
+                binding.pager.setCurrentItem(i / itemCount, false);
                 break;
             }
         }
@@ -108,12 +115,18 @@ public class EpisodeGridDialog extends BaseBottomSheetDialog {
         @NonNull
         @Override
         public Fragment createFragment(int position) {
-            return EpisodeFragment.newInstance(spanCount, episodes.subList(position * itemCount, Math.min(position * itemCount + itemCount, episodes.size())));
+            // 钳制切片范围：页号与集表大小不一致时返回空页，绝不让 subList 越界崩溃。
+            int size = episodes == null ? 0 : episodes.size();
+            int from = itemCount <= 0 ? size : Math.min(position * itemCount, size);
+            int to = itemCount <= 0 ? size : Math.min(from + itemCount, size);
+            return EpisodeFragment.newInstance(spanCount, episodes == null ? new ArrayList<>() : episodes.subList(from, to));
         }
 
         @Override
         public int getItemCount() {
-            return titles.size();
+            // 页数以集表快照为准，与段标题同源生成，互相对应。
+            if (episodes == null || episodes.isEmpty() || itemCount <= 0) return 0;
+            return (episodes.size() + itemCount - 1) / itemCount;
         }
     }
 }
