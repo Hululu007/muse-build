@@ -1,0 +1,1 @@
+package com.github.catvod.crawler; public class DebugLogStore { public static String last=""; public static boolean isEnabled(){return true;} public static void add(Object c,String t,String m,boolean b){ int i=m.indexOf("去廣告結果［"); if(i>=0){ int j=m.indexOf("］",i); last=m.substring(i+6,j);} if(Boolean.getBoolean("hlslog")) System.err.println("LOG "+m);} }

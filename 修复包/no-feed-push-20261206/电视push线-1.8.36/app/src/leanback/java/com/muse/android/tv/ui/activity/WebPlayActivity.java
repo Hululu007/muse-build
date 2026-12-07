@@ -1,0 +1,5100 @@
+package com.muse.android.tv.ui.activity;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Bundle;
+import android.os.Message;
+import android.os.SystemClock;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import java.lang.ref.WeakReference;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.viewbinding.ViewBinding;
+
+import com.muse.android.tv.R;
+import com.muse.android.tv.api.config.RuleConfig;
+import com.muse.android.tv.api.loader.PushMultiRes;
+import com.muse.android.tv.api.loader.BrowserMeta;
+import com.muse.android.tv.api.loader.HttpEpisodeResolver;
+import com.muse.android.tv.bean.Episode;
+import com.muse.android.tv.databinding.ActivityWebPlayBinding;
+import com.muse.android.tv.setting.Setting;
+import com.muse.android.tv.ui.adapter.EpisodeAdapter;
+import com.muse.android.tv.ui.base.BaseActivity;
+import com.muse.android.tv.ui.dialog.EpisodeDialog;
+import com.muse.android.tv.utils.Notify;
+import com.muse.android.tv.utils.Sniffer;
+import com.muse.android.tv.utils.UrlUtil;
+import com.github.catvod.crawler.DebugLogStore;
+import com.github.catvod.crawler.diagnostics.LogCategory;
+import com.github.catvod.utils.Util;
+import com.google.common.net.HttpHeaders;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 网页播放页（手机版）：整页 WebView 打开剧集网页，页面自己的播放器负责播放，
+ * 壳子只管四件事 —— 按配置的广告域名单拦截请求、堵弹窗与外部唤起、页面加载后
+ * 跑规则脚本（含 click 自动点击）、清理页面内的广告元素与弹窗
+ * （见 {@link #CLEAN_JS}）。页面本身按正常浏览器显示：点片、点集都在页面里走，
+ * 壳子不插手页面内的跳转。用途：
+ * 对付播放带鉴权/加密、规则抠不出直链的站，
+ * 以及普通源解析/嗅探失败时的兜底（播放页「网页播放」按钮）。
+ *
+ * <p>壳子自己的上下栏是悬浮遮罩，压在页面播放器上太抢眼：停手 3 秒自动隐藏，
+ * 点一下页面唤回；返回键在栏隐藏时先唤回栏，不误退页面。顶栏唤回时不盖视频：
+ * 页面整体往下让出顶栏的高度，视频完整排在顶栏下方，栏收起页面再回到全屏。
+ * 页面播放器进 HTML5 全屏时强制传感器横屏（不依赖系统自动旋转开关），
+ * 退出全屏恢复。</p>
+ *
+ * <p>入口有二（VideoActivity）：源在配置里声明 {@code "webPlay": 1} 时自动走这里；
+ * 否则本集走过解析时，用户可在播放控制条手动切过来。集列表（名/标识）随行传入，
+ * 页内切集时直接跳到该集的播放页（按当前页地址换集号）；多线路时
+ * 顶栏可切线路（按同集位换该线路的集列表），选集用网格弹窗（竖屏 3 列、横屏 4 列）。</p>
+ *
+ * <p>已知取舍：没有原生播放器的进度记录、倍速、投屏 —— 页面播放器自带什么用什么。</p>
+ *
+ * <p>电视版（leanback）：与手机版逐字一致，仅三处适配——强制横屏、顶栏返回/刷新可遥控（WebView 不抢焦点）、选集弹窗改用电视版 EpisodeDialog（手机版的 EpisodeGridDialog 只在 mobile 源集里有）。</p>
+ */
+public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnClickListener {
+
+    /**
+     * 页面内广告清理脚本：广告域名单只能挡已知域名，这类站的横幅用一次性域名/IP
+     * 轮换，挡不完 —— 改按结构下手（判定只认「是否外站」，不认域名名单）：
+     * ① 外站链接包图片且几乎无文字 = 横幅/图标广告，摘掉并折叠其空壳容器；
+     * ② 不在链接里的外站散图。站内链接（相对地址/同域）永不命中：导航、推荐位、
+     * 选集都安全；播放器 iframe 与 video 一律不碰；遮罩与倒计时这类页面自身的
+     * 解锁机制也不摘（摘了反而播不了）。大屏固定弹窗（带外站链接/图、不含播放器）
+     * 也藏掉；图片地址是 blob: 或 data:（内嵌 base64）的 opaque 图同样按弹窗处理。页面常延迟注入广告，故装 MutationObserver 在 60 秒内持续清扫，
+     * onPageCommitVisible 起跑以减少广告闪现。观察器另监听 style 属性（先藏后显的弹窗），防抖 100ms；同一播放器内多余 video 与文档底部 in-flow 横幅另有专 rule；近乎全屏的定死图片覆盖层（同站图亦然）另有专 rule。
+     */
+    // v21 (P0): isChallenge 扩为整页挑战检测——标题含「请稍候/Just a moment」或 HTML 含 challenges.cloudflare.com/cf-challenge 时整页跳过 CLEAN_JS；
+    // div 循环加 isChallenge 守卫；isModal/isOpaqueModal/isBigOverlay 内部加 isChallenge 守卫。
+    private static final String[] CLEAN_JS_PARTS = {
+        "(function(){if(window.__museWebClean)return;try{var __museCT=(document.title||'').toLowerCase();if(__museCT.in",
+        "dexOf('请稍候')>=0||__museCT.indexOf('just a moment')>=0)return;var __museCH=document.documentElement.outerHTML.s",
+        "lice(0,200000).toLowerCase();if(__museCH.indexOf('challenges.cloudflare.com')>=0||__museCH.indexOf('cf-challen",
+        "ge')>=0)return;}catch(e){}window.__museWebClean=1;try{var __museSt=document.createElement('style');__museSt.te",
+        "xtContent='.ad-item,.ec-ad,.ads_w,.ads_close_btn,.adspop,.gkktXd,.ec-ad-fixed,.ads_w.slide-wap,.ec-ad.ads_w.sl",
+        "ide-wap,#AdBottomLeader,#AdBottomRight,#AdPopUp,#AdRectangleBanner,#AdSlot_megabanner,#Adbanner,#AdsBannerTop,",
+        "#AdsBottomContainer,#Ads_google_bottom_wide,#AdsenseBottom,#Banner728x90,#ad--article-bottom-wrapper,#ad-Super",
+        "banner,#ad-banner-1,#ad-banner-atf,#ad-banner-bottom,#ad-banner-btf,#ad-banner-desktop,#ad-banner-image,#ad-ba",
+        "nner-placement,#ad-banner-top,#ad-banner-wrap,#ad-banner_atf-label,#ad-billboard-bottom,#ad-block-bottom,#ad-b",
+        "ottom,#ad-bottom-banner,#ad-bottom-fixed,#ad-bottom-right-container,#ad-bottom-wrapper,#ad-box-bottom,#ad-cont",
+        "ainer-banner,#ad-container-overlay,#ad-desktop-bottom,#ad-fixed-bottom,#ad-fullbanner-btf,#ad-fullbanner-outer",
+        ",#ad-large-banner-top,#ad-leaderboard-bottom,#ad-leaderboard_bottom,#ad-main-bottom,#ad-overlay,#ad-performanc",
+        "eFullbanner1,#ad-popup,#ad-popup-home,#ad-popup-int,#ad-small-banner,#ad-spot-bottom,#ad-sticky-footer-contain",
+        "er,#ad-top-banner,#ad-unit-right-bottom-160-600,#ad-unit-top-banner,#adBanner1,#adBanner336x280,#adBannerBotto",
+        "m,#adBannerHeader,#adBannerSpacer,#adBannerTable,#adBannerTop,#adBlockBanner,#adBlockOverlay,#adBottom,#adModa",
+        "l,#adMpuBottom,#adPopup,#adSlot-leaderBottom,#adSpaceBottom,#adSuperbanner,#ad_Banner,#ad_Bottom,#ad_banner,#a",
+        "d_banner_1,#ad_banner_468x60,#ad_banner_728x90,#ad_banner_bot,#ad_banner_top,#ad_banners,#ad_bottom,#ad_cont_s",
+        "uperbanner,#ad_div_bottom,#ad_from_bottom,#ad_fullbanner,#ad_middle_bottom,#ad_overlay,#ad_overlayer,#ad_popup",
+        "_background,#ad_popup_wrapper,#ad_rect_bottom,#ad_slot_bottom,#ad_sticky_wrap,#ad_superbanner,#ad_topBanner,#a",
+        "d_top_banner,#ad_topbanner,#adb_bottom,#adbanner-container,#adbanner1,#adbannerbox,#adbannerdiv,#adbannerleft,",
+        "#adbannerright,#adbannerwidget,#adblockbottom,#adbottom,#adbottomleft,#adbottomright,#adbox--page_bottom_ad,#a",
+        "dbox-topbanner,#adfloat,#admpubottom,#admpubottom2,#adpositionbottom,#adrightbottom,#ads-banner,#ads-banner-to",
+        "p,#ads-bottom,#ads-right-bottom,#ads-superBanner,#ads728bottom,#adsBottom,#adsMobileFixed,#adsTopMobileFixed,#",
+        "ads_banner,#ads_banner1,#ads_banner_header,#ads_bottom,#ads_box_bottom,#ads_center_banner,#ads_in_modal,#ads_l",
+        "ayout_bottom,#ads_leaderbottom,#ads_overlay,#ads_popup,#ads_superbanner1,#ads_superbanner2,#ads_top_banner,#ad",
+        "s_topbanner,#adsbottom,#adsense-bottom,#adsense-container-bottom,#adsense_banner_top,#adsense_bottom_ad,#adsen",
+        "se_overlay,#adsense_r_side_sticky_container,#adslot-sticky-headerbar,#adspace-bottom,#adspot-bottom,#adunit-ar",
+        "ticle-bottom,#adv-Bottom,#adv-banner,#adv-banner-r,#adv-sticky-1,#adv-sticky-2,#advBoxBottom,#adv_BoxBottom,#a",
+        "dv_overlay,#adv_overlay_content,#advert-banner,#advert-banner-container,#advert-banner-wrap,#advert-banner2,#a",
+        "dvert-top-banner,#advertBanner,#advertOverlay,#advert_banner,#advertiseBanner,#advertisement-bottom,#advertise",
+        "ment_banner,#advertisements_bottom,#advertising-banner,#advertising__banner__content,#advt_bottom,#adzbanner,#",
+        "adzonebanner,#after_bottom_ad,#article-bottom-ad,#articleBottom-ads,#article_ad_bottom,#article_banner_ad,#ban",
+        "ner-300x250,#banner-468x60,#banner-728,#banner-728x90,#banner-ad,#banner-ad-container,#banner-ad-large,#banner",
+        "-ads,#banner-advert,#banner-lg-ad,#banner-native-ad,#banner-skyscraper,#banner300x250,#banner468,#banner468x60",
+        ",#banner728,#banner728x90,#banner_ad_bottom,#banner_ad_footer,#banner_ad_module,#banner_ad_placeholder,#banner",
+        "_ad_top,#banner_ads,#banner_adsense,#banner_adv,#banner_advertisement,#banner_adverts,#banner_content_ad,#bann",
+        "er_sedo,#banner_slot,#banner_spacer,#banner_topad,#banner_videoad,#banner_wrapper_top,#block-adsense-banner-ar",
+        "ticle-bottom,#block-adsense-banner-channel-bottom,#bottom-ad,#bottom-ad-1,#bottom-ad-area,#bottom-ad-banner,#b",
+        "ottom-ad-container,#bottom-ad-leaderboard,#bottom-ad-slot,#bottom-ad-tray,#bottom-ad-wrapper,#bottom-ads,#bott",
+        "om-ads-bar,#bottom-ads-container,#bottom-not-ads,#bottom-side-ad,#bottom-sponsor-add,#bottom_ad,#bottom_ad_728",
+        ",#bottom_ad_area,#bottom_ad_box,#bottom_ad_region,#bottom_ad_unit,#bottom_ad_wrapper,#bottom_ads,#bottom_banne",
+        "r_ad,#bottom_fixed_ad_overlay,#bottom_leader_ad,#bottom_sponsor_ads,#bottom_sponsored_links,#bottom_text_ad,#c",
+        "ontent_bottom_ad,#content_bottom_ads,#desktop_middle_ad_fixed,#desktop_top_ad_fixed,#dfp-ad-bottom-wrapper,#df",
+        "p-ad-floating,#dfp-banner,#dfp-banner-popup,#dfp-top-banner,#div-ad-bottom,#div-ad-top_banner,#div_ad_float,#d",
+        "nn_ad_banner,#dsk-banner-ad-a,#dsk-banner-ad-b,#dsk-banner-ad-c,#dsk-banner-ad-d,#em_ad_superbanner,#fixed-ad,",
+        "#floating-ad-wrapper,#floating-ads,#floating-advert,#floating_ad,#floating_ad_container,#floating_ads_bottom_t",
+        "extcss_container,#footer-banner-ad,#full_banner_ad,#global-banner-ad,#google-ads-bottom,#google-ads-bottom-con",
+        "tainer,#gpt-ad-banner,#gpt-ad-side-bottom,#header-ad-bottom,#header-banner-728-90,#header-banner-ad,#header-ba",
+        "nner-ad-wrapper,#header_ad_banner,#header_bottom_ad,#home-banner-ad,#home_bottom_ad,#horizontal-banner-ad,#ind",
+        "ex-bottom-advert,#large-bottom-leaderboard-ad,#leaderboard-bottom-ad,#leaderboard_bottom_ad,#left-bottom-ad,#l",
+        "eftBanner-ad,#left_float_ad,#lg-banner-ad,#long-bottom-ad-wrapper,#lower-ad-banner,#m-banner-bannerAd,#medrec_",
+        "bottom_ad,#medrectangle_banner,#modal-ad,#mpu_banner,#overlay-ad-bg,#overlay_ad,#popup_ad_wrapper,#post-bottom",
+        "-ads,#rail-bottom-ad,#redirect-ad-modal,#right_bottom_ad,#section-ad-bottom,#show-sticky-ad,#side-banner-ad,#s",
+        "ite_bottom_ad_div,#sm-banner-ad,#sp-adv-banner-top,#sponsor_bottom,#sponsored_link_bottom,#sticky-ad,#sticky-a",
+        "d-bottom,#sticky-ad-container,#sticky-ad-header,#sticky-ads,#sticky-ads-top,#sticky-custom-ads,#sticky-footer-",
+        "ad,#sticky-footer-ads,#sticky-left-ad,#sticky-rail-ad,#sticky_sidebar_ads,#story-bottom-ad,#top-ad-banner,#top",
+        "-banner-ad,#top-banner-ad-browser,#topBanner-ad,#top_ad_banner,#top_banner_ads,#topbanner_ad,#topbanner_sponso",
+        "r,#video_overlay_ad,#zeus_top-banner,.AdBottomPage,.Ads-sticky,.AdsBottom,.AdsBoxBottom,.AdzerkBanner,.Banner3",
+        "00x250,.Banner468X60,._bottom_ad_wrapper,.ac-banner-ad,.ad--banner,.ad--banner2,.ad--bottom,.ad--bottom-label,",
+        ".ad--bottommpu,.ad--inArticleBanner,.ad--overlayer,.ad--sticky,.ad-728-banner,.ad-SuperBanner,.ad-adlink-botto",
+        "m,.ad-banner-2,.ad-banner-250x600,.ad-banner-300,.ad-banner-300x250,.ad-banner-5,.ad-banner-6,.ad-banner-728x9",
+        "0,.ad-banner-bottom-container,.ad-banner-box,.ad-banner-btf,.ad-banner-container,.ad-banner-content,.ad-banner",
+        "-full-wrapper,.ad-banner-header,.ad-banner-image,.ad-banner-inlisting,.ad-banner-leaderboard,.ad-banner-placeh",
+        "older,.ad-banner-single,.ad-banner-smaller,.ad-banner-static,.ad-banner-top,.ad-banner-top-wrapper,.ad-banner-",
+        "wrapper,.ad-banners,.ad-bigbanner,.ad-bigbox-fixed,.ad-block-banner-container,.ad-block-bottom,.ad-block-stick",
+        "y-ad,.ad-bottom,.ad-bottom-container,.ad-bottom-right-container,.ad-bottom728x90,.ad-bottomLeft,.ad-bottomlead",
+        "er,.ad-bottomline,.ad-boxbottom,.ad-boxsticky,.ad-component-fullbanner2,.ad-container-banner-top,.ad-container",
+        "-bottom,.ad-container__sticky-wrapper,.ad-fixed,.ad-float,.ad-floating,.ad-fullbanner,.ad-fullbanner-btf-conta",
+        "iner,.ad-fullbannernohieght,.ad-home-bottom,.ad-leader-bottom,.ad-m-banner,.ad-mobile--sticky,.ad-mobile-banne",
+        "r,.ad-mpu-bottom,.ad-mpufixed,.ad-overlay,.ad-popup,.ad-popup-content,.ad-rectangle-banner,.ad-relatedbottom,.",
+        "ad-single-bottom,.ad-slot--mpu-banner-ad,.ad-slot--top-banner-ad,.ad-slot-banner,.ad-space-topbanner,.ad-stick",
+        "y,.ad-sticky-banner,.ad-sticky-bottom,.ad-sticky-container,.ad-sticky-slot,.ad-sticky-wrapper,.ad-stickyhero,.",
+        "ad-stickyhero--standard,.ad-stickyhero-enable-mobile,.ad-superbanner,.ad-superbanner-node,.ad-top-banner,.ad-t",
+        "opbanner,.ad-wide-bottom,.ad-wrapper-sticky,.ad1-float,.ad1_bottom,.ad2-float,.ad300banner,.adArticleBanner,.a",
+        "dBanner300x250,.adBanner728x90,.adBlockBottom,.adFullbanner,.adHeaderAdbanner,.adInnerLeftBottom,.adMrginBotto",
+        "m,.adOverlay,.adRectangleBanner,.adTopFloat,.ad__sticky,.ad_banner,.ad_banner2,.ad_banner_2,.ad_banner_250x250",
+        ",.ad_banner_468,.ad_banner_728,.ad_banner_728x90_inner,.ad_banner_border,.ad_banner_div,.ad_big_banner,.ad_bot",
+        "banner,.ad_bottom,.ad_bottom_728,.ad_bottom_leaderboard,.ad_bottom_left,.ad_bottom_mpu,.ad_bottom_space,.ad_ce",
+        "nter_bottom,.ad_container_bottom,.ad_content_bottom,.ad_custombanner,.ad_div_banner,.ad_float,.ad_floating_box",
+        ",.ad_footer_super_banner,.ad_leader_bottom,.ad_megabanner,.ad_middle_banner,.ad_overlays,.ad_placeholder_d_sti",
+        "cky,.ad_side_rectangle_banner,.ad_top_banner,.ad_wrapper_fixed,.adace-adi-popup-wrapper,.adalert-overlayer,.ad",
+        "banner-300-250,.adbanner-bottom,.adbanner1,.adbannerbox,.adbannerright,.adbannertop,.adblock-bottom,.adblock-p",
+        "opup,.adblock__banner,.adborderbottom,.adbottom,.adbottomright,.adbox-topbanner,.adboxTopBanner,.adbox_bottom,",
+        ".adbutler-top-banner,.adbutler_top_banner,.adform__topbanner,.adfoxly-overlay,.adframe_banner,.adguru-modal-po",
+        "pup,.adpopup,.adriverBanner,.adrotate_top_banner,.ads--bottom-spacing,.ads-articlebottom,.ads-banner,.ads-bann",
+        "er-bottom,.ads-banner-js,.ads-banner-middle,.ads-banner-spacing,.ads-banner-top,.ads-banner-top-right,.ads-bin",
+        "g-bottom,.ads-block-bottom-wrap,.ads-bottom,.ads-bottom-block,.ads-bottom-center,.ads-bottom-content,.ads-bott",
+        "om-left,.ads-bottom-right,.ads-google-bottom,.ads-horizontal-banner,.ads-relatedbottom,.ads-sticky,.ads-superb",
+        "anner,.ads-top-fixed,.adsBanner,.adsBannerLink,.adsBottom,.adsFixed,.adsSticky,.adsTopBanner,.ads_banner,.ads_",
+        "header_bottom,.ads_top_banner,.ads_topbanner,.adsbanner1,.adsbanner2,.adsbottom,.adsbottombox,.adsense-float,.",
+        "adsense-overlay,.adsense-sticky-slide,.adsenseBannerArea,.adsense_bottom,.adsensefloat,.adsfloat,.adsfloatpane",
+        "l,.adslot-banner,.adslot_popup,.adspace_bottom,.adtech-banner,.adv-banner,.adv-bottom,.adv-leaderboard-banner,",
+        ".adv-top-banner,.advBottom,.advBottomHome,.adv_banner,.adv_banner_hor,.advads-sticky,.advert--banner-wrap,.adv",
+        "ert--sticky,.advert-article-bottom,.advert-banner,.advert-banner-container,.advert-banner-holder,.advert-banne",
+        "rad,.advert-bottom,.advert-overlay,.advert-sticky-wrapper,.advert-wingbanner-left,.advert-wingbanner-right,.ad",
+        "vert1Banner,.advertBanner,.advertBottom,.advertFullBanner,.advertSuperBanner,.advert__fullbanner,.advert_banne",
+        "r,.advert_banners,.advert_main_bottom,.advertisement-banner,.advertisement-bottom,.advertisementBanner,.advert",
+        "ising-banner,.advertising-fixed,.advertising-top-banner,.advertisingBanner,.advertising_banner,.advertising_bo",
+        "ttom_box,.advertisment-banner,.advertizing-banner,.adverts--banner,.adviewDFPBanner,.advt-banner-3,.adzbanner,",
+        ".after_content_banner_advert,.anzeige_banner,.article-ad-bottom,.articleBottom-ads,.article_ads_banner,.articl",
+        "e_bottom-ads,.article_bottom_ad,.banner--ad,.banner-125,.banner-300,.banner-300-100,.banner-300-250,.banner-30",
+        "0x250,.banner-300x600,.banner-320-100,.banner-468,.banner-468-60,.banner-468x60,.banner-728,.banner-728x90,.ba",
+        "nner-ad-below,.banner-ad-block,.banner-ad-bottom-fixed,.banner-ad-container,.banner-ad-contianer,.banner-ad-fo",
+        "oter,.banner-ad-image,.banner-ad-inner,.banner-ad-label,.banner-ad-large,.banner-ad-pos,.banner-ad-row,.banner",
+        "-ad-skeleton-box,.banner-ad-space,.banner-ad-wrap,.banner-ad-wrapper,.banner-ad2,.banner-ads-right,.banner-ads",
+        "-sidebar,.banner-adsense,.banner-adv,.banner-advert,.banner-advert-wrapper,.banner-advertisement,.banner-adver",
+        "tising,.banner-adverts,.banner-asd__title,.banner-buysellads,.banner-img > .pbl,.banner-sponsorship,.banner-to",
+        "p-ads,.banner120x600,.banner160,.banner160x600,.banner200x200,.banner300,.banner300x250,.banner336,.banner336x",
+        "280,.banner350,.banner468,.banner728,.banner728-ad,.banner728-container,.banner728x90,.banner_160x600,.banner_",
+        "240x400,.banner_250x250,.banner_300_250,.banner_300x250,.banner_300x600,.banner_468_60,.banner_468x60,.banner_",
+        "728_90,.banner_ad-728x90,.banner_ad_300x250,.banner_ad_728x90,.banner_ad_container,.banner_ad_footer,.banner_a",
+        "d_full,.banner_ad_leaderboard,.banner_ad_link,.banner_ad_wrapper,.banner_ads1,.banner_reklam,.banner_reklam2,.",
+        "banner_slot,.bannergroup-ads,.banners_ad,.block-ads-bottom,.block-advertisement-banner-block,.bottom-ad,.botto",
+        "m-ad--bigbox,.bottom-ad-banner,.bottom-ad-box,.bottom-ad-container,.bottom-ad-desktop,.bottom-ad-large,.bottom",
+        "-ad-placeholder,.bottom-ad-wrapper,.bottom-ad-zone,.bottom-ad2,.bottom-ads,.bottom-ads-container,.bottom-ads-s",
+        "ticky,.bottom-ads-wrapper,.bottom-banner-ad,.bottom-fixed-ad,.bottom-left-ad,.bottom-mobile-ad,.bottom-mpu-ad,",
+        ".bottom-post-ad-space,.bottom-post-ads,.bottom-right-advert,.bottom-side-advertisement,.bottom_ad,.bottom_ad_b",
+        "lock,.bottom_ad_placeholder,.bottom_ad_responsive,.bottom_ads,.bottom_banner_ad,.bottom_banner_advert_text,.bo",
+        "ttom_bar_ads,.bottom_left_advert,.bottom_right_ad,.bottom_side_ad,.bottom_sponsor,.bottom_sticky_ad,.box-fixed",
+        "-ads,.brn-ads-sticky-wrapper,.c-ad--adStickyContainer,.c-advert-superbanner,.c-advertising__banner-area,.cb-ad",
+        "-banner,.chapter-bottom-ads,.container-banner-ads,.container-bottom-ad,.content-ads-bottom,.content-bottom-ad,",
+        ".ct-bottom-ads,.custom-advert-banner,.custom-sticky-ad-container,.custom_banner_ad,.dac__banner__wrapper,.desk",
+        "top-ad-banner,.dfp-banner,.dfp-banner-slot,.dfp_ad_content_bottom,.entry-bottom-ad,.entry-bottom-ads,.first-ba",
+        "nner-ad,.fixed-ad-aside,.fixed-ad-bottom,.fixed-ads,.fixed-bottom-ad,.fixed-sidebar-ad,.fixed_ad,.fixed_advert",
+        "_banner,.floated-ad,.floated_right_ad,.floating-ads,.floating-advert,.follower-ad-bottom,.footer-banner-ad,.fo",
+        "oter-banner-ads,.footer-floating-ad,.footer_bottom_ad,.fullbanner_ad,.gallery-ad-overlay,.gnm-banner-ad,.googl",
+        "e-ads-bottom,.google-bottom-ads,.gpt-leaderboard-banner,.gpt-mpu-banner,.guide__row--fixed-ad,.has-fixed-botto",
+        "m-ad,.head-banner468,.header-ad-banner,.header-banner-ad,.header-banner-ads,.header-banner-advertising,.home-s",
+        "ticky-ad,.home_ad_bottom,.homepage-banner-ad,.inline-banner-ad,.is-sticky-ad,.js-ad-banner-container,.js-ad-lo",
+        "ader-bottom,.js-ad-unit-bottom,.js-dfp-ad-bottom,.js-no-sticky-ad,.js-overlay_ad,.js-sticky-ad,.l-bottom-ads,.",
+        "leaderboard-ad-fixed,.leaderboard_banner_ad,.m_banner_ads,.mc_floating_ad,.mid-article-banner-ad,.mid_banner_a",
+        "d,.mj-floating-ad-wrapper,.moads-top-banner,.mob-hero-banner-ad-wrap,.mobile-fixed-ad,.mobile_ad_banner,.modal",
+        "-ad,.mpu-top-left-banner,.news_vibrant_ads_banner,.ng-ad-banner,.o-ad-banner-top,.oio-banner-zone,.overlay-ad,",
+        ".overlay-ad-container,.overlay-ads,.overlay-box-ad,.overlay_ad,.p-ad-dfp-banner,.page-bottom-fixed-ads,.player",
+        "-ad-overlay,.pm-ads-banner,.pm-banner-ad,.profile_ad_bottom,.region-ad-bottom-leaderboard,.region-banner-ad,.s",
+        "how-sticky-ad,.sidebar-banner-ad,.sidebar-bottom-ad,.sidebar-sticky--ad,.single-bottom-ads,.single-post-bottom",
+        "-ads,.single_bottom_ad,.site-bottom-ad-slot,.sponsor-bottom,.sponsor-popup,.sponsor_popup,.sponsored-container",
+        "-bottom,.sticky-ad,.sticky-ad-bottom,.sticky-ad-container,.sticky-ad-footer,.sticky-ad-header,.sticky-ad-wrapp",
+        "er,.sticky-ads,.sticky-ads-container,.sticky-ads-content,.sticky-advert-widget,.sticky-bottom-ad,.sticky-foote",
+        "r-ad,.sticky-footer-ad-container,.sticky-navbar-ad-container,.sticky-rail-ad-container,.sticky-side-ad,.sticky",
+        "-sidebar-ad,.sticky-top-ad-wrap,.sticky_ad_sidebar,.sticky_ad_wrapper,.sticky_ads,.top-ad-sticky,.top-ads-bott",
+        "om-bar,.top-adsense-banner,.top-banner-468,.top-banner-ad,.top-banner-ad-container,.top-banner-ad-wrapper,.top",
+        "-banner-add,.top-banner-ads,.top-banner-advert,.top-fixed-ad,.top_ad_banner,.tpd-banner-ad-container,.tpd-bann",
+        "er-desktop,.vi-sticky-ad,.video-ad-bottom,.vjs-ad-overlay,.vodl-ad__bigsizebanner,.wp_bannerize_banner_box,.wp",
+        "x_bannerize_banner_box,.ww_ads_banner_wrapper,.boxOverContent__banner,.RC-AD-BOX-BOTTOM,.RC-AD-TOP-BANNER,.pop",
+        "up-box-ads,.amp-sticky-ad-custom,.amp-sticky-ads,#mobile-swipe-banner,#banner_pos1_ddb_0,#banner_pos2_ddb_0,#b",
+        "anner_pos3_ddb_0,#banner_pos4_ddb_0,.taboola-banner,#adFloat,.recommend-layer,.post-card-ads{display:none!important}';(document.head||document.document",
+        "Element).appendChild(__museSt);}catch(e){}var host=location.hostname;var __museAdSet=new Set(\"005ad66f1d.com,t",
+        "rack.10bet.com,152media.com,1adda2699c.com,1betandgonow.com,1gbjadpsq.de,1pop.online,1push.io,206ads.com,20tra",
+        "cks.com,21f5f01ad3.com,21sexturycash.com,22523e8ad1.com,ad.22betpartners.com,22bettracking.online,22media.worl",
+        "d,24affiliates.com,24click.top,24x7adservice.com,27bad22e4a.com,2mdn.net,2smarttracker.com,2track.info,300dayt",
+        "ravel.com,360ads.com,link.365av.net,3c1d2ad9d8.com,3mads.com,3myad.com,4ad4ba0610.com,4affiliate.net,4rabettra",
+        "ff.com,4wnetwork.com,567bets10.com,56ad42c3a8.com,570dad652f.com,5advertise.com,62ad.com,70ad2eae1e.com,888med",
+        "ia.net,888promos.com,8c56c86ead.com,8d1uavww.xyz,8f7cd5dfad.com,8sfdladng.xyz,900bets10.com,99ad29e111.com,99d",
+        "db6ad48.com,a-ads.com,aa783adfeb.com,aaddcount.com,aanetwork.vn,aavvsaqmktwmu.website,aaxads.com,abadit5rckb.c",
+        "om,abadit5rckd.com,abethow.com,abnad.net,aboveaverageheavenly.com,abovemyselfsadness.com,abroadsuicidalelimina",
+        "ted.com,absolutionthornleader.com,academywristadroit.com,acam-2.com,acceptableredheadcaviar.com,acceptancecrow",
+        "dadvertising.com,accomplishedpersuadedprinter.com,accoybrava.com,ace-adserver.com,acebet.com,aceporntube.com,a",
+        "chievablecpmrevenue.com,acmexxx.com,acrossexterminatorfoggy.com,activejavgg124.fun,ad-adapex.io,ad-arrow.com,a",
+        "d-back.net,ad-balancer.net,ad-block-offer.com,ad-cheers.com,ad-delivery.net,ad-flow.com,ad-free.info,ad-m.asia",
+        ",ad-mapps.com,ad-maven.com,ad-mixr.com,ad-nex.com,ad-opt.site,ad-recommend.com,ad-score.com,ad-server.co.za,ad",
+        "-srv.net,ad-stir.com,ad-tech.ru,ad-vortex.com,ad.gt,ad.guru,cdn.ad.page,ad.plus,ad.style,ad1n.net,ad20.net,ad2",
+        "391c451.com,ad2adnetwork.biz,ad2bitcoin.com,ad2f8c6f8e.com,ad2the.net,ad4.com.cn,ad4989.co.kr,ad4game.com,ad62",
+        "c988a3.com,ad6media.fr,ad999.biz,adacado.com,adactioner.com,adacts.com,adadvisor.net,adagora.com,adahumanhear.",
+        "com,adalh-zcq.com,adalliance.io,adalso.com,adamantundergone.com,adamatic.co,adandhub.com,adangle.online,adaos-",
+        "ads.net,adapex.io,adappi.co,adaptationprodigalevil.com,adaptdivinity.com,adaptedestimatedcaress.com,adaptedmer",
+        "cifulinterruption.com,adapthopperpriest.com,adaptunemployed.com,adaround.net,adarutoad.com,adasgsts.cc,adatrix",
+        ".com,adbakbhknpczi.site,adbard.net,adbasket.net,adbeacon.com,adbestnet.com,adbetclickin.pink,adbetnetwork.com,",
+        "adbfkaoxvm.in,adbit.biz,adbits.online,adblade.com,adblck.com,adblock-360.com,adblock-guru.com,adblock-tester.c",
+        "om,adblock-zen.com,adblockanalytics.com,adblocker-sentinel.net,adblockermax.com,adblockeromega.com,adblockerpr",
+        "ofessional.com,adblockersentinel.com,adblockstream.com,adblockstrtape.link,adblockstrtech.link,adbmi.com,adboo",
+        "st.it,adbooth.com,adbox.lv,adbpage.com,adbrite.com,adbro.me,adbuddiz.com,adbuff.com,adbull.com,adbutler-fermio",
+        "n.com,adbutler.com,adbwublzlyxvg.online,adbyss.com,adca.st,adcalm.com,adcannyxml.com,adcash.com,adcdnx.com,adc",
+        "ell.com,adcell.de,adcharriot.com,adcleanerpage.com,adclerks.com,adclick.pk,adclicka.com,adclickad.com,adclicka",
+        "frica.com,adclickbyte.com,adclickmedia.com,adclickppc.com,adclicks.io,adcloud.net,adcolo.com,adcolony.com,adco",
+        "nscious.com,adcontext.pl,adcovery.com,adcrax.com,addefenderplus.info,addictedpledgeabridge.com,addictrelive.co",
+        "m,addin1.name,addinginstancesroadmap.com,addiply.com,additionalcasualcabinet.com,additionalheritagenose.com,ad",
+        "ditionalmedia.com,additionmillionaireimpending.com,addizhi.top,addkt.com,addoer.com,addonsmash.com,addoor.net,",
+        "addotnet.com,addressimpertinenceclockwise.com,addroid.com,addroplet.com,addthief.com,addynamo.net,adecn.com,ad",
+        "ehhurslxxmh.space,adelement.com,adelphic.net,ademails.com,adenc.co.kr,adengage.com,adentifi.com,adenza.dev,ade",
+        "oplonrprkm.site,adespresso.com,adevppl.com,adewpxnzsnvib.site,adex.media,adexchangeclear.com,adexchangecloud.c",
+        "om,adexchangedirect.com,adexchangegate.com,adexchangeguru.com,adexchangemachine.com,adexchangeprediction.com,a",
+        "dexchangerapid.com,adexchangetracker.com,adexcite.com,adexmedias.com,adextrem.com,adf01.net,adfgetlink.net,adf",
+        "inity.pro,adfinix.com,adflyer.media,adfoc.us,adfootprints.com,adforcast.com,adforgames.com,adforge.io,adform.n",
+        "et,adfox.cam,adfpoint.com,adfrontiers.com,adfusion.com,adfyre.co,adgage.es,adgatemedia.com,adgear.com,adgebra.",
+        "co.in,adgebra.in,adgitize.com,adglare.net,adglidepro.com,adgoi.com,adgorithms.com,adgrid.io,adgroups.com,adgrx",
+        ".com,adhash.com,adhaven.com,adhealers.com,adherebarrowdomesticated.com,adherepreserveshrimp.com,adhese.be,adhe",
+        "se.com,adhese.net,adhigh.net,adhitzads.com,adhoc2.net,adhouse.pro,adhub.digital,adhub.media,adhunt.net,adiktee",
+        "v.com,adimpact.com,adinc.co.kr,adinc.kr,adinch.com,adingo.jp,adinplay.com,adintend.com,adinterax.com,adinvigor",
+        "ate.com,adipolo.com,adipolosolutions.com,adiquity.com,adireland.com,adireto.com,adisfy.com,adisn.com,adit-medi",
+        "a.com,adition.com,aditize.com,aditms.me,aditsafeweb.com,aditude.io,adjacenthairshag.com,adjal.com,adjector.com",
+        ",adjkulzooirq.com,adjs.media,adjug.com,adjuggler.com,adjuggler.net,adjungle.com,adjust.com,adjustmentthesilver",
+        ".com,adjux.com,adk2x.com,adkaora.space,adkernel.com,adklimages.com,adklip.com,adkmbc.com,adknowledge.com,adkon",
+        "ekt.com,adkora.com,adkova.com,adlane.info,adlatch.com,adlayer.net,adlegend.com,adligature.com,adlightning.com,",
+        "adlink.net,adlive.io,adlogists.com,adlook.me,adloop.co,adlooxtracking.com,adlpartner.com,adlserq.com,adltserv.",
+        "com,adlux.com,adlzmqouddtim.space,admaaodfwkcuj.store,admachina.com,adman.gr,admana.net,admanmedia.com,admaru.",
+        "com,admasters.media,admatic.com.tr,admatic.de,admax.network,admaxim.com,admcmscyyhzem.online,admd.ink,adme-net",
+        ".com,adme2.click,admedia.com,admediaportal.com,admediatex.net,admedit.net,admedo.com,admeerkat.com,admeking.co",
+        "m,admeridianads.com,admetricspro.com,admicro.vn,admidainsight.com,administerembodiment.com,admirableinstance.c",
+        "om,admirecallpalpate.com,admiredjumper.com,admiregarrisonnetwork.com,admissibleblinkbesiege.com,admissibleconf",
+        "erence.com,admission.net,admissiondemeanourusage.com,admitad-connect.com,admitad.com,admittanceskirtanthony.co",
+        "m,admittedhi.com,admixer.md,admixer.net,admjmp.com,admmjpbxebrfu.space,admoai.com,admob-cn.com,admob.com,admob",
+        "e.com,admolo.com,admonishconcentrate.com,admonishfistgipsy.com,admonishmentfastest.com,admonishmenttub.com,adm",
+        "ost.com,admothreewallent.com,admpire.com,admulti.com,admunvlvrcsaf.online,adnade.net,adnami.io,adnami2.io,adna",
+        "nny.com,adncdn.net,adnet.biz,adnet.com,adnet.de,adnet.lt,adnet.ru,adnetworkperformance.com,adnetwrk.com,adnext",
+        ".fr,adnext.pl,adngin.com,adnico.jp,adnigma.com,adnimation.com,adnimo.com,adnitro.pro,adnium.com,adnmore.co.kr,",
+        "adnotebook.com,adnow.com,adnuntius.com,adnxs-simple.com,adnxs.com,adnxs.net,adobe.com,adocean.pl,adodishonourc",
+        "rutch.com,adokutrtb.com,adolcgailvycg.site,adomic.com,adomik.com,adonnews.com,adonweb.ru,adop.co,adoperator.co",
+        "m,adoperatorx.com,adopexchange.com,adopsboost.com,adopstar.uk,adoptim.com,adoptum.net,adorableoil.pro,adorable",
+        "old.com,adorableorchid.com,adorablequestion.pro,adorarama.com,adorika.com,adornmadeup.com,adornmenttaunt.com,a",
+        "dosia.com,adotic.com,adotmob.com,adoto.net,adotone.com,adotube.com,adpacks.com,adparlor.com,adpass.co.uk,adpat",
+        "rof.com,adpay.com,adpays.net,adpeepshosted.com,adperfect.com,adperium.com,adpicmedia.net,adpinion.com,adpionie",
+        "r.de,adplsr.com,adplugg.com,adplxmd.com,adpmbexo.com,adpmbexoxvid.com,adpmbglobal.com,adpmbtf.com,adpmbtj.com,",
+        "adpmbts.com,adpnut.com,adpod.in,adpone.com,adpool.bet,adpopblzuma.in,adport.io,adport.net,adpredictive.com,adp",
+        "resenter.de,adprime.com,adprnvjzubygw.online,adpushup.com,adqsqmeyixjaf.online,adquake.com,adquery.io,adquire.",
+        "com,adqva.com,adqxchmsttoyz.online,adreactor.com,adreadytractions.com,adrealclick.com,adrecord.com,adrecover.c",
+        "om,adrecreate.com,adrenalinemanipulativeact.com,adrenovate.com,adrent.net,adresellers.com,adrevenuerescue.com,",
+        "adrevolver.com,adrianpeachdesign.com,adrifttenderly.com,adright.co,adrino.io,adrise.de,adro.co,adrocket.com,ad",
+        "roitham.com,adroitirresponsibleshoes.com,adroitswarmcultural.com,adrokt.com,adroll.com,adrta.com,adrunnr.com,a",
+        "ds-abc.com,ads-adv.top,ads-bitcoin.com,ads-blocker.app,ads-blocker.pro,ads-pixiv.net,ads-tracking.com,static.a",
+        "ds-twitter.com,ads.cc,ads1-adnow.com,ads2550.bid,ads2ads.net,ads3-adnow.com,ads4g.pl,ads4media.online,ads4trk.",
+        "com,ads5-adnow.com,ads6-adnow.com,ads7-adnow.com,adsafeprotected.com,adsafety.net,adsame.com,cr.adsappier.com,",
+        "adsarcade.com,adsb4trk.com,adsbar.online,adsbetnet.com,adsblockersentinel.info,adsbookie.com,adsboosters.xyz,a",
+        "dsbreak.com,adsbtrk.com,adsbuddy.net,adscale.de,adscampaign.net,adschill.com,adscienceltd.com,adsco.re,adscore",
+        "ip.com,adscout.io,adscreendirect.com,adsdk.com,adsdot.ph,adsenix.com,adsensecamp.com,adsensecustomsearchads.co",
+        "m,adserv.mobi,adserve.com,adserve.ph,adserverplus.com,adserverpub.com,adservicemedia.dk,adservingfactory.com,a",
+        "dservon.com,adservrs.com,adsession.com,adsessionserv.com,adsexse.com,adsfac.net,adsfast.com,adsforallmedia.com",
+        ",adsgateway.net,adshack.com,adshnk.com,adshopping.com,adshostnet.com,adshot.de,adsiduous.com,adsight.nl,adsins",
+        "tant.com,adsinteractive.com,adsjqaobchetb.space,adskape.ru,adskeeper.co.uk,adskeeper.com,adskpak.com,adslidang",
+        "o.com,adslivecorp.com,adsloom.com,adslop.link,adslot.com,adslots.com,adslowezlzadr.space,adsmarch.online,adsma",
+        "rket.com,adsmart.hk,adsmediabox.com,adsnative.com,adsninja.ca,adsniper.ru,adsoftware.top,adsolutely.com,adsona",
+        "r.com,adsparc.net,adspdbl.com,adspector.io,adspeed.com,adspeed.net,adspirit.de,adsplay.in,adsplex.com,adspop.m",
+        "e,adspredictiv.com,adspruce.com,adspygl.xyz,adspyglass.com,adsquash.info,adsquasher.com,adsquasher.pro,adsquir",
+        "rel.ai,adsratcarp.com,adsreference.com,adsring.com,adsrv.net,adsrv.wtf,adsrv4k.com,adsrvmedia.com,adsrvr.org,a",
+        "dstargeting.com,adstargets.com,adstean.com,adsterra.com,adsterraserver.com,adstik.click,adstock.pro,adstoo.com",
+        ",adstook.com,adstub.net,adstudio.cloud,adstuna.com,adsturn.com,adsupply.com,adsupplyads.com,adsupplyads.net,ad",
+        "supplyssl.com,adsurve.com,adsvert.com,adsvolum.com,adsvolume.com,adswam.com,adswizz.com,adsxtits.com,adsxtits.",
+        "pro,adsxyz.com,adt328.com,adt545.net,adt567.net,adt574.com,adt598.com,adtags.mobi,adtaily.com,adtaily.pl,adtar",
+        "get.biz,adtarget.com.tr,adtarget.market,adtdp.com,adtear.com,adtech.de,adtechium.com,adtechjp.com,adtechus.com",
+        ",adtegrity.net,adtelligent.com,adteractive.com,adtheyhaveset.org,adthrive.com,adtival.network,adtlgc.com,adtng",
+        ".com,adtoma.com,adtonement.com,adtonos.com,adtoox.com,adtotal.pl,adtpix.com,adtrace.org,adtraction.com,adtraff",
+        "icquality.google,adtrcdn.io,adtrhogpvnwkt.space,adtrieval.com,adtrix.com,adtrue.com,adtrue24.com,adtumxjckljej",
+        ".space,adult3dcomics.com,adultadvertising.net,adultadworld.com,adultcamchatfree.com,adultcamfree.com,adultcaml",
+        "iveweb.com,adultforce.com,adultgameexchange.com,adultimate.net,adultlinkexchange.com,adultsense.com,adultsense",
+        ".net,adultsense.org,adultsjuniorfling.com,adultswim.com,adunblocker.com,adup-tech.com,adv-adserver.com,advally",
+        ".com,advancedadblocker.pro,link.advancedsystemrepairpro.com,advancingtheirs.com,advanseads.com,advantageroughp",
+        "lay.com,advard.com,advcash.com,adventori.com,adventurefeeds.com,adventurehannahmechanic.com,adventurerforeword",
+        "patio.com,adventurouscomprehendhold.com,adverge.ai,adversal.com,adversaldisplay.com,adversalservers.com,advers",
+        "erve.net,advertica.com,adverticum.net,advertipros.com,advertise.com,advertiserubyproximity.com,advertiserurl.c",
+        "om,advertiseserve.com,advertisespace.com,advertising-cdn.com,advertising365.com,advertisingiq.com,advertisoo.c",
+        "om,advertjunction.com,advertlets.com,advertnative.com,advertone.ru,advertserve.com,advertsource.co.uk,advertur",
+        ".ru,advfeeds.com,adviad.com,adviceglossaryeminence.com,advisesaltsarmless.com,advisorthrowbible.com,adviva.net",
+        ",advmaker.ru,advmd.com,advmedialtd.com,advombat.ru,advon.net,advotionhot.com,advozcevf.com,advp1.com,advp2.com",
+        ",advp3.com,advpx.com,advpy.com,advpz.com,advservert.com,advsnx.net,advtise.net,adw9.com,adwalte.info,adway.org",
+        ",adwebster.com,adworldmedia.com,adworldmedia.net,adwx6vcj.com,adx-t.com,adx.io,adx.ws,adx1.com,adxadserv.com,a",
+        "dxapi.online,adxawkejwjdfh.site,adxbid.info,adxfire.in,adxfire.net,adxhand1.name,adxion.com,adxnexus.com,adxpa",
+        "nsion.com,adxpartner.com,adxplay.com,adxpose.com,adxpremium.com,adxpremium.services,adxpub.com,adxscope.com,ad",
+        "xsource.com,adxsrver.com,adxvsipicgwop.site,adxxx.biz,adxxxxxmost.co,adyoulike.com,adysis.com,adywrlubfplrh.si",
+        "te,adz2you.xyz,adzbazar.com,adzblockersentinel.net,adzcivwjgktmz.site,adzen.ai,adzerk.net,adziff.com,adzilla.m",
+        "eme,adzilla1.name,adzivijnyizgp.space,adzmedia.com,adzmob.com,adzouk.com,adzpier.com,adzs.com,adzs.nl,aehjiuhe",
+        "ifpop.online,aemediatraffic.com,afdads.com,aff-track.net,aff1xstavka.com,affbuzzads.com,affidavitheadfirstonwa",
+        "rd.com,affiliate-b.com,affiliate-robot.com,affiliate-wg.com,affiliateboutiquenetwork.com,affiliateedge.com,aff",
+        "iliateer.com,affiliatefuel.com,affiliatefuture.com,affiliategroove.com,affiliatelounge.com,affiliatemembership",
+        ".com,affiliates.systems,affiliatesensor.com,go.affiliatesleague.com,affiliatestonybet.com,affiliatewindow.com,",
+        "affstrack.com,afftrack.com,afftrackr.com,afiadwcsvntpn.space,afishamedia.net,afrikad.com,track.afrsportsbettin",
+        "g.com,afterdownload.com,afterdownloads.com,afyads.com,agavstdlunmyb.website,agendadejection.com,aggravatingchi",
+        "cken.pro,aggravatingoil.com,agravicsensual.cyou,agvmufccuavus.online,ahadsply.com,aheadpains.com,ahejadicyivel",
+        ".site,aim4media.com,aipmedia.com,airlessstereoadvised.com,ak-tracker.com,akavita.com,aknadnauhsmgu.space,al-ad",
+        "tech.com,alarmsportsnetwork.com,alexatracker.com,alienateparadise.com,alipromo.com,alleliteads.com,alleviatepr",
+        "acticableaddicted.com,allmediadesk.com,allosponsor.com,allpornovids.com,alludesexptl.cyou,almightypush.com,alp",
+        "ha-affiliates.com,alterassumeaggravate.com,alternads.info,alternatewavyrid.com,alternativecpmgate.com,alturaad",
+        "vertising.com,alumniheadfirstshamrock.com,amateurcouplewebcam.com,amazing-dating.com,amazon-adsystem.com,ameri",
+        "canacademyofthermology.org,amesgraduatel.xyz,amididsavola.com,sync.amperwave.net,amsacpcugjc.in,amuletsourcema",
+        "dden.com,amusedradish.com,anastasiasaffiliate.com,ancestorheadquarters.com,aneadtwrlpqob.online,anguishadditio",
+        "n.com,angularpoppyrobbing.com,anjavjkadvun.in,anonymousads.com,antiadblock.info,antiadblocksystems.com,antique",
+        "-average.com,antonythwartlead.com,anyadx.live,anyclip-media.com,anymedia.lv,aorzbyyrhlavn.site,apbrumavwr.in,a",
+        "pex-ad.com,apophishoggism.cfd,appendad.com,appetitecamisolereawake.com,apromoweb.com,aqua-adserver.com,platfor",
+        "m.arabyads.com,arbattadr.in,arcadebannerexchange.org,arcadechain.com,arcadiablankdenying.com,archipelagokennel",
+        "leadership.com,arid-leadership.pro,arkadiumhosted.com,aromadenotes.cyou,arsesexuded.cfd,arxoplagziavr.site,asa",
+        "unmavgitw.com,ascendeummedia.com,ascentlitigateunsaved.com,asdasdad.net,asgadmp.cc,asgadsts.cc,asgclick.com,as",
+        "iangfsex.com,askdomainad.com,asthmanotchcave.com,auavaxrfgyyrv.online,audiblyacademyadaptation.com,audience2me",
+        "dia.com,august15download.com,aurescadrachen.com,auroraveil.bid,authorizedimmediate.com,auto-ads6.site,autoads.",
+        "asia,automatad.com,autotrader.ca,autotrader.co.za,auyydavghsuox.site,avads.co.uk,avads.live,avalancheofnews.co",
+        "m,avalanchetremorunfilled.com,avariciousnobody.pro,avatrade.io,avazu.net,avazutracking.net,avcafzoz.in,avdludl",
+        "mpseoe.space,avebeentriflin.com,aveherald.com,avelpwnzhdoyx.site,avenidageranic.cyou,avenuenineteenthendorseme",
+        "nt.com,average-movie.com,average-statement.com,averinierne.cyou,avestastupendfreit.cyou,avfay.com,avfbqhwuowie",
+        "n.online,avfdikaldj.in,sub2.avgle.com,avgony.xyz,avhlvyyhjhvli.site,avhtaapxml.com,avhxlgougslod.space,aviated",
+        "midair.com,avifwlqraveqt.online,avigatejungle.click,avilionrewrote.shop,avimdxzekvlhe.space,avjecheybdtqj.spac",
+        "e,avjlllfpqvloi.website,avkauywgzdxlx.online,avkmgwykmovxx.site,avkszbsmzamaj.site,avlmy.com,avmakravzqfvj.spa",
+        "ce,avmmsekplixsk.space,avmviiih.com,avnhqqqoljvgf.space,avnqsnekvmpzu.site,avnwqayeafuve.website,avocams.com,a",
+        "vouchlawsrethink.com,avouchuramil.com,avoutergubbins.qpon,avowdanielungrave.cyou,avowingoxaliteglancer.qpon,av",
+        "pjihtkjsnfe.space,player.avplayer.com,avqjufpki.in,avqovczcoanp.com,avsfppmelmkzr.online,avswajharwhe.in,avszj",
+        "edalkciq.space,avthelkp.net,avtrrdtzmnmsv.website,avxsduffdiewn.space,avxskbxkmtawx.space,avylshidkaggoj.com,a",
+        "vypcwqqhuz.com,avytybblrvweh.space,avzmhurdchosj.space,avzwgvitrfmsbg.com,avzxcwkpckxyz.space,awakengoaveseras",
+        "ion.cyou,awmradivlamtw.online,awrsfadi.in,axabpelvjfqav.site,axiaffiliates.com,axoxktmvnhtav.site,axupfpniadau",
+        "k.site,ayads.co,ayadsdyieahbn.space,ayxbetuxafa.com,azadify.com,azoogleads.com,aztadtvrog.in,b677b1ad62.com,t.",
+        "babelmedia.global,babyboomboomads.com,backbeatmedia.com,badgegirdle.com,badgertulip.com,badjocks.com,badlandli",
+        "spyippee.com,badsllcvgillm.space,badwtokg.com,bagdigravy.com,balzadicyema.com,bancadeltempoidea.org,banner-ifr",
+        "ame.com,banneradsday.com,bannerbank.ru,bannerboo.com,bannerbridge.net,bannerconnect.com,bannerconnect.net,bann",
+        "erdealer.com,bannerflow.com,c.bannerflow.net,bannerignition.co.za,banners5html2.com,bannersmall.com,bannersnac",
+        "k.com,bannersnack.net,bannerweb.com,baseporno.com,bavaroylocker.cyou,bavbfmokxwqtn.space,bavggygpconuq.site,bc",
+        "48fa9adc.com,bcaadnibyntzm.space,bckbhadz.com,bcwhnizcbethy.website,bdavjbhjpzjmt.space,beaconadnetwork.com,be",
+        "avertron.com,bebraveknob.com,becausepop.com,beead.net,beginsrainbowcamomile.com,behave.com,behavepassword.com,",
+        "belavoplay.com,beleavenbg.com,bellamylavatory.com,benefit-ads.com,bentadaptation.com,beringmedia.com,bestadloa",
+        "d.com,bestadsforyou.com,bestcontenttrade.top,bestcpmnetwork.com,bestfunnyads.com,bestonlinecasino.club,bestrev",
+        "enuenetwork.com,bet3000partners.com,bet365.com,bet365affiliates.com,betads.xyz,betafot.com,betahit.click,betcl",
+        "ever.com,beterrakionan.com,ads.betfair.com,betforakiea.com,out.betforce.io,betgorebysson.club,betmenaff.com,be",
+        "toga.com,betotodilea.com,betpartners.it,go.aff.betplays.com,betr-for-tod.com,betrad.com,betrapcb.cfd,betrayalb",
+        "adger.com,betrayedjoltmethod.com,betshucklean.com,casino.betsson.com,betteradsystem.com,betterbonnet.pro,bette",
+        "rcollective.rocks,betterdatabase.pro,betterdomino.com,bettingcurly.com,bettingoffer.xyz,bettingpartners.com,be",
+        "ttingpremier.com,bettraff.com,betweenbrr.com,betweendigital.com,betweenprimarily.com,betwinner1.com,betzillopa",
+        "rtners.com,betzone2000.com,beutavpysjojf.site,bexkpopzujdus.space,bf-ad.net,bgwsktadxvgjv.website,bhavkiyrxbif",
+        "v.space,bhwgdvpavsfzw.site,bicyclebusgrave.work,bidclickmedia.com,bidderads.com,biemedia.com,bigboxads.com,bio",
+        "degradablegrand.com,biqadnwzega.in,bistredchavercaption.qpon,bit-ad.com,bitadexchange.com,bitcoadz.io,ad.bitme",
+        "dia.io,bitonclick.com,bitspush.io,bizonads-ssp.com,bizzclick.com,bjuojadykz.com,bkgwadxzovl.com,bkjblyuukoavf.",
+        "site,bladdersdisarmaware.com,bladeamendable.com,bladedescendant.com,bladespillowcase.com,bladswetis.com,blamad",
+        "s.com,blarcamxooysi.store,blaze-media.com,blinkedlanentablelanentableunavailable.com,blinksbobblepadding.com,b",
+        "lismedia.com,block-ad.com,blockadsnot.com,blockchain-ads.com,blogads.com,blogherads.com,blue-ribbonmacadamizep",
+        "rovide.com,bluekai.com,bluepromocode.com,bluetoad.com,blwadijbvbttx.space,bmfads.com,bmmads.com,bngmadjd.de,bn",
+        "gpop.com,boffoadsfeeds.com,bonad.io,bongacams.com,bongacams10.com,bongacams11.com,bongacams7.com,bookadil.com,",
+        "bookbannershop.com,bookofsex.com,boomads.com,boostads.net,boreaddingobserve.com,boskodating.com,bounceads.net,",
+        "bovinetimingunsaddle.com,bovmkbuiaddbb.website,boxlikepavers.com,bqszugpxadzlg.store,brainlyads.com,search.bra",
+        "ve.com,bravefork.com,braverybreezebinding.com,braveryriftraining.com,bravotrk.com,breadmljlfdwx.site,bridgetra",
+        "ck.com,brigadedelegatesandbox.com,brightadnetwork.com,britainbetrayalbands.com,broadensilkslush.com,broadlyjuk",
+        "eboxunrevised.com,broadsheetspikesnick.com,broadsidedaisysanta.com,broadstreetads.com,brodownloads.site,broggl",
+        "eceburbetire.qpon,brothypopuli.com,bruceleadx1.com,brxqlwrzcpcvx.website,bskuxhcaduumi.online,btagmedia.com,bt",
+        "ccasinoexpert.com,bthtcgwaniavh.website,btpnav.com,btpopoogrnqvj.site,btprmnav.com,bttrack.com,btxxxnav.com,bu",
+        "cketsofbanners.com,budadymskizcs.online,buffetaccommodating.com,bukvwavcmonjv.space,burstyflavia.com,businessc",
+        "lick.com,butwehaveino.com,buyadvupfor24.com,buysellads.com,buysellads.net,buzzadexchange.com,buzzadnetwork.com",
+        ",buzzonclick.com,buzzparadise.com,bwqfyjaynjpad.site,bwwuveplotadr.site,byumhwhapayad.space,bzltavhalapzv.onli",
+        "ne,bztzpzqpltlad.site,c21media.net,c4tracking01.com,ca.ijknabd.top,cachuadirked.top,cactusheadroomscaling.com,",
+        "cadencebenefit.com,cadsecs.com,cadsimz.com,cadskiz.com,cadwgsofoyxky.site,calombotubelet.com,cam-lolita.net,ca",
+        "m4flat.com,camailwhickerruddles.cyou,camaligraia.cyou,cambaddies.com,cambioturkish.com,camcrush.com,camdough.c",
+        "om,camduty.com,camelusnakulabiotite.cyou,cameoedexcuse.com,camghosts.com,camiocw.com,camliveshow.xyz,cammpaign",
+        ".com,camomilegentlemennotable.com,camonster.com,camouflagemm.com,campaignlook.com,campanaoutgrin.cyou,campartn",
+        "er.com,campenosine.qpon,campfirecroutondecorator.com,camph.org,camplacecash.com,camptwined.com,cams.com,cams.g",
+        "ratis,camschat.net,camsense.com,camshq.info,camsitecash.com,camsoda1.com,go.camterest.com,camzap.com,cantorspa",
+        "ver.com,caravanexhale.com,carbonads.com,carbonads.net,carpalsgeneuradiiamb.qpon,cdn5.cartoonporn.to,casalemedi",
+        "a.com,cash-ads.com,casinobonusdeals.io,casinohacksforyou.com,casinousagevacant.com,casiyouaffiliates.com,casum",
+        "oaffiliates.com,catchtheclick.com,caveletganoine.qpon,cavergalere.com,cavernsinaite.com,cavewrap.care,cavuscec",
+        "ilydvornik.cfd,cavvfjxabrffj.website,cbhadfiwcdgsl.space,ccjzuavqrh.com,cdn-adtech.com,cdn-adtrue.com,cdn4ads.",
+        "com,cdnads.com,cdymqigrkwzav.site,ceasedaggravation.com,celeb-ads.com,celebjihad.com,cellaradorn.com,cerxxxwjt",
+        "xebr.site,cfivfadtlr.com,cgpjpvvcadzrp.store,chabadokor.com,chainads.io,chalazataverns.com,chandrabinduad.com,",
+        "changedadroitharassment.com,ad.charltonmedia.com,chiatlaadovus.website,chihuahuadoorstoppond.com,chipleader.co",
+        "m,chpadblock.com,chymiadolors.com,chzhqwirsxmad.online,cibleclick.com,cieapkjfmavqd.site,cinemadeck.com,circae",
+        "avamper.com,circlejavgg124.fun,citadelexampleruckus.com,citadelpathstatue.com,citizenshadowrequires.com,citrus",
+        "ad.com,city-ads.de,cityadspix.com,cjgimadfnuztn.online,cjlmffavyoprm.site,ckiqxrqwnavqt.website,ckwouavsimupd.",
+        "space,cladupius.com,clash-media.com,clavetriple.cyou,clavuvirameses.com,clbanners16.com,cleanmediaads.com,clea",
+        "radnetwork.com,clearonclick.com,cleavebullydevaluation.com,cleverads.vn,clicadu.com,click-cdn.com,click-for-pr",
+        "eview.com,clickable.com,clickad.pl,clickadilla.com,clickadsource.com,clickadu.com,clickadu.io,clickadu.net,cli",
+        "ckagy.com,clickaine.com,clickallow.net,clickbank.net,clickbet88.com,clickblitzo.com,clickbooth.com,clickboothl",
+        "nk.com,clickcash.com,clickcertain.com,clickco.net,clickdaly.com,clickdescentchristmas.com,clickexperts.net,cli",
+        "ckfilter.co,clickfunnels.com,clickfuse.com,clickinc.com,clickintext.com,clickintext.net,clickiocdn.com,clickma",
+        "gick.com,clickmediahub.com,clickmetertracking.com,clickmi.net,clickmobad.net,clickmon.co.kr,clicknano.com,clic",
+        "knerd.com,clicknplay.to,clickopop1000.com,clickoutcare.io,clickoutnetwork.care,clickpapa.com,clickpoint.com,cl",
+        "ickppcbuzz.com,clickprotects.com,clickpupbit.com,clicks4tc.com,clicksgear.com,clicksor.com,clicksor.net,clickt",
+        "erra.net,clickthruhost.com,clickthruserver.com,clicktimes.bid,clicktoupdservice.online,clicktraceclick.com,cli",
+        "cktripz.com,clicktrixredirects.com,clickupto.com,clickwinks.com,clickwork7secure.com,clickxchange.com,clinicad",
+        "entalmariangeleslazcano.com,clivetadds.com,clladss.com,clobberprocurertightwad.com,clockwiseleaderfilament.com",
+        ",cloudbet.com,cloudcinemaheavily.com,cloudtrack-camp.com,clrqbqtonradt.online,clusiavacuo.qpon,cmadserver.de,c",
+        "mfads.com,cnptuyxjmdave.site,cocambgwyeeym.website,cockpitadministration.com,codeonclick.com,coffeavirify.com,",
+        "coinad.in,coinad.media,coinads.online,coinadster.com,coinmedia.co,collectbladders.com,comediandesired.com,comf",
+        "ortclick.co.uk,comicad.net,commiseratebeamingbarricade.com,commonwealthgroovemadam.com,compassionatespreadinqu",
+        "ire.com,complexnetwork.pro,comradegoodsfloor.com,concealtraveller.com,conciergeradialsupernova.com,condescendi",
+        "ngaveragerain.com,conditioneavesdroppingbarter.com,conduit-banners.com,connectad.io,connectingadjusthospitalit",
+        "y.com,conscientiouscabbageadrift.com,constantlyauthoritativegradually.com,containingstripesadmonish.com,contem",
+        "platewaryheadquarter.com,content-loader.com,contentcave.co.kr,contentclick.co.uk,contextads.live,contextuads.c",
+        "om,continue-download.com,contributorshaveangry.com,controlslaverystuffing.com,larasub.conxxx.pro,cookpad-ads.c",
+        "om,cooladblocker.info,coolerads.com,coolestinstead.com,cooperativepop.com,coordinatedwave.pro,coreadness.com,c",
+        "osponsorgarnetmorphing.com,counciladvertising.net,coursejavgg124.fun,courthousecadenceconsiderable.com,couveav",
+        "erral.cyou,covivado.club,coxmavefzvnqwl.com,cpaclickz.com,cpalabtracking.com,cpalead.com,cpcmart.com,ad.cpcsta",
+        "r.com,cpm.biz,cpm20.com,cpmadvisors.com,cpmbugaboo.com,cpmleader.com,cpmmedia.net,cpmprofitablenetwork.com,cpm",
+        "revenuegate.com,cpmroi.com,cpmspace.com,cpmstar.com,cpmterra.com,cpmtree.com,cpuzspopetlsg.space,cpvadvertise.",
+        "com,cq.jqygnbfq.top,cqrksadeerzsp.space,cqvxrmwcwyvad.site,craaledcamistutu.qpon,cradaygo.com,crakbanner.com,c",
+        "rakmedia.com,crampleadspace.com,craniavestas.com,crannyadministervolunteer.com,cravesgage.cyou,creativeformats",
+        "network.com,crihbeppscadw.site,crispads.com,criteo.com,criteo.net,crockadilla.com,crowderleavens.cyou,crowdsub",
+        "sequentadmire.com,crtracklink.com,cruhtravbsuio.space,crwdcntrl.net,crypto-ads.net,cryptobeneluxbanner.care,cr",
+        "yptocoinsad.com,css-load.com,cstwpush.com,csxbezadpeazu.site,ctebiooadmfty.space,ctm-media.com,cuisineenvoyadv",
+        "ertise.com,cuoieadrraxle.space,cupis-lady-dreampartner.com,cursecrookadvantage.com,customads.co,cvyadqizofrsw.",
+        "space,cylindrical-wave.com,czhavjzsxkcwa.space,czhjjavbyhuun.online,czuadkhcudkl.com,czuoszwava.in,d58ad0184a.",
+        "com,da-ads.com,daadpefptsdqv.online,dacqfadozkvie.site,dadaejghzcnaq.site,dadmivxze.in,dadqcuxqdnecx.space,dad",
+        "sats.com,dadsimz.com,dadsoks.com,dakafxgnqcpmm.website,dallavel.com,dantaradiohd.net,dargopastinadogsled.cyou,",
+        "dark-reader.com,date4sex.pro,datedeskads.com,datetrackservice.com,dating-amour-club.com,dating-honey-girls.com",
+        ",dating-honeygirles.com,dating-masters-haven.com,dating-service.net,dating2cloud.org,datingadvicefree.com,dati",
+        "ngamateurs.com,datingero.com,datinggold.com,datinghoneygirls.com,datingmeetnet.com,datingprudethimble.com,dati",
+        "ngshall.life,datingsspads.com,datingstyle.top,datingtopgirls.com,datingtorrid.top,datingwithmee.net,datoporn.c",
+        "om,get.davincisgold.com,davipkybnzfji.site,davtwymjlx.com,davynetriumf.com,dbdhnavwbvhep.website,dboccfzxlavyp",
+        ".online,dcssptrack.com,ddownload.com,de2bdad928.com,dead-put.com,deadelegantannotation.com,deadlinescreechvisi",
+        "t.com,deadlyfeasible.com,decknetwork.net,decorateadverb.com,dedicatedmedia.com,dedicatednetworks.com,deductgre",
+        "edyheadroom.com,deeavouter.com,deltabravo.net,demandingoverdriveunthread.com,demdex.net,deofleadyetca.org,depe",
+        "ndantcarefullyheavenly.com,dependentadequatemyth.com,depleteheadphoneshoe.com,deployads.com,depriverippledecad",
+        "ence.com,depwwdntgavyc.website,despoteavesdropblazing.com,detectbravecomfy.com,developermedia.com,dextralravi.",
+        "cyou,dgafgadsgkjg.top,dggazqmcpmtwc.website,dgzykxavrvekj.site,digipathmedia.com,digitaladvertisingalliance.or",
+        "g,digitalmediapp.com,digitalmediaworld.tv,digitalpush.org,diningfreshmansavage.com,dinsbetrlsiqc.space,dinzfaf",
+        "ad.in,directaclick.com,directadvert.ru,directcpmfwr.com,directnavbt.com,disableadblock.com,discoveredcowardlym",
+        "adden.com,disgustingmad.com,disneyadvertising.com,disparagewardenbetrayal.com,displaycontentnetwork.com,displa",
+        "ynetworkcontent.com,displaynetworkprofit.com,disqusads.com,distractiontradingamass.com,dmzadtwonmlfn.online,dn",
+        "avexch.com,dobbyporn.com,dollyspreadingbeer.com,domainadvertising.com,domesticatednavigationgrip.com,domipush.",
+        "com,doodlesunshinecamp.com,dopaleads.com,doubleadserve.com,doubleclick-cn.net,doubleclick.com,doubleclick.net,",
+        "down-paradise.com,download-file.org,downloadboutique.com,downloaddecidedly.com,downloadoperagx.com,downloadyt.",
+        "com,downstairspoppy.com,dpfwqzjkavjmb.site,dqhepocpcwspj.space,dradvice.in,dragstergibletshaded.com,draviteino",
+        "sine.com,dreadedrevisablevest.com,dreadfullyemulateconservation.com,dreadfullynormallyinsist.com,dreadfulrulin",
+        "gextension.com,dreamteamaffiliates.com,droghvadutsov.space,dropdeadgems.org,dropkickmedia.com,droughtpavidsoth",
+        "s.cyou,drsmediaexchange.com,dsadghrthysdfadwr3sdffsdaghedsa2gf.xyz,dtadnetwork.com,dtyamiadjnapm.space,dtzvavr",
+        "nbzemd.space,duchesspleasurelollipop.com,dulvxkusxdcpc.online,dunderaffiliates.com,dunhilltraveldeals.com,dups",
+        "avour.com,duregqgfvravp.space,duxlpoavm.in,dvwrcpmeeozgq.site,dvzycytrxbxav.space,dwlladiupirrc.site,dymqtojva",
+        "dily.site,dynad.net,dz4ad.com,dziorhnav.in,dzubavstal.com,eadeuifduvres.site,eadsrv.com,eadziukwqzeeb.space,ea",
+        "ratikvavrsa.site,earbossysavvy.com,earringmavin.cyou,easy-ads.com,easy-dating.org,easyad.com,easyadsapp.com,ea",
+        "vesdropbogusye.com,eazyleads.com,ebannertraffic.com,ebayadservices.com,ebetoni.com,ebfclhdkkmeav.store,eboglvq",
+        "dtadmz.space,ecknbonfiftad.website,eclick.vn,ecxufxavldnpd.site,ed49f13aad.com,edcuaqnhioavg.com,editorovertim",
+        "eradiation.com,edzusegqavqik.store,eekjdpreeghad.com,effectivecpmcontent.com,effectivecpmgate.com,effectivecpm",
+        "network.com,effectivecpmrate.com,effectivegatecpm.com,effectiveratecpm.com,efrwdjavjkiqw.online,egadvertising.",
+        "com,egotisticexcavateplywood.com,ehaveagoldenbed.org,ehszycpcxrskg.website,ejadhobthckao.site,ekvhgfruqyadw.si",
+        "te,eladove.com,elasticad.net,elatedcamera.com,eleavers.com,elephant-ads.com,elliottwave.com,ellipticaltrack.co",
+        "m,elntlrutxdavp.online,elogiado.info,elsespeakingbetraying.com,elutessheavednude.cyou,embraveanderun.com,emedi",
+        "ate.dk,emergencyadditions.com,eminentcleaveproduces.com,emjmeadlsjrho.online,enbpnlaiatvav.space,encoresweaved",
+        ".com,engineladleworn.com,entertainenslave.com,eociugytvzhad.website,eoievavdtucqs.online,eonsmedia.com,epbrwsk",
+        "sexzem.site,ephesiansavvyinto.com,epicclicks.net,epicgameads.com,epidermispushupvariable.com,epxniaadddb.com,e",
+        "qads.com,eradisciplinemomentary.com,ergonomicparadeupstroke.com,erhlyvjhetcad.online,ero-advertising.com,eroad",
+        "vertising.com,erotikdating.com,errandchavish.cfd,eruptstarapinbetrail.cfd,erwknxujxxxbh.space,esawbynaavjmi.on",
+        "line,escalatenetwork.com,eskarsunleavesmokier.cyou,essayads.com,go.aff.estrelabetpartners.com,ethereumads.com,",
+        "ethicalads.io,etjrkgaqrkfad.space,euro4ads.de,euros4click.de,evadereprimand.com,evadesickness.com,evasiuywadno",
+        "x.space,everesttech.net,evmdamxavzsgk.website,evolvemediallc.com,ewesmedia.com,exactshaver.shop,excavatedefeat",
+        "edshudder.com,excavatenearbywand.com,exchange4media.com,excitead.com,exjzuoukavbnv.space,exnesstrack.com,exocl",
+        "ick.com,exoticads.com,explorads.com,extensions-media.com,extensivetravelled.com,externalfavlink.com,extinguish",
+        "bethpasta.com,extqoqykkcpmo.space,eyeofporn.com,eyeshadowkeynote.com,eyeviewads.com,ezadblocker.com,ezdownload",
+        "pro.info,ezvthdrknbfad.space,f30fpad7.xyz,f85fd721ad.com,fa85cadfb0.com,faceporn.com,fadexplosion.com,fadppvju",
+        "mphyh.online,fadsipz.com,fadskis.com,fadslimz.com,faithfullyreadiness.com,fallinmatches-paradises.com,fam-ad.c",
+        "om,fancytravelingrid.com,affiliates.fantasticbet.com,fastclick.net,fastnativead.com,fastwavehilltop.com,fatten",
+        "spopulum.com,favigirningnonly.cfd,favmaqyqgcirx.space,favorite-mine.com,favoriteinside.pro,favosevergery.cfd,f",
+        "avousshakha.cfd,favusraband.com,fbetlixgee.eu,fbmedia-ckl.com,fcqrzagadhlvn.online,fdadmvbteroqf.space,feadrop",
+        "e.net,feckfulmisaver.com,feed-ads.com,feedbackadmiralfortnight.com,feedyourheadmag.com,fellowearnwave.com,fena",
+        "cheaverage.com,ferntravelleddeduct.com,festaporno.com,festtube.com,feudalbetrayalcast.com,ffnetbeteeguu.site,f",
+        "iddlestructureparadise.com,file-upload.net,filestube.com,filingcarnivorousexclaim.com,financeads.net,financial",
+        "fadinglobster.com,financialgobetweendancer.com,findbetterresults.com,findcouponspromos.com,finddatinglocally.c",
+        "om,fiorewonyhade.online,fireworkadservices.com,fireworkadservices1.com,fireworkswad.com,firstclass-download.co",
+        "m,firstload.de,fishermanwithavenge.com,fixavcha.in,fixionmedia.com,fkdeavpxkjuoa.space,flagads.net,flairadscpc",
+        ".com,flashadtools.com,flat-ads.com,flaviar.com,flavidwarwolf.cfd,flavoryjehus.com,flirtclick-matches.com,flowe",
+        "r-ads.com,fluavildemist.com,fluemenavid.qpon,fluxads.com,flyingadvert.com,flymyads.com,fmsads.com,footballtrad",
+        "edirectory.com,forbesresistread.com,foremedia.net,forestysavory.qpon,forfrogadiertor.com,forgavedisciplinetole",
+        "rance.com,forgivenbeavervague.com,forkconnectinghead.com,foxpush.io,fpadserver.com,fqadcwyr.com,fractionsadly.",
+        "com,fracturebroadcastsaw.com,freakads.com,free-datings.com,freeadblockerbrowser.com,freeadultcomix.com,freecam",
+        "sexposed.com,freedomadnetwork.com,freefromads.com,freefromads.pro,freelygreatestscammer.com,freepopnews.skin,f",
+        "reewebcams.com,freshforestroad.com,freshpops.net,frivol-ads.com,frnaqbeavtdvm.website,fryhzcadnypnn.online,fs-",
+        "loader.com,fuck-dating.com,fuckbookdating.com,fufrbtjgadkncr.com,funnedravage.com,furiousexpansion.com,fusetra",
+        "cking.com,fusionads.net,fusterquaver.com,futureads.io,fxavdiifzfjbw.website,fxgzkkroeavcj.space,fxrokhvydhadu.",
+        "website,fxxavsxmuovyd.website,fyauuswqwavou.website,gacurad9559.net,gadgetfortunatelysunny.com,gadgets360.com,",
+        "gadlt.nl,gadmagckfy.com,gadnsohyud.com,gadsabs.com,gadsatz.com,gadslimz.com,gadspms.com,gadspmz.com,gadssystem",
+        "s.com,galaxypush.com,gambadudman.com,game-clicks.com,gameads.io,gamer-network.net,gamersad.com,gaming-adult.co",
+        "m,gamingadlt.com,gandrad.org,gapwadfcmeilz.space,gasolineimproveabroad.com,gatetotrustednetwork.com,gaveastoun",
+        "d.com,gavnuifk.xyz,gavotsalleleu.com,gayadnetwork.com,gayadpros.com,gazeflavour.com,gbads.net,gbcamahjbcsff.si",
+        "te,gcpcvtdsdztbz.website,gcpczbniuuuoo.site,gdsavcfiitlxs.online,gearcambridge.com,geckad.com,genesismedia.com",
+        ",geniad.net,geniusonclick.com,geoaddicted.net,germaniavid.com,getflowads.net,getjad.io,getmyads.com,getpopunde",
+        "r.com,gfadvpljfwagd.online,gfesbjnadvxrb.online,ggbet-online.net,ggbetapk.com,ggbetpromo.com,ghepxcvmadltj.spa",
+        "ce,giantaffiliates.com,gibedencave.cfd,girls-romancehaven.com,gitads.dev,gjkrwpafad.com,gkvfndkdzavrv.online,g",
+        "lade-static.online,gladlydotselfevident.com,gladlythattoady.com,glaoxxxppcvwz.site,glkadcvafpqhe.online,global",
+        "-adblocker.com,globaladblocker.com,globaladblocker.net,globaladmedia.com,globaladmedia.net,globaladsales.com,g",
+        "lobaladv.net,gloporn.com,gmads.net,gmmads.com,gmpavcpqcdhxu.space,gnawpush.com,gnxnfkdgadbkf.online,go-g3t-pus",
+        "h.net,go2bdmbet.com,go2media.org,goads.pro,goadserver.com,goclicknext.com,mcc.godaddy.com,parking.godaddy.com,",
+        "godlesscourieradmirable.com,gofdtdxdtzkav.site,good-ads-online.com,goodadvert.ru,googleads-cn.com,googleadserv",
+        "ices-cn.com,partner.googleadservices.com,googleadsserving.cn,googlesyndication.com,googlevads-cn.com,gotibetho",
+        ".pro,gotrackier.com,gotrackier.io,gourmetads.com,gpsecureads.com,gqavlsyfgmkeb.online,graciamediaweb.com,gradu",
+        "altelevision.com,graduateamazingly.com,graduateangeles.com,graduatedfreezing.com,graduatedoutside.com,graduati",
+        "onpaltryherbal.com,gradwcntoprvn.online,granddadfindsponderous.com,grasshoppergainfulexcavator.com,gravegrandm",
+        "other.com,gravelsemesterflourish.com,gravelspeorianstime.cyou,gravelyjovialelemental.com,gravenesswomanlesszes",
+        "tfully.com,gravenpicked.com,graveuniversalapologies.com,gravicjibbs.com,gravitationtaxpayer.com,greenadblocker",
+        ".com,greenads.org,gregalemedials.qpon,grievecamouflage.com,grimytradition.pro,gripdownload.co,gripping-bread.c",
+        "om,groovinads.com,gross-ladder.pro,grvmedia.com,guacosravaka.com,gunzblazingpromo.com,b.gupload.xyz,guvrwavupl",
+        "iw.in,gvcaffiliates.com,gwalaissexruj.site,gwdkavydmyuf.com,gwhbladbytxd.com,gyoqtcogunavk.site,h12-media.com,",
+        "hadronid.net,hadsanz.com,hadsecz.com,hadsokz.com,haffnetworkmm.com,hairdressergraduate.com,halogennetwork.com,",
+        "harborjavgg124.fun,harrenmedianetwork.com,hasaeblmtcadr.website,hattedraved.com,hauledquaverguardian.com,havea",
+        "meet.com,havefiliate.com,havelberme.qpon,havenclick.com,havenyl.xyz,haverdentata.cfd,havetohave.com,havingunde",
+        "rwear.com,havpcbrpaftjv.online,havstpqgejqbw.site,hazelstrictlyheadless.com,hcjzvzvavb.com,hddrfyoifiuad.websi",
+        "te,hdkbxadnbxvua.online,hdopxenavimwu.online,hduolaveybzmo.site,headacheaim.com,headbidder.net,headerbidding.a",
+        "i,headerlift.com,cdn.headlinesplus.com,headphonedilution.com,headquartersfallclassify.com,healthtrader.com,hea",
+        "rdspadedime.com,heathertravelledpast.com,heathsleavenlinaloe.cfd,heavenfull.com,heavengabbykatcina.cyou,heaven",
+        "ly-holiday.com,inbound-step.heavenmedia.com,heavenomitzoom.com,heavenspecificallygait.com,heavenstyler.cyou,he",
+        "avilyaflareknifes.qpon,heimalesssinpad.com,heldsadness.com,heliumads.com,helpfulavenue.com,hetadinh.com,hetlme",
+        "dia.com,hhbetevelthyg.site,hicpm10.com,highcpmcreativeformat.com,highcpmgate.com,highcpmrevenuegate.com,highcp",
+        "mrevenuenetwork.com,highperformancecpm.com,highperformancecpmgate.com,highperformancecpmnetwork.com,highprofit",
+        "network.com,highratecpm.com,highrevenuecpm.com,highrevenuecpmnetwork.com,highrevenuenetwork.com,highwaycpmreve",
+        "nue.com,hilltopads.com,hilltopads.net,hiltonbett.com,himediads.com,hiprofitnetworks.com,hitcpm.com,hityyzyxbad",
+        "im.online,hmadkixrebk.in,hmdypadvcolcw.space,hnbanvxtkavun.site,hnzjwtcajadzi.space,hockeyhavoc.com,hodlwvavzw",
+        "t.com,hodnjqyavomuj.site,hollow-population.pro,holyfamilyradio.org,honestbroadcasting.com,hooliganmedia.com,ho",
+        "pcleftirradiate.com,horse-racing-affiliate-program.co.uk,hostadsmarkets.com,hostave.net,hostave2.net,hostave4.",
+        "net,housejomadkc.com,houtoucavus.cfd,hpadjptcyyafh.space,hpdipavuplwoe.website,hraayzvvjlead.site,hrlvadtkfqil",
+        "s.space,hrrlwaavrttks.online,hryaavcnugcpp.site,hsefhnuodtav.com,html-load.cc,html-load.com,huavdntfzhprm.onli",
+        "ne,hueads.com,hueadsxml.com,huluads.info,hunterlead.com,hurlmedia.design,hustlereadcoffeehouse.com,hvwoeavjjem",
+        "hq.site,hwepopmhhsz.com,hwpnocpctu.com,hyenadata.com,hyhavaflmeguk.site,hyperbanner.net,hyperpromote.com,iadbs",
+        "ntna.com,iaeaadfleusbk.site,iajlxlnkkocav.space,ianoubcdoavip.website,iasbetaffiliates.com,iavlxljzdclmz.space",
+        ",iavszerhxigkh.space,ibannerexchange.com,icyporno.com,idealmedia.io,idevaffiliate.com,idhoyoadekuzf.website,id",
+        "reammedia.com,ieecfjcwadvrz.online,ieladhfhoiclv.online,ifadnfhgaozlo.store,igoraodadkwlk.space,iiasyavgjqwat.",
+        "site,iionads.com,ijiyhavkjzvi.com,ijpopvca.com,ileuadlrdnpow.space,ilxilmadwxfah.space,imageadvantage.net,imbu",
+        "emadeup.com,imediaaudiences.com,img-load.com,imgadult.com,imgkdetaddxre.space,imiclick.org,immediateequivalent",
+        "stunning.com,immediatelydoghead.com,impact-ad.jp,impactradius-go.com,impactradius.com,imperfect-dead.pro,impra",
+        "savariac.com,impressexaltsculptor.com,imyanmarads.com,in-appadvertising.com,in-page-push.com,in-page-push.net,",
+        "inadequatebuoythin.com,inadmissibleeyewitness.com,indiadesire.com,indianbannerexchange.com,indieclick.com,indi",
+        "gestiontreatmentgraduated.com,indlyment-stuador.com,indofad.com,indoleads.com,indyadvertising.com,inexpedientl",
+        "ads.com,infectiousmedia.com,infinite-ads.com,infinityads.com,influads.com,infobetting.com,informedcleave.com,i",
+        "nheritedgeneralrailroad.com,inhousead.net,initiallybrigadebookstore.com,inkingabave.cfd,inktad.com,inliersilic",
+        "amvalyl.cyou,inpage-push.net,inpagepush.com,inscribenaiveavoid.com,insightadz.com,insightspendadvancement.com,",
+        "insitepromotion.com,inskinad.com,inskinmedia.com,instantbannercreator.com,instantpaydaynetwork.com,insteadempt",
+        "y.com,insteadjell.com,insteadmodification.com,insurads.com,intellibanners.com,intelligenceadx.com,intellipopup",
+        ".com,interactiveads.ai,interadv.net,interclick.com,intermediaryquay.com,intermediategillsevent.com,interworksm",
+        "edia.co.kr,intimidatingsideway.com,intopicmedia.com,intrapromotion.com,intravert.co,invadedisheartentrail.com,",
+        "invadermonks.com,inviziads.com,ioadserve.com,iohgttbethmaj.online,iomaduexiqtho.space,iononetravoy.com,ip-adre",
+        "ss.com,ipromote.com,ipvhqdchweavs.site,irbnydavspxxt.space,irfgithdpoadi.site,ironendeavour.com,irradiatestart",
+        "le.com,iseawave.com,itsmillionlead.com,iuzvusqotkhad.online,ivstracker.net,iyqtpifqeoavq.site,iyrrtosjcravm.on",
+        "line,izavjtqqznucm.site,jaavnacsdw.com,jacaminfley.com,jacamitympana.qpon,jackpotave.com,jackpotcitycasino.com",
+        ",jadcenter.com,jaded-actor.com,jaded-wing.com,jadedsingle.com,jadedtwist.com,jadehlbswdlqw.online,jadeinvitela",
+        "wsuit.com,jadjkuofzwad.com,jadkuwwtyp.in,jads.cc,jads.co,jadwidal.com,jagisjbavpwdj.space,jamanetwork.com,jang",
+        "onetwork.com,jarvispopsu.com,java8.xyz,javascriptcdnlive.com,javbucks.com,javgg.eu,javhd-trk.com,javkagiitfkuw",
+        ".site,javmg.com,javpwyyvcoorg.website,javyvkzwwsf.com,jdfhwxboadwvg.online,jeetyetmedia.com,jegiopad.top,jegju",
+        "itgvavuz.space,jespwdvojaavj.online,jetavbemsmnur.space,jewellerybroadlyisabella.com,jewishadgroup.com,jewishc",
+        "ontentnetwork.com,jfoazkavnozuo.online,jghadikzlvvnr.space,jiawavgaksdbq.store,jicamasmiscrop.qpon,jilioadvrvp",
+        "wm.site,jitterendeavour.com,jjqlzrxadgi.com,jmadyknjxonua.website,jmkladoihjrsa.space,jnqbkpsymoads.site,jolrf",
+        "eqxyavvj.site,jovialcadence.com,joxaviri.com,jpadxrydoiorz.online,jpavgtzkbjpwi.site,jpbphraoemadf.online,jpkw",
+        "oyveladnt.online,jradumbwgmggr.space,jsadapi.com,jsfeedadsget.com,jtiavpaxso.in,jtxlzsuxadaxe.site,jubileebrea",
+        "d.com,jubnaadserve.com,juddersexcusedligure.qpon,juiceadv.com,juicyads.com,juicyads.me,jumboaffiliates.com,jun",
+        "bi-tracker.com,junmediadclikrmdi.com,jwrtoravx.com,jxavjloeqgrbz.space,jxcuocswkavpi.site,jxvhcvhdeaadf.site,j",
+        "yjioxtadobac.website,jyusupfxadswy.site,jzhbethwfhnlq.space,kaadqpoorrhsy.site,kadam.ru,kadime.cc,kadmkyie.com",
+        ",kappavowal.com,kavanga.ru,kavblcvs.com,kavcapfpjbhpn.space,kavekduhupvky.space,kbcjugyneadmk.online,kbwfirbug",
+        "cpmk.site,kdlgpcradvcmi.space,kebbyizzyavicula.cyou,kfgxuiyutbwav.space,khiclickrkafw.online,kidsinstancesfavo",
+        "r.com,kinkadservercdn.com,kiomthavsruuk.online,kjetdxtcammhc.com,kjkavoimtxart.online,kjmrldarxadmw.online,kkc",
+        "zadzgl.com,klvadvvrbusee.website,kneestolerableadulthood.com,kniravkrmejus.online,knwjmjujhadoo.site,koalaglad",
+        "e.com,kohadfzjolyfy.website,konraddiscrimination.com,konradissuesimperial.com,konradterriblesect.com,kotqbebet",
+        "yoeed.com,kpopsingers.com,krudavmbgnwrc.website,krzkasckoqvad.site,ktiebyesqavuz.online,kudtapgad.in,kunvertad",
+        "s.com,kvcmgvhnbadzq.online,kvjthavimymgk.online,kvsadman.com,kvylquisaduxr.store,kwgavfflgjpop.site,kwintravet",
+        "oer.cyou,kxgadtlettueg.website,labadena.com,labisexecute.com,ladbrokesaffiliates.com.au,ladeykyxsaosi.site,lad",
+        "gritperformed.com,ladhlbetxnjlm.space,ladiesmatchesfinder.com,ladsabs.com,ladsans.com,ladsecz.com,ladsips.com,",
+        "ladsipz.com,ladskiz.com,ladysabryna-xxiqlkt.work,lalapush.com,lampshadescreen.com,landscaperedressave.com,lanx",
+        "tkacpucpc.site,laptopprivacyado.com,lavatorydownybasket.com,lavatoryhitschoolmaster.com,lavender64369.com,lave",
+        "nderzenith.com,lavishboot.com,lavnkios.in,layer-ad.org,layingframingcomrade.com,lblscpmfxuzqq.space,lbyarvladu",
+        "yzy.space,lcpavtrwvavnq.website,ldqkyedvfepop.online,leadadvert.info,leadfamly.com,leadgainz.com,leadimmensely",
+        ".com,leading-back.com,leadmediapartners.com,leadnote.me,leadsecnow.com,leadsleap.net,leadzu.com,leaveundo.com,",
+        "leavingaileen.com,leavingneedyengaged.com,leithstaving.cfd,lemonadds.com,leonbetvouum.com,leopardfavorite.com,",
+        "leplvcbadrmgb.space,lfavcwgydohba.store,lfstmedia.com,lgsmartad.com,lhkmedia.in,lhvavsdsnhxgz.website,liadm.co",
+        "m,libertystmedia.com,lifeporn.net,lifepromo.biz,lightmeadowwalk.com,likeads.com,likelihoodcheerleaderdefender.",
+        "com,limetreeloadherself.com,linkadvdirect.com,linkonclick.com,linuxtracker.org,litavvcc.in,literallycircumscri",
+        "betome.com,litterarenadisembroildisembroil.com,liveadexchanger.com,liveadoptimizer.com,livecam.com,livepromoto",
+        "ols.com,livesexbar.com,content.livesportmedia.eu,liveuniversenetwork.com,livexxx.me,livyncxvleiad.website,lkad",
+        "hbifkzvtt.online,lkqagavhhaqrp.space,llqmbetbgjhyt.website,lmavfuplmvhbq.space,lmueckvzozqav.website,load-res-",
+        "static.lol,load-static-res.xyz,loadedbummer.com,loadercdn.com,loadingscripts.com,loadtime.org,lobefintinklecle",
+        "aved.cyou,loboclick.com,localedgemedia.com,locksadvancedrelease.com,lodgeastronautadore.com,logsaddiction.com,",
+        "lokiporn.com,loppetickierbavoso.cyou,lotongmamonadowses.qpon,lotritereavows.cfd,lotteryaffiliates.com,loupesst",
+        "avedtriene.cyou,love-banner.com,lovecam.com.br,loveflirt-haven.com,lpmediastorage.com,lrvpquoavttir.site,lscse",
+        "xsnjacwr.site,ltnavwfpsffpi.space,lucidmedia.com,luckyads.pro,luckyforbet.com,luggedzabeta.com,lumbersavians.c",
+        "you,lunacyumpireunleave.cfd,lunatictoxicambiguity.com,lunlyqvavjkfc.website,luxadv.com,luxupadva.com,lwadm.com",
+        ",lwgadm.com,lwuntajpwadku.online,lxadqdidnsnzd.online,lyconery-readset.com,lzudmwytadqrg.site,m2track.co,mad-c",
+        "onsist.com,madadsmedia.com,madamconducted.com,madcheddar.net,madcpms.com,maddenwiped.com,madeupice.com,madeupr",
+        "egular.pro,madeupteamspupil.com,madeupvigourpoll.com,madmanbiological.com,madqwcbhobeca.space,madratesforall.c",
+        "om,madrogueindulge.com,madserving.com,madslimz.com,madsone.com,madspmz.com,madurird.com,mafroad.com,magicads.n",
+        "l,magnetisemedia.com,maideneyeshadow.com,mainadcenter.com,mainadv.com,majorads.site,maleficscamper.qpon,maliso",
+        "nrepope.com,mangadex.org,mangadistrict.com,mangarawad.biz,mangoads.net,manipulativeslaves.com,manorflounderhea",
+        "dy.com,mantisadnetwork.com,manureads.com,mappilaaverrer.com,marimedia.com,marinadelifestyle.com,marinadeworrie",
+        "sdurable.com,marketjavgg124.fun,markswebcams.com,marmaladestrikingcolourless.com,marrergraves.com,marsads.com,",
+        "martpleadescended.com,masqueradeegoismcurtain.com,masqueradejournalism.com,masqueradepatheticburden.com,mathad",
+        "s.com,mavq.net,mavrtracktor.com,myavlive.com,javhd.com,taboola.net,maxiadv.com,maxonclick.com,maxvaluead.com,m",
+        "bidadm.com,mbsspads.com,mcbadljmbhd",
+        "ni.online,mcepadnkovcy.in,mdroadmmbxrlj.space,me4track.com,meadow-assets.click,meadow-static.xyz,media-412.com",
+        ",media-amazon.com,media-click.ru,media-general.com,media-sapiens.com,media.net,media6degrees.com,travel.mediaa",
+        "lpha.com,mediacpm.pl,mediad2.jp,mediaf.media,mediaffiliation.com,mediaforce.com,mediaforge.com,mediafuse.com,m",
+        "ediahell.world,ad.mediamixer.co.kr,mediapalmtree.com,mediaplex.com,mediasama.com,mediatarget.com,affiliate.med",
+        "iatemple.net,mediative.ca,mediative.com,mediatradecraft.com,mediatrias.com,mediaupdate.co.za,mediavine.com,med",
+        "iaxchange.co,medleyads.com,medyanetads.com,meetradar.com,meetsexygirls.org,megaad.nz,megadeliveryn.com,megaffi",
+        "liates.com,mepuisgsxadha.site,mercenaryslaveryplays.com,mergedlava.com,messyadvance.com,metavertising.com,mfad",
+        "srvr.com,mfeibqadbbzaz.site,mfyavsmiha.com,mgladthereisso.com,mharavczumra.in,microad.jp,microad.net,microadin",
+        "c.com,midas-network.com,midnighttraditionally.com,midpopedge.com,migrationoctavian.com,mihmadovjkpi.in,milepor",
+        "n.com,millennialmedia.com,mimosaavior.top,minklemonade.com,minutemedia-prebid.com,minutemediaservices.com,mira",
+        "clethisaddicted.com,mixadvert.com,mk-ads.com,mkadujfywhxis.website,mkatakavcaxm.in,mktbqkzdzadrg.site,mladedda",
+        ".net,mlnadvertising.com,mmadsgadget.com,mmdcokadaklfg.website,mnetads.com,mng-ads.com,moatads.com,mobileoffers",
+        "-dld-download.com,mobiletracking.ru,mobipromote.com,mochicadermis.cyou,modelsgonebad.com,modulepush.com,mojoaf",
+        "filiates.com,delivery.momentummedia.com.au,monadplug.com,monetixads.com,monthsexpressive.com,moonads.net,moonr",
+        "ocketaffiliates.com,mootermedia.com,mortypush.com,motaflavine.com,motherlyglad.com,moustacheoverloadwar.com,mo",
+        "vad.de,movad.net,movcpm.com,moviead55.ru,moviemediahub.com,mpanythathaveresultet.info,mpocadpbnevwa.site,mpsua",
+        "dv.ru,mqdownload.com,mqqhfyfavftyk.com,mrgrekeroad.com,mrporngeek.com,msads.net,msgpbwbfradny.website,mtdutavl",
+        "kpzzz.site,mtwataveihajz.space,muggurscamden.click,multiwall-ads.shop,muniadazzled.qpon,mvmrcygtoadgz.online,m",
+        "xpopad.com,my-promo7.com,myadcash.com,myadultimpressions.com,myaffiliates.com,myaudioads.com,mybestcpm.com,myb",
+        "etterdatings.com,mybrowseraddon.com,mycasinoaccounts.com,mydatingstheladys-club.com,mydatingswomanonlines.com,",
+        "mydatinguniverse.com,myeasetrack.com,myemailtracking.com,mypopads.com,myprecisionads.com,mysticaladoptionocean",
+        ".com,mythad.com,mywebclick.net,mywovcjadrtcb.online,mzafanowhdcpc.space,nababroadbirch.com,nads.io,nadwkwzfjnx",
+        "zw.site,naiadexports.com,nailadversary.com,naivewidespreadbody.com,nameads.com,nanoadexchange.com,narrowveneer",
+        "ingsavoury.com,nasbhavuovwzi.space,nasssmedia.com,nativclick.com,native-adserver.com,nativeadmatch.com,nativea",
+        "ds.com,nativeadsfeed.com,navaidaosmic.top,navajospoule.com,navalrememberedcarve.com,naviemytotgbg.online,navig",
+        "atingnautical.xyz,navwmaakbo.com,navxhefspincz.space,navyhalfclinical.com,navyrecentuproot.com,navyrecognition",
+        ".com,navzkokpufm.in,nawpush.com,naxadrug.com,nbadgnaqqqrxx.website,nbdysfxadsfji.website,ndfhqtezbkavl.online,",
+        "ndhadbeensoa.org,ndqpopziznuuq.space,neads.delivery,neatmadeiraairborne.com,necessarilymosquitoheadphones.com,",
+        "neglectsquad.com,neladyhe.com,neptuntrack.com,netcpms.com,ad.netmedia.hu,netsolads.com,networkad.net,networkhu",
+        "bcontrol.com,networkmanag.com,neudesicmediagroup.com,newjulads.com,newmayads.com,newoctads.com,newormedia.com,",
+        "newosnotadprx.space,news-headlines.co,newsadsppush.com,newsatads.com,newscadence.com,newsmaxfeednetwork.com,ne",
+        "wsunads.com,newtab-media.com,newthuads.com,newtueads.com,nextclick.pl,nextmillmedia.com,nexxxt.biz,ngadverts.c",
+        "om,nglmedia.com,ngunmeumeklav.online,ngvyktsuuyadu.online,nhatsadwafljs.site,nhbavbqogc.com,nhiaoadcolahl.webs",
+        "ite,nhzylwcpmcchb.space,nikkiexxxads.com,nkyavipvkfxgo.online,noaaduliugvul.online,nobblespush.cyou,nomadsbran",
+        "d.com,nomadsfit.com,noncommittalsupposedlybroadcast.com,nonsenseaggravation.com,noosebanghad.com,ad.norfolkbro",
+        "ads.com,northdownload.com,notifpushnext.net,novadune.com,novemberadventures.name,novibet.partners,nowfavourabl",
+        "e.com,npcad.com,nrowumdcamr.in,nsfwadds.com,nsmartad.com,ntepadkozezji.online,ntkgkyalavlcs.space,ntvpwpush.co",
+        "m,nutentertainintermediate.com,nutterguava.cyou,nvfigpopnczvp.online,nwnxyivttoaad.site,nxxxpmyejmudz.space,ny",
+        "thingamglad.com,nzme-ads.co.nz,nznoxxx.com,nzwecadkryhup.site,oagbadcuwzruq.site,oavgofyxwyryj.online,oavqowds",
+        "enguy.online,oavsgdmtbealk.website,oavyctdvbrlpz.space,obliquescallionexcavator.com,oboxads.com,obsoletepaddle",
+        "vehicular.com,obstinacysexist.com,ocoopdcpmqxpy.site,octopuspop.com,odnwadzre.in,oeubadryzvwyk.space,ofbdaktxx",
+        "xldn.space,offergate-games-download1.com,offerstrack.net,ogavjmydvhvqe.com,oglalavoodoo.world,ohlladamnak.in,o",
+        "ilcampshift.qpon,oirdwcadrzrqj.online,oivpkegadjuqc.site,oizfzrjavugyq.space,ojtuqqiohqadx.online,ojxtxmaivsav",
+        "q.site,okadgpkptxakv.website,okrqmavp.com,oktavvavg.in,olayomad.com,oldgamesdownload.com,omegaadblock.net,omeg",
+        "adblocker.com,omni-ads.com,omtrdc.net,onad.eu,onclckpop.com,onclickads.net,onclickalgo.com,onclickclear.com,on",
+        "clickgenius.com,onclickmax.com,onclickmega.com,onclickperformance.com,onclickprediction.com,onclickpredictiv.c",
+        "om,onclickpulse.com,onclicksuper.com,onclicktop.com,onhercam.com,online-adnetwork.com,onlineporno.fun,onlinepr",
+        "omogift.com,onlinepromousa.com,onlyalad.net,onnetwork.tv,onsetblouselampshade.com,onxgaladrj.in,ooadrhsqiofhv.",
+        "space,ooozxxadrsnpo.space,oouutjpavsxfv.site,openadserving.com,openrtb-banner.com,openx.net,oplmbxdyndadi.webs",
+        "ite,opptmzpops.com,opsqbrqhqcamb.online,optad360.io,optad360.net,optiads.org,optidownloader.com,oqmiadfkmlcwz.",
+        "website,orangeads.fr,orangeclickmedia.com,orfrsexlxozvc.site,origintube.com,orqlzuoqgad.com,osahsadctgzfa.site",
+        ",osamadada.com,oscineabettal.cfd,oshacampelis.com,osiaffiliate.com,ospreymedialp.com,otaavlxnmqwyi.online,otoa",
+        "dom.com,ottadvisors.com,ottavvrdokror.website,ouiiadyzaieqx.space,ourtecads.com,outbrain.com,outrageoussquad.c",
+        "om,outrightphiladelphia.com,outstandingfrailabroad.com,overloadenjoy.com,overnightabroadcraftsman.com,ovgadhtc",
+        "yvak.in,ovpniyavjvob.com,oxado.com,oxtracking.com,oxzmasxuadysh.space,ozadzoddxxxqs.online,ozonemedia.com,p-ad",
+        "vg.com,packlenseavesdrop.com,paddleweekendnudge.com,padgntohmxigt.site,padgzdbyelrca.online,padinventoryvile.c",
+        "om,padsabs.com,padsans.com,padsatz.com,padsims.com,padsimz.com,padskis.com,padslims.com,padspms.com,pakbanners",
+        ".com,pantrycornyunload.com,papayads.net,paraderascaldefinitely.com,get.paradise8.com,paradizeconstruction.com,",
+        "paradocs.ru,parlouroutlayfavor.com,partner-ads.com,partycasino.com,pas-rahav.com,patesihobbet.com,patwyavweuxz",
+        "x.space,paulgravitynumeral.com,pavagedisawa.cfd,paviliongiddy.com,paviortummels.com,pavljbnheqajx.space,pavram",
+        "zdvprsi.online,paxmedia.net,pay-click.ru,syndicate.payloadz.com,pboadsgyalldd.site,pc-ads.com,pcpcg47ycvwxzyuq",
+        "8fkwu.cfd,pcyqadvwrqsmc.online,peacefulmeadowwalk.com,peadeplete.com,peafzfaghradr.com,peakclick.com,peavyeger",
+        "ia.cyou,pebadipetto.cfd,pebblemedia.be,pedxbqnadnebr.space,peltishpushful.com,pennynetwork.com,pepperjamnetwor",
+        "k.com,perfecttoolmedia.com,performanceadexchange.com,performanceonclick.com,performancetrustednetwork.com,peri",
+        "meteravertendless.com,perimeterravenousdelusional.com,perkcanada.com,perkyabroad.pro,peukasrsihavele.org,pgamm",
+        "edia.com,pgmediaserve.com,pgzmbkdavgilh.online,phmtcfsfjtcpm.space,phrfushpadbco.website,phuakravmo.in,pilotst",
+        "racking.com,pip-pip-pop.com,pipaffiliates.com,pitdjtfxcamyx.site,pityneedsdads.com,pixellitomedia.com,pjyibsav",
+        "pisod.space,plajwaduivmqg.space,ads.planetwin365affiliate.com,playrainbet.com,pleasedmad.com,pleasetrack.com,p",
+        "lenomedia.com,pllsadrp.net,plowmenepoptic.com,ployimmediately.com,plucheavennel.com,plungeflavour.com,pnspihrx",
+        "aduyk.site,poavoabe.net,poetizesuaver.cfd,pointclicktrack.com,polishleadennineteen.com,polisnetwork.io,polluxn",
+        "etwork.com,polyad.net,poorlyadjustvisual.com,pop5sjhspear.com,popads.media,popads.net,popander.com,popblockerg",
+        "old.com,popblockergold.info,popbounty.com,popbutler.com,popcash.net,popcornvod.com,popcpm.com,popdemission.com",
+        ",popedomwresterfingian.qpon,poperblocker.com,popexhale.com,popgoldblocker.info,pophandler.net,popiemarsala.cfd",
+        ",popinacelektrameered.cyou,popjanuary.shop,poplardealtcarrying.com,poplartenth.com,popmansion.com,popmog.com,p",
+        "opmonetizer.com,popmonetizer.net,popmyads.com,poppastabour.com,popped.biz,poppyrimpace.com,poppysol.com,poprtb",
+        ".com,popsads.net,popular-tea.com,popularslant.com,populationeverydaygale.com,populumframmit.com,popunder.bid,p",
+        "opunderjs.com,popunderstar.com,popunderz.com,popupblockergold.com,popupblockermax.app,popupclick.ru,popupdomin",
+        "ation.com,popupgoldblocker.net,popupsblocker.org,popviking.com,popxperts.com,popxyz.com,porchadvertise.com,pub",
+        "lic.porn.fr,porn99.net,pornattitude.com,pornconversions.com,porndroids.com,pornearn.com,pornglee.com,porngray.",
+        "com,pornhb.me,pornkings.com,pornleep.com,pornoegg.com,pornoheat.com,porntez.com,porntrack.com,porntry.com,post",
+        "affiliatepro.com,powerad.ai,poweradblocker.com,powferads.com,ppuqlcyadikqe.website,preciousadequate.com,precis",
+        "ionclick.com,preconyklavernbombax.cfd,predestinationicebergpredicament.com,predictivadnetwork.com,predictivadv",
+        "ertising.com,predominantleadingsprout.com,prefixbesidesbetray.com,premiumads.net,presscllad.com,presselhavedar",
+        "toic.cfd,serve.prestigecasino.com,pretrackings.com,prettyroad.biz,preventtributebroad.com,prickly-tradition.co",
+        "m,pridehickintimidating.com,primaryads.com,prmtracking.com,pro-adblocker.com,pro-advert.de,proadscdn.com,proce",
+        "ssedlizardadjoining.com,producedpigsforehead.com,profitablecpmgate.com,profitablecpmrate.com,profitablecpmrate",
+        "network.com,profitabledisplaynetwork.com,profitablegatecpm.com,profitableratecpmnetwork.com,profitabletrustedn",
+        "etwork.com,programmesheadstoneconsult.com,promo-bc.com,promo-reklama.ru,promo4partners.com,promobenef.com,prom",
+        "ocionesweb.com,promokrot.com,promoteconditionerkeyboard.com,promotools.biz,promowebstar.com,propadsviews.com,p",
+        "ropeller-tracking.com,propellerads.com,propellerads.tech,propellerclick.com,propellerpops.com,propositionvowel",
+        "laden.com,proprietordauntaddition.com,prospershave.com,protectioncleave.com,proudradish.com,prplad.com,prplads",
+        ".com,prpops.com,prtrackings.com,prwave.info,delivery.pryzmads.com,pseavibrsijgx.site,psjadixqzliqg.online,psxz",
+        "adkhsaevp.space,ptwebcams.com,pubadx.one,pubfuture-ad.com,pubjzoxav.com,publicidad.net,publpush.com,pubmatic.c",
+        "om,puffnetwork.com,puinnjsexnlbo.space,pulpyads.com,pulseadnetwork.com,pulseonclick.com,pumavobis.cyou,pumpbea",
+        "d.com,punctuationbandycontradict.com,pureadexchange.com,purpleads.io,push-notifications.top,push-sdk.com,push-",
+        "sdk.net,push-sense.com,push.house,push1000.com,push1000.top,push1001.com,push1005.com,pushabl.com,pushadvert.b",
+        "id,pushaffiliate.net,pushatomic.com,pushbizapi.com,pushcampaign.club,pushcentric.com,pushclk.com,pushdom.co,pu",
+        "shdomains.biz,pushelp.pro,pushflow.net,pushflow.org,pushimg.com,pushingtiling.com,pushinpage.com,pushking.net,",
+        "pushlapush.com,pushmaster-in.xyz,pushmenews.com,pushmine.com,pushmobilenews.com,pushnami.com,pushno.com,pushno",
+        "tice.xyz,pushpong.net,pushprofit.net,pushrase.com,pushserve.xyz,pushtorm.net,pushub.net,pushwelcome.com,pushy.",
+        "ai,pushyimmaculateinestimable.com,pvdnugjwyrkad.website,pvuznrtadztxu.space,pxlcrykadtsby.site,pydsexwwnwiuj.s",
+        "pace,pzmbetafgealw.online,q1media.com,qaeadnlcctjvh.online,qbiavgzkhyqji.space,qbkofavetnrgr.site,qdemrnocqead",
+        "j.site,qetsjadxfjtzq.online,qgxbluhsgad.com,qhbetzsrzzslg.site,qhngmav.com,qjwmihzmadpsm.space,qkosavpevkjzc.s",
+        "ite,qoclick.com,qoqqgkzavy.com,qpadmalav.in,qpnicavmjtytk.site,qpnippagdkadi.online,qsgjcqiqhaiad.online,qtnob",
+        "mxbgavob.space,quackgraduation.com,quadrinhoseroticos.net,qualiclicks.com,qualitydating.top,quantumadblocker.c",
+        "om,quantumads.com,quickads.net,quickloadbinpack.click,qunskbadgzcdx.site,quwtzyadstt.com,qwxolavxykodb.site,qx",
+        "download.com,qxgloyadavqvf.space,qxpxrbettkskb.space,qyeavpkdevzzc.site,qyexjolwpv6wvgbet5wp.cfd,rabbetget.cfd",
+        ",racebets.com,radarconsultation.com,radcffbpaqwyr.space,radiancelongitude.com,radiancerelaysacred.com,radiance",
+        "thedevice.com,radiantack.com,radiantmedia.net,radiantspacecraftbell.com,radiantvalerelieve.com,radiodarn.com,p",
+        "layers.radioonlinehd.net,radioreference.com,radiusfellowship.com,radiusmarketing.com,ragfishcleptavgases.cfd,r",
+        "aggedtwinheadmaster.com,rakutenadvertising.io,ramppopulateresponse.com,rapidadexchange.com,ratedeaddisk.com,ra",
+        "tionalizeinadequatecomedian.com,rationalizeoverwhelmendeavour.com,raveigryeggfj.website,ravenfarm.tech,ravenou",
+        "samuse.com,ravktufmpgula.site,ravm.tv,rbpksavddouil.store,rcamagqknhmx.com,rcygxjvmjadds.site,rdrbunaadhpyn.si",
+        "te,trendads.reactivebetting.com,readiong.net,readme.ru,readpeak.com,readserv.com,readycelebrationleaf.com,real",
+        "cfadsblog.com,realclick.co.kr,realxavounow.com,reasonable-bet.com,recamnjggepku.site,receiptcadenceresurrectio",
+        "n.com,recipeaddingavenue.com,recipientpopulationregret.com,reclaimvanillademure.com,recordedheavinessexperienc",
+        "e.com,rectadesc.cfd,recyclehorridleading.com,redads.com,rediads.com,redirect-ads.com,redpineapplemedia.com,ree",
+        "dsoutpop.com,refbanners.com,refbanners.website,referenceswarmerbread.com,regionads.ru,regionalavouchcreeping.c",
+        "om,regularseatradio.com,reliablebanners.com,rememberineffectiveadvisedly.com,remetalthecladayment.cfd,rencontr",
+        "eadultere.club,rentfavourablecashmere.com,resacaduende.com,resentlocallycamomile.com,resentmentsadflew.com,res",
+        "teddiabetepocket.com,restorepushed.com,retaingravely.com,revealingplacingpopped.com,revenuecpmgate.com,revenue",
+        "cpmnetwork.com,revenuenetwork.com,revenuenetworkcpm.com,revillusiveheavily.com,revimedia.com,revive-adserver.n",
+        "et,revopush.com,revupads.com,rewardsaffiliates.com,rexadvert.xyz,rexpush.club,rhinoaffiliates.com,rhombusads.c",
+        "om,rhubarbambassadorweep.com,richads.com,richwebmedia.com,rideradjective.com,ridgepilotavalanche.com,risingsha",
+        "dewhite.com,rivinadinomic.qpon,rmqgscbitoadp.site,rmyhibtadohj.com,roadwaspfang.com,robeheadlong.com,rocketmed",
+        "ia24.com,rockmostbet.com,rocoads.com,rodesquad.com,utility.rogersmedia.com,rokymedia.com,rollbackavenge.com,go",
+        ".roobet.com,roobetaffiliates.com,rootzaffiliates.com,rotatingadult.com,roxyaffiliates.com,rpyztjadsbonh.store,",
+        "rqerokcafoadv.space,rtb-media.me,rtbreachads.com,rteomxavwvnol.site,rubanners.com,rubiconproject.com,rummyaffi",
+        "liates.com,ryscxxxelrsdw.space,rytadlqujhwsz.site,rzedmincpjcam.website,s-adzone.com,sabavision.com,saczvfpaea",
+        "dxv.space,sadbaguette.com,sadbasindinner.com,saduvqpcfykcj.online,sadvvowejqfet.site,safelinktracker.com,sagac",
+        "iousexceptingrate.com,sagsajijqpavd.space,saladattic.com,salbraddrepilly.com,salvador24.com,samsungads.com,san",
+        "dracismaboveaverage.com,sandwichconscientiousroadside.com,saravanacyetic.qpon,satisfactorybroadformidable.com,",
+        "savageavowmidland.com,savamea.org,save-editor.com,saveit.us,saveterracehangnail.com,saveunstable.com,savinesyo",
+        "himbe.cfd,savinist.com,saviourcrimpycrimpyhem.com,savttuegxztst.site,ads.saymedia.com,sbaffiliates.com,sbsbetl",
+        "infevn.site,scamblefeedman.com,scamforgottenbyte.com,scammerfail.com,scammerrecorder.com,scarlet-clicks.info,s",
+        "cholarshipexplosivepopular.com,sciouspavlovpundum.qpon,scorchads.com,scowpoppanasals.com,scqcigoladk.com,sdk4p",
+        "ush.com,sdomxqcaeuadm.site,sdtzadpayrgsc.space,seafoodclickwaited.com,seaofads.com,widget.searchschoolsnetwork",
+        ".com,searingcavelet.rest,seatrackingdomain.com,secondhandbrave.pro,secretbehindporn.com,secthatlead.com,secure",
+        "addisplay.com,secureleadsforever.com,secureleadsrn.com,sedatingnews.com,selectad.com,semperinshave.rest,sendwe",
+        "bpush.com,sensible-ads.com,sensitiveclick.com,seriolavangloe.com,servedby-buysellads.com,servedbyadbutler.com,",
+        "servemeads.com,server4ads.com,setravieso.com,cloud.setupad.com,setupad.net,sewboldlyavow.com,sex-and-flirt.com",
+        ",sex-chat.me,sexad.net,sexclic.com,sexcooldating.com,sexdatecash.com,sexemulator.com,sexfamilysim.net,sexfg.co",
+        "m,sexflirtbook.com,sexiba.com,ads.sexier.com,sexintheuk.com,sexlist.com,sexmoney.com,sexmotors.com,sexplaycam.",
+        "com,sexsearch.com,sextadate.net,sextf.com,sextracker.com,sextubeweb.com,sexuhot.com,sexvertise.com,sexy-ch.com",
+        ",sf-ads.io,shadowybalance.com,shadysetting.pro,sharemedia.rs,shauladubhe.com,shaversoutjumphobnobs.cyou,shaves",
+        "foilermissus.cfd,shavingwitchcraft.com,shipmentdoorwaydecade.com,shoogloonetwork.com,shopmonthtravel.com,short",
+        "-wave.info,showcasead.com,showmeyouradsnow.com,shubadubadlskjfkf.com,siavtcwmgehxp.online,sibrdiarmuvav.site,s",
+        "ierrakonradreorganize.com,siftoctaveuntimed.qpon,signaturewoundedgraduation.com,silesiadeuces.com,sillorangesl",
+        "aden.com,silverleafroad.com,simple-affiliate.com,sinadolcoralla.cfd,sincerelydiscreetcomedian.com,sindonpavis.",
+        "cyou,singlesexdates.com,sizednavahoduncify.cyou,sjadkbbvcmdfd.website,sjobmfxcchbad.online,sjzieadynfqtl.onlin",
+        "e,skeetads.com,skidwaverorigin.com,skipvideoads.com,skirlsravager.com,skyadsmart.com,skymedia.co.uk,slaveguna.",
+        "cfd,slavesthy.com,slavingaint.com,slippersexamination.com,slthavjtoxjoi.site,smac-ad.com,smadex.com,smart1adse",
+        "rver.com,smartadserver.com,smartadtags.com,smartclick.net,smartyads.com,smashpops.com,smwadnuydogrh.space,snac",
+        "k-media.com,snaeyjnavvojo.online,snathsextends.com,snbets.com,sneakyadministration.com,snipersex.com,snlaavecj",
+        "mpja.online,socalledpushedcollege.com,socialsex.biz,socialsex.com,socialsexnetwork.net,sofinpushpile.com,softf",
+        "orestmeadow.com,softonicads.com,softpopads.com,soldierreproduceadmiration.com,solicitorvalvemade.com,solocpm.c",
+        "om,solutionsadultes.com,somehowluxuriousreader.com,sophiaaccoladewest.com,sorbetbungler.com,sordidsicknessfade",
+        "d.com,sousefulhead.com,soxnhocmadklc.site,spadeharassrefusal.com,spaderonium.com,spadsync.com,spanpromo-link.c",
+        "om,sparrowaboveaveragedefence.com,sparta-tracking.xyz,special-promotions.online,specificmedia.com,speechcleopa",
+        "traadmiral.com,speedingdeadlyplays.com,speedycomediandecember.com,spokeoaffiliates.com,sponsorinserttimeout.co",
+        "m,sponsorpay.com,sponsorshipprickly.com,ads.sportradar.com,sportradarserving.com,spotidownloader.com,sppopups.",
+        "com,spreadingsinew.com,spreadpreferencetelevision.com,sprintrade.com,spry-glad.pro,srvupads.com,srzwbetxwdkpt.",
+        "online,sseadlhhrusrj.website,ssqcqaavrncxt.online,stackadapt.com,stagepopkek.com,staggeredravehospitality.com,",
+        "star-advertising.com,star-clicks.com,star-theladyfinds.com,stargamesaffiliate.com,starmobmedia.com,startwebpro",
+        "mo.com,statcamp.net,statsforads.com,stavizokhbhe.in,steadyglobe.com,steadyhelmet.com,sterilecontradiction.com,",
+        "stickyadstv.com,stiffenshave.com,stinkyloadeddoctor.com,stop-adblocker.info,stopads-now.com,stopadzblock.net,s",
+        "topblockads.com,storader.com,storage-ad.com,store4porn.com,straightenedphiladelphiarequire.com,stringroadway.c",
+        "om,stripsaver.com,studads.com,static.sunmedia.tv,sunshineadditions.com,superadexchange.com,superonclick.com,su",
+        "perxxxfree.com,supposedlymadeup.com,supremeadblocker.com,surpavdggpjar.site,surplusaltarmadness.com,swak-adgua",
+        "rd.pro,swarmpush.com,swatowbetokenganam.cfd,sweetmedia.org,swesomepop.com,swimmingnarcotictravel.com,swmlidloa",
+        "etad.site,swwpush.com,sygvwadaxjesn.space,synsads.com,syrupimmediate.com,systemads.net,systemleadb.com,taadd.c",
+        "om,taboola.com,tacxemkinqtav.space,taddpxmmooi.com,tadodpfikom.in,tafdiywfnavss.site,tahrqfbavxmxf.site,takead",
+        "s.com,tanagerpoppel.rest,tantoporno.com,tapingferocitymadeira.com,tapjoyads.com,taroads.com,taversroomthy.com,",
+        "taversserang.cyou,tavgvouyakozy.website,tavlomikyionr.website,tavryuhcshdsr.website,tcpcharms.com,widgets.tead",
+        "s-xo.com,teads.tv,teadumiccdoct.website,technoratimedia.com,technoshadows.com,techporn.ph,tectrixsnavvle.com,t",
+        "eensexgfs.com,tehseelaves.com,tejxthyxavhfb.site,teneralavarice.cfd,termagewaving.com,terrapush.com,text-link-",
+        "ads.com,tgtmedia.com,the-adult-company.com,the-binary-trader.biz,theadgateway.com,theadsparks.com,thebetterdea",
+        "lz.com,thecoreadv.com,thelotter-affiliates.com,themselvespresentationfavourable.com,theplayadvisor.com,thesisa",
+        "dornpathetic.com,thesocialsexnetwork.com,thingsmadenavy.com,third-tracking.com,thorpeslav.com,thoughtleadr.com",
+        ",thrad.ai,thrads.ai,threadpassivetrespass.com,cards.thriftytraveler.com,thtrsihwdznav.site,thunderhead.com,tia",
+        "tmuadwuhwy.online,tidycamel.com,tihmjppaavrmz.site,tiladlolbtu.in,tiltgardenheadlight.com,tinyadz.com,titanads",
+        "1.com,titanads2.com,titanads3.com,titanads4.com,tjcfeyegncavs.online,tjesbxadovyot.site,tjiyavxmtihln.space,tk",
+        "popd.cfd,tkpopp.com,tlrzavbrosrsv.space,tlucfqhtavxyx.space,tlvmedia.com,tnnfecqadqzck.online,toboads.com,toib",
+        "javyncxnc.site,tokelaunavet.cyou,tokenads.com,tomladvert.com,tomorrowlemonade.com,tonemedia.com,tonicheaviness",
+        ".com,topadsservices.com,topadvert.ru,topbetfast.com,topclickguru.com,topcpmcreativeformat.com,topdealad.com,to",
+        "pdisplaynetwork.com,topprofitablecpm.com,toprevenuecpmnetwork.com,topsexcams.club,topsexmovs.com,toptopleads.c",
+        "om,toroadvertising.com,tossoffads.com,totaladblock.com,totaladperformance.com,track.totalav.com,totymanglave.c",
+        "om,tpdads.com,tpmedia-reactads.com,tpopfgvlqytlm.online,tprfavksbqzmr.online,tqqavzfshkdsh.website,track-campa",
+        "ing.club,track-victoriadates.com,track4ref.com,trackad.cz,trackcherry.com,trackcitg.com,trackclicks00.com,trac",
+        "ker-2.com,trackerflw.com,trackerrr.com,tracki.click,tracking-aws-5.com,tracking-zy.com,trackingmembers.com,tra",
+        "ckingtraffo.com,trackmundo.com,tracks20.com,tracksfaster.com,trackspeeder.com,trackstracker.com,tracktds.com,t",
+        "racktilldeath.club,trackuity.com,trackvoluum.com,trackwilltrk.com,trackzd.com,tradbypass.com,tradeadexchange.c",
+        "om,tradedoubler.com,tradeexpert.net,tradehouse.media,cts.tradepub.com,ad.tradertimerz.media,rotator.tradetrack",
+        "er.net,static.tradetracker.net,ti.tradetracker.net,traditionalboycottflung.com,traditionalmusic.co.uk,traditio",
+        "nblindness.com,tradplusad.com,traffic-media.co.uk,trafficad-biz.com,trafficadbar.com,trafficmediaserver.com,tr",
+        "ailerheavendirectness.com,travelandtourworld.com,ads.travelaudience.com,travellingcrushslit.com,travellingpres",
+        "identding.com,travelscream.com,travelsplayboy.com,traveltop.org,traverseseven.com,travidia.com,objects.tremorm",
+        "edia.com,trimreaddrunken.com,tripcarriagewaving.com,tripsthorpelemonade.com,triumphantthingsreading.com,tronad",
+        "s.io,trustedcpmrevenue.com,trustphiladelphiacompelling.com,ts-tracker.com,tsadcebakufrd.site,tspops.com,tsuccw",
+        "avchpvh.website,tsztqlwravxkl.site,ttfwotjetavmk.website,ttzmedia.com,sexemulator.tube-sexs.com,tubeadnetwork.",
+        "com,tubeadv.com,tubeadvertising.eu,tubecorp.com,tubecorporate.com,tubecup.net,tubeelite.com,tubemov.com,tubeof",
+        "fline.com,tubeultra.com,tubexazimebeze.com,turboadv.com,turnstileunavailablesite.com,tvewiifmavniu.website,twa",
+        "ds.gg,tweakpersuadelowest.com,twinpinenetwork.com,twiselaveria.com,twistads.com,twittad.com,txgtadnmmwwte.spac",
+        "e,typhulaverging.cfd,uadllyad.com,uads.cc,uaeapcmjbmzad.space,uaqiwadxmsniz.online,uavnfdezxzote.site,ubercpm.",
+        "com,ubgvqakukavmm.space,ublockpop.com,ucaavjcweklhn.space,ucnwhhtaadaqp.site,udsqbadxjvzanh.com,ufauolqhhcpmd.",
+        "space,ufidxaduyqqkq.site,ufirmirylfavb.online,ugadceetawiae.site,ugazuogyeeadt.online,uhuvadkubxjkv.website,ui",
+        "topadxdy.com,uiuhawavotxsv.space,ukaadmlcfluko.site,ukcampsite.co.uk,ultimedia.com,umljflgaddcdk.space,unavoid",
+        "ablestates.com,uncadyaewiajd.online,uncededtravoy.com,uncertainadministration.com,underclick.ru,undergroundpor",
+        "tugueseheadache.com,unibet.co.uk,adserving.unibet.com,unidentifiedscammertravel.com,universalads.com,universit",
+        "yroadsidecircumstantial.com,unripe-head.pro,unrulymedia.com,unsettledradiator.com,unshaveparaphs.com,untimely-",
+        "promotion.com,unwavedmalarky.cyou,unweavederiv.com,uoutube.com,upbeatmeadow.com,uploadcloud.pro,uploaded.net,u",
+        "privaladserver.net,uptopopunder.com,upush.co,upymgrtnacpco.site,urdatingassistant.com,urzdxiiugisad.site,usavm",
+        "hnwphcmm.online,userimmediate.com,usesponsorarrange.com,ussmtrack.com,ust-ad.com,usuxodfefavbm.space,utavbvaer",
+        "vidi.site,utm-campaign.com,utrocaadrboym.space,utteredadisappo.com,utubepwhml.com,uubvkadmkvnys.space,uuwjrmva",
+        "vkgrs.site,uvvsyeadlyrgb.space,uwzwqadqkcjgw.site,uyriroadwtdwu.space,uywfpprhavyog.site,uzpuaveerqjei.site,v8",
+        "eaezd.cc,vaguemad.com,valemedia.net,validclick.com,valuad.cloud,valuead.com,valueclick.cc,valueclick.com,value",
+        "click.net,valueclickmedia.com,variabilityaviationmutiny.com,vatanclick.ir,vavuwetus.com,vazijiavfyebf.site,vcm",
+        "edia.com,vdeztemladdeb.online,vdhvldghccavh.site,vdxsvladcihnm.online,venturead.com,verbsponsor.com,verdecasin",
+        "o-offers.com,verdepromo.info,vertismedia.co.uk,vespymedia.com,vexilladuper.cyou,vhojdkvcadavb.space,viadata.st",
+        "ore,viads.com,viads.net,vid-adblocker.com,vidcpm.com,video-adblocker.com,videoadstech.org,videocampaign.co,vid",
+        "eosprofitnetwork.com,viewablemedia.net,viiadaof.com,viibslav.com,vikablavflhe.com,villainous-track.pro,vipads.",
+        "live,vipavkacrfujf.online,viradisazo.qpon,viralmediatech.com,virtuedeadlock.com,visariomedia.com,viscidvareuse",
+        "betitle.cfd,visiads.com,vjzlvloavqarr.space,vkgtrack.com,vkipfmadahrwh.site,vkoxgtewzadqi.site,vlogerads.com,v",
+        "lwqyhgnslfad.space,vmpdmfacpctto.space,vnakjojlazcpm.online,voeqzuuvnwpad.website,voirpfhavircs.online,voteper",
+        "cussivepoplar.com,vowsavageskim.com,vpvlxuooad.com,vqkusfxadcdll.website,vradfvwfmwvaw.space,vrgbaevvadiwn.sit",
+        "e,vrizead.com,vrstnadgljwiy.space,vrtzads.com,vsavbpsnxdrgt.online,vsexshop.ru,vtdoadqxkv.com,vtube.to,vucxfzs",
+        "avoxdd.online,vuevgiavjbplr.space,vuiebktuavkcc.online,vulkanbet.me,vulnerableimmigrateaboveaverage.com,vvautx",
+        "avycmwh.space,vvladxqdlpihl.online,vwzusobugmrad.space,vxxgxicadjtia.space,vxyqwespdaadz.site,w00tmedia.net,wa",
+        "decarbohydrate.com,waexhoxdqigad.space,wafmedia6.com,wagsad.com,wailedshave.com,walkeralacrityfavorite.com,wan",
+        "gheebehav.com,wanlyavower.com,warilyclickframes.com,warmmeadowroad.com,washedadvance.com,washoffwaviercyanite.",
+        "cfd,watchadsfree.com,watchcpm.com,bl.wavecdn.de,wavedsuspect.click,waveletiricize.cfd,wavermiddayboundary.com,",
+        "waviesdaywork.cyou,wavtcdqwbuhiw.space,waxapushlite.com,wayanatomyunavailable.com,wayftertheyhadgo.org,wbamedi",
+        "a.com,wcgbetyplakno.website,wclpvybetahei.site,wdahqumfpnmav.space,wdczlavbweeby.online,wdxuugjqeavzv.space,we",
+        "aradmiration.com,weaveradrenaline.com,weaversprinkle.com,weaveworkingheaviness.com,web-adblocker.com,web3ads.n",
+        "et,webads.co.nz,webads.nl,webadserver.net,webbed-leadership.com,webcampromo.com,webcampromotions.com,webcamtes",
+        "ts.com,webclickengine.com,webclickmanager.com,webpushcloud.info,websitepromoserver.com,webtradehub.com,weekhea",
+        "dlong.com,weforads.com,wellmadesurvey.pro,wellworn-lead.com,wetrackgames.com,wfbcfadgivxqd.space,wfiutburadoho",
+        ".online,wfnetwork.com,wgfqayocqadzp.space,whaleads.com,wheebsadree.com,wheelchairavoid.com,wheelchairbewildere",
+        "dwaver.com,whirlclick.com,whoadhoxtojg.com,whopping-click.com,whorledebbets.cyou,whwdxzadairoq.website,widespr",
+        "eadcomponent.com,wigetmedia.com,serve.williamhillcasino.com,windfallleavebrawl.com,winneradequateablebodied.co",
+        "m,winneradsmedia.com,wisjevyyjdjad.site,withdrawtrade.com,wktmzgeadgmje.com,wlkokwriavlw.com,wmmediacorp.com,w",
+        "nt-s0me-push.net,wnvqeizwbpads.online,woffxxx.com,womxwsnxadxtl.space,wonderadblock.com,wootmedia.net,workdead",
+        "linededicate.com,worldsbestcams.com,worried-advantage.com,worthylighteravert.com,wowgwmezvkuav.site,wpadmngr.c",
+        "om,wpiadbxpy.in,wpnetwork.eu,wpush.org,wpushorg.com,wpushsdk.com,wravogram.cfd,wretchedadvantage.com,wsknwakvk",
+        "eiad.site,wtg-ads.com,wtpiylrmavdfp.space,wtzqznypmadeo.store,wujtefbetb.com,wunsofiubphad.space,wwads.cn,wwwa",
+        "dcntr.com,wwwpromoter.com,wzkqcamv.com,xad.com,xadcentral.com,xadpagwro.com,xadsmart.com,xapads.com,xavhiszxjs",
+        "pce.website,xavions.shop,cdn.xbcpcn.com,xbhcyadhm.com,xbhoylaadarbq.website,xcelsiusadserver.com,xcpmfvlfcdltd",
+        ".online,xcrrdxmdadebs.site,xglvldsblpkad.online,xgwhfyaavzpyp.space,xhamstercams.com,xjoavfrckohwo.online,xjsg",
+        "turadzcgo.online,xkavrcwjklaitf.com,xlovecam.com,xmayktavadugm.site,xmladserver.com,xmtrading.com,xoaveubcbdpl",
+        "d.com,xogogowebcams.com,xrff-adguard.pro,xrqcamarbnhxg.website,xslbuoadsfsrf.space,xsqltdwuccamf.space,xtendme",
+        "dia.com,xuytfncamofxt.site,xwkvojadxcnyd.space,xxbifrkzadx.com,sub.xxx-porn-tube.com,xxxbannerswap.com,xxxblac",
+        "kbook.com,xxxex.com,xxxiijmp.com,xxxijmp.com,xxxivjmp.com,xxxmatch.com,xxxoh.com,pihu.xxxpornhd.pro,xxxviiijmp",
+        ".com,xxxviijmp.com,xxxvijmp.com,xxxvjmp.com,xxxwap.pro,xxxwebtraffic.com,xxxzbkhpjxzry.store,yadmarmizuogr.web",
+        "site,yads.tech,yadsunkzjtzlb.space,yavecqiztteba.site,yavli.com,yavsmataemray.online,yavurxepklnzm.space,yazat",
+        "adoolysups.cfd,ybcnevrcnyadv.site,ydjadyzuepuvf.site,ydwekhadydlnz.space,yekavcxlkbejc.online,yetterslave.com,",
+        "yeyswxtehnave.site,yieldads.com,yieldlove-ad-serving.net,yjjvzmruicyav.online,ykdqqskuziadx.site,ykveifvdzadrl",
+        ".online,yoads.net,yoc-adserver.com,yogadeprive.com,yopuademtfkwb.space,youhavequited.com,youlamedia.com,yourad",
+        "exchange.com,yourquickads.com,yowiespopian.com,yoxfjudadp.com,ypcjgbavpkray.site,ypztdrxavedah.space,yqepkjcpc",
+        "xnay.space,yqopmxeyoaveu.online,yrrnadvdbvdow.space,yuintbradshed.com,yukclick.me,yumenetworks.com,yummyadvert",
+        "iseexploded.com,yuppads.com,yuppyads.com,yuwseujcjavak.space,yvmads.com,ywiicadcuvilo.online,yx-ads6.com,yxrlv",
+        "firqiave.website,yyecdiehcvadf.site,yyxnoegkqkavu.space,zadlclqnequke.site,zaimads.com,zanox-affiliate.de,zarp",
+        "op.com,zavcmzahutmqo.site,zavirand.com,zavnnfijuylnu.site,zavunmknjlpwl.space,zavylwpyuijzb.website,zbkrmwrzft",
+        "iav.site,zcbetcczfvylq.site,zcfpfbavrffxm.site,zeads.com,zealshaving.com,zebracave.com,audioad.zenomedia.com,z",
+        "erads.com,zesty-lead.pro,zetadeo.com,zeusadx.com,zextzccadpr.com,zfctrack.net,zgaxadxsycppa.website,zgijtonvzg",
+        "adk.online,zhyhadnrqzpcd.site,ziffdavis.com,zimoccaengrave.shop,zimvlqwrtadmi.space,zipcrypticbroadsheet.com,z",
+        "ixxsovtavprk.online,zkvsavwzcbfaj.online,zkxweadue.com,zlavxbjuyekwo.site,zlzwhrhkavos.xyz,zotqhsyqbetkg.onlin",
+        "e,zplxavnqigfrp.site,zpuavdcswqnml.online,zpxsadurflhs.com,zrbezdaddiahk.space,zrdubetejajen.website,zsfbadlhj",
+        "mpow.site,zteeavqibjsgj.space,ztrack.online,zumidxxxwcjob.site,zunoptjciavj.in,zuzaghbkajav.in,zvwjrwav.com,zv",
+        "zpopazdasxh.website,zwkfzyjtadeuz.space,zxavziahazmyb.online,zyadpzcdswdre.com,zypenetwork.com,eab.elbphzgw.cc",
+        ",demjpgtf.zvpxyyql.cc,api2.jpfviwgkz.cc,xxycw341.com,vnhgr465.com,caow.us,583.cc,9521.com,2726.com,8319.com,92",
+        "12.app,322.cc,384.tv,4477.tv,177.gg,5651.com,275.cc,391.cc,837.tv,1x4g6f2.com,aizhantj.com,0cy5aps.com,ax8rylb",
+        ".com,7xkpxuw.com,4gl3g.z.com,mehqk5u.com,smun7ro.com,67x8epk.com,kvkluj8.com,lw1su4n.com,hcxftcl.com,nf65hwr.c",
+        "om,3dzmgtc.com,dkepyys.com,hv7hpkk.com,tq.qwehkg.top,ta.dqgjla.top,tz.erghsasq.top,magsrv.com,forkedspare.com,",
+        "trafficjunky.net,trafficjunky.com,toplineads.com,dzhjmp.com,mayzaent.com,greentrafsa.com,gasipedibexide.com,do",
+        "ppiocdn.com,strpst.com,xxxjmp.com,fozekikikiminu.com,snaptrckr.fun,es344.com,rallytrck.website,storagexhd.com,",
+        "erosaiapp.to,attacheatableoverlabor.com,ethnicexpressions.org,pemsrv.com,tsyndicate.com,twinrdengine.com,mnasp",
+        "m.com,orbsrv.com,realsrv.com,whitetrafsa.com,marzaent.com,gggpppht.com,metricswpsh.com,cdn-fc.com,fh-wgt.com,b",
+        "luetrafficstream.com,volumntime.com,sancdn.net,riverhit.com,nxt-psh.com,traffichunt.com,trustberrie.com,lzrtrz",
+        ".com,justservingfiles.net,rtbsuperhub.com,juneworewyjyna.com,alaphoid.com,biomanos.org,jennydanny.com,bestcont",
+        "entfood.top,medfoodsafety.com,show-sb.com,tapioni.com,starswalker.site,forscprts.com,nresystems.com,zline0.com",
+        ",zlink7.com,mulewosizeseha.com\".split(','));function __museAdHit(h){if(!h)return '';h=h.toLowerCase();if(__museAdSet.has(h))retur",
+        "n h;var i=h.indexOf('.');while(i>=0){h=h.slice(i+1);if(__museAdSet.has(h))return h;i=h.indexOf('.');}return ''",
+        ";}var __musePageHit=__museAdHit(location.hostname);function isAdDomain(h){var m=__museAdHit(h);if(!m)return fa",
+        "lse;if(__musePageHit&&(m===__musePageHit||__musePageHit.slice(-(m.length+1))==='.'+m))return false;return true",
+        ";}function isAdUrl(u){try{var x=new URL(u",
+        ",location.href);return !!x.hostname&&isAdDomain(x.hostname);}catch(e){return false;}}function isContent(el){if",
+        "(!el||!el.querySelector)return false;if(el.querySelector('a[href*=\"/voddetail/\"],a[href*=\"/vodplay/\"],a[href*=",
+        "\"/video/\"],a[href*=\"/player/\"],a[href*=\"/v5/\"]'))return true;if(el.querySelector('#go_btn,#time_badge,#read_zo",
+        "ne'))return true;return false;}function foreign(u){try{var x=new URL(u,location.href);return !!x.hostname&&x.h",
+        "ostname!==host;}catch(e){return false;}}function isRealSite(){var as=document.querySelectorAll(\'a[href]\');var n=0;for(var i=0;i<as.length;i++){var h=as[i].getAttribute(\'href\')||\'\';if(foreign(h))continue;var p=\'\';try{p=new URL(h,location.href).pathname;}catch(e){continue;}if(p.indexOf(\'/vodtype/\')===0||p.indexOf(\'/voddetail/\')===0||p.indexOf(\'/vodplay/\')===0){if(++n>=2)return true;}}return false;}function isPlaceholderHref(h){if(!h)return true;h=String(h).trim().toLowerCase();return h===\'\'||h.charAt(0)===\'#\'||h.indexOf(\'javascript:\')===0;}function inSameHostLink(el){var a=el&&el.closest?el.closest('a'):null;",
+        "return !!(a&&a.href&&!foreign(a.href));}function isOpaqueImg(s){return s&&(s.indexOf('blob:')===0||s.indexOf('",
+        "data:')===0);}function txt(el){return (el.innerText||'').replace(/\\s+/g,'');}function ageIdc(el){return ((el.i",
+        "d||'')+' '+((el.className&&el.className.baseVal!==undefined)?el.className.baseVal:(el.className||''))).toLower",
+        "Case();}function isAgeGate(el){if(!el)return false;if(/agedisclaimer|age[-_]?verif|age[-_]?verification|age[-_",
+        "]?gate|age[-_]?check|over18|under18|age[-_]?confirm/.test(ageIdc(el)))return true;var t=(el.innerText||'');if(",
+        "/这是个成人网站|我年满\\s*18\\s*岁|i\\s*am\\s*18|i'm\\s*18|verify your age|age verification/i.test(t))return true;if(t.length<",
+        "=120&&t.indexOf('18')>=0&&/(成人|年满|\\bage\\b|adult|over 18|under 18)/i.test(t))return true;return false;}\nfunctio",
+        "n isChallenge(el){if(!el)return false;try{var __ct=(document.title||'').toLowerCase();if(__ct.indexOf('请稍候')>=",
+        "0||__ct.indexOf('just a moment')>=0)return true;}catch(e){}if(el.tagName==='IFRAME'){var s0=el.src||(el.getAtt",
+        "ribute?el.getAttribute('src'):'')||'';if(s0&&(s0.indexOf('cloudflare')>=0||s0.indexOf('hcaptcha')>=0||s0.index",
+        "Of('recaptcha')>=0))return true;return false;}if(!el.querySelectorAll)return false;var frs=el.querySelectorAll",
+        "('iframe');for(var i=0;i<frs.length;i++){var f=frs[i].src||(frs[i].getAttribute?frs[i].getAttribute('src'):'')",
+        "||'';if(f&&(f.indexOf('cloudflare')>=0||f.indexOf('hcaptcha')>=0||f.indexOf('recaptcha')>=0))return true;}retu",
+        "rn false;}function inAgeGate(el){if(!el)return false;var __an=Date.now();if(el.__museAGt&&__an-el.__museAGt<1500)return el.__museAGv;var __av=__museInAgeGate0(el);try{el.__museAGt=__an;el.__museAGv=__av;}catch(e){}return __av;}function __museInAgeGate0(el){if(!el)return false;if(isAgeGate(el))return true;var n=el.parentElement,p=0;w",
+        "hile(n&&p<6){if(/agedisclaimer|age[-_]?verif|age[-_]?verification|age[-_]?gate|age[-_]?check|over18|under18|ag",
+        // 同步 main 89dd89e（2026-12-03）：kill() 遇到页顶在流占位容器（如 P 站 .bottomNav，padding-top:60px 给绝对定位头部让位）只清空子元素、保留容器，避免内容上移被置顶标签条压住播放器上部。
+        "e[-_]?confirm/.test(ageIdc(n)))return true;n=n.parentElement;p++;}return false;}function __museSpacer(el){try{if(!el||el.nodeType!==1||el===document.body||el===document.documentElement)return false;var cs=getComputedStyle(el);if(cs.position!=='static'&&cs.position!=='relative')return false;if((parseFloat(cs.paddingTop)||0)<24)return false;if(el.querySelector('video,iframe'))return false;var r=el.getBoundingClientRect();return r.top+(window.scrollY||0)<8&&r.width>=window.innerWidth*0.9;}catch(e){return false;}}function __museEmptySpacer(el){try{while(el.firstChild)el.removeChild(el.firstChild);el.setAttribute('data-muse-spacer','1');}catch(e){}}function kill(el){if(el&&el.pa",
+        "rentNode){if(__museSpacer(el)){__museEmptySpacer(el);return;}var __museKp=el.parentNode;el.parentNode.removeChild(el);__museShellReg(__museKp);}}function __museS",
+        "hellReg(n){try{if(!n||n.nodeType!==1||!n.isConnected)return;var f=fixedAnc(n);if(!f)return;var L=window.__muse",
+        "ShellCand||(window.__museShellCand=[]);if(L.indexOf(f)<0&&L.length<300)L.push(f);}catch(e){}}function __museCl",
+        "oseTxt(t){return t==='×'||t==='✕'||t==='✖'||t==='X'||t==='x'||t==='关闭'||t==='close'||t==='Close';}function __m",
+        "useShellHasContent(b){var els=b.querySelectorAll('*');if(els.length>600)return true;var all=[b];for(var i=0;i<",
+        "els.length;i++)all.push(els[i]);for(var k=0;k<all.length;k++){var e=all[k];if(!e.getClientRects||e.getClientRe",
+        "cts().length===0)continue;var cs;try{cs=getComputedStyle(e);}catch(x){continue;}if(cs.visibility==='hidden'||c",
+        "s.display==='none')continue;var op=1;var q=e;while(q&&q!==b.parentElement){try{op*=parseFloat(getComputedStyle",
+        "(q).opacity);}catch(x){}q=q.parentElement;}if(op<0.05)continue;var r=e.getBoundingClientRect();var tg=e.tagNam",
+        "e;if(tg==='IMG'){var s=e.currentSrc||e.src||'';if(s&&s.indexOf('data:')!==0&&isAdUrl(s))continue;if(!e.complet",
+        "e)return true;if(e.naturalWidth>0&&r.width>=8&&r.height>=8)return true;continue;}if(tg==='VIDEO'||tg==='CANVAS",
+        "'||tg==='OBJECT'||tg==='EMBED'){if(r.width>=8&&r.height>=8)return true;continue;}if(tg==='IFRAME'){var fs=e.ge",
+        "tAttribute('src')||'';if(fs&&isAdUrl(fs))continue;if(r.width>=8&&r.height>=8)return true;continue;}if(tg==='IN",
+        "PUT'||tg==='SELECT'||tg==='TEXTAREA'){if(e.type!=='hidden')return true;continue;}if(tg==='svg'||tg==='SVG'){if",
+        "(r.width>=24&&r.height>=24&&!(e.closest&&e.closest('button')))return true;continue;}var bg=cs.backgroundImage|",
+        "|'';if(bg.indexOf('url(')>=0&&r.width>=24&&r.height>=24){var m=bg.match(/url\\([\"']?([^\"')]+)/);if(!(m&&isAdUrl",
+        "(m[1])))return true;}if(r.width<2||r.height<2)continue;for(var c=e.firstChild;c;c=c.nextSibling){if(c.nodeType",
+        "!==3)continue;var t=(c.nodeValue||'').replace(/\\s+/g,'');if(!t)continue;if(__museCloseTxt(t))continue;var bt=e",
+        ".closest?e.closest('button,[role=\"button\"]'):null;if(bt&&__museIsCloseBtn(bt))continue;return true;}}return fa",
+        "lse;}function killEmptyAdShells(){var L=window.__museShellCand||(window.__museShellCand=[]);var ms=document.qu",
+        "erySelectorAll('img[src],iframe[src]');for(var i=0;i<ms.length&&i<2000;i++){var s=ms[i].getAttribute('src')||'",
+        "';if(s&&s.indexOf('data:')!==0&&isAdUrl(s))__museShellReg(ms[i]);}var keep=[],left=0;for(var j=0;j<L.length;j+",
+        "+){var f=L[j];if(!f||!f.isConnected||f===document.body||f===document.documentElement)continue;if(f.__museShell",
+        "Done)continue;try{if(isChallenge(f)||inAgeGate(f)||isAgeGate(f)||__museKeep(f))continue;if(f.querySelector('vi",
+        "deo,form'))continue;var ps=getComputedStyle(f).position;if(ps!=='fixed'&&ps!=='sticky')continue;if(getComputed",
+        "Style(f).display==='none')continue;if(__museShellHasContent(f)){keep.push(f);left++;continue;}f.__museShellDon",
+        "e=true;f.style.setProperty('display','none','important');f.style.setProperty('pointer-events','none','importan",
+        "t');noteHide('emptyAdShell',f);}catch(e){}}window.__museShellCand=keep;if(left&&!window.__museShellT){window._",
+        "_museShellT=1;setTimeout(function(){try{killEmptyAdShells();}catch(e){}setTimeout(function(){window.__museShel",
+        "lT=0;try{killEmptyAdShells();}catch(e){}},1700);},800);}}function collapse(el){var p=el,i=0;while(p&&i<3&&p!==",
+        "document.body){if",
+        "(txt(p).length===0&&!p.querySelector('img,video,iframe,form,input,button,select,textarea,a[href]')&&(p.textCon",
+        "tent||'').trim().length===0){var n=p.parentElement;kill(p);p=n;i++;}else break;}}/*push v52 justporn*/function",
+        " __museUiCtlN(p){if(!p||!p.querySelectorAll)return 0;return p.querySelectorAll('a:not([href]),button,[role=but",
+        "ton],[role=slider],input:not([type=hidden]),textarea,select').length;}function __museFixedAnc(el){var n=el?el.",
+        "parentElement:null;while(n&&n!==document.documentElement){var ps='';try{ps=getComputedStyle(n).position;}catch",
+        "(e){}if(ps==='fixed'||ps==='sticky')return true;n=n.parentElement;}return false;}function __museTimeTxt(el){re",
+        "turn /(^|[^0-9])[0-9]{1,2}:[0-9]{2}([^0-9]|$)/.test(el.textContent||'');}function __musePlayerBox(el){if(!el||",
+        "!el.querySelector)return false;if(el.tagName==='VIDEO'?el.hasAttribute('controls'):!!el.querySelector('video[c",
+        "ontrols]'))return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museInPlayer(el){var n=el,d=0",
+        ";while(n&&n!==document.body&&n!==document.documentElement&&d<8){if(__musePlayerBox(n))return true;n=n.parentEl",
+        "ement;d++;}return false;}function __musePlayerMenu(el){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var t=el.textContent||'';return t.indexOf('画质')>=0&&(t.indexOf('速度')>=0||t.indexOf('字幕')>=0||t.indexOf('自动')>=0);}catch(e){return false;}}function __musePlayerMenuOpen(){try{if((location.hostname||'').indexOf('xhamster')<0)return false;var dvs=document.querySelectorAll('div,section,aside');for(var i=0;i<dvs.length;i++){var d=dvs[i];var cs;try{cs=getComputedStyle(d);}catch(e){continue;}if(cs.display==='none'||cs.visibility==='hidden')continue;if(cs.position!=='fixed'&&cs.position!=='absolute')continue;var r=d.getBoundingClientRect();if(r.width<2||r.height<2)continue;if(__musePlayerMenu(d))return true;}return false;}catch(e){return false;}}function __museFlowAbs(el){if(!el||el.nodeType!==1)return false;var ps='';try{ps=getC",
+        "omputedStyle(el).position;}catch(e){}return ps==='absolute'&&!__museFixedAnc(el);}function isFixedBottomAd(el)",
+        "{if(!__museFbaOrig(el))return false;return !__museKeep(el);}function isFixedBottomBareMedia(el){if(!__museFbmO",
+        "rig(el))return false;if(__museFlowAbs(el)||__museInPlayer(el)||inSameHostLink(el))return false;return true;}fu",
+        "nction isBottomAd(el){if(!__museBaOrig(el))return false;return !__museKeep(el);}/*push v52 unified guard*/func",
+        "tion __museFlowPos(el){if(!el||el.nodeType!==1)return false;var n=el,d=0,abs=false;while(n&&n!==document.docum",
+        "entElement){var ps='';try{ps=getComputedStyle(n).position;}catch(e){}if(ps==='fixed'||ps==='sticky')return fal",
+        "se;if(ps==='absolute'&&d<=2)abs=true;n=n.parentElement;d++;}return abs;}function __musePlayerAny(el){if(!el||e",
+        "l.nodeType!==1)return false;if(el.tagName==='VIDEO')return true;if(el.querySelector&&el.querySelector('video')",
+        ")return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museKeep(el){try{return __museFlowPos(e",
+        "l)||__musePlayerAny(el)||isNavMenu(el);}catch(e){return false;}}function isFixedBottomIframe(el){if(!__museO_i",
+        "sFixedBottomIframe(el))return false;return !__museKeep(el);}function isBottomBar(el){if(!__museO_isBottomBar(e",
+        "l))return false;return !__museKeep(el);}function isFloatAd(el){if(!__museO_isFloatAd(el))return false;return !",
+        "__museKeep(el);}function isGenericBottomBanner(el){if(!__museO_isGenericBottomBanner(el))return false;return !",
+        "__museKeep(el);}function isFixedBottomImageCardRow(el){if(!__museO_isFixedBottomImageCardRow(el))return false;",
+        "return !__museKeep(el);}function isFixedBottomImageAd(el){if(!__museO_isFixedBottomImageAd(el))return false;re",
+        "turn !__museKeep(el);}function isBottomPornAd(el){if(!__museO_isBottomPornAd(el))return false;return !__museKe",
+        "ep(el);}/*push v53 close-btn*/function __museIsCloseBtn(b){try{var s=((b.getAttribute('aria-label')||'')+' '+(",
+        "b.getAttribute('title')||'')+' '+String(b.className&&b.className.baseVal!==undefined?b.className.baseVal:(b.cl",
+        "assName||''))+' '+(b.id||'')).toLowerCase();if(s.indexOf('close')>=0)return true;var t=(b.textContent||'').tri",
+        "m();return t==='×'||t==='✕'||t==='✖'||t==='X'||t==='x'||t==='关闭';}catch(e){return false;}}function __museUiCtl",
+        "Stop(p){if(!p||!p.querySelectorAll)return false;var l=p.querySelectorAll('a:not([href]),button,[role=button],[",
+        "role=slider],input:not([type=hidden]),textarea,select');var n=0;for(var i=0;i<l.length;i++){var b=l[i];var tg=",
+        "b.tagName;if((tg==='A'||tg==='BUTTON'||b.getAttribute('role')==='button')&&__museIsCloseBtn(b))continue;n++;}r",
+        "eturn n>=2;}function collapseCard(a){var p=a,i=0;while(p&&i<3&&p!==document.body){var links=p.querySelectorAll",
+        "('a[href]');var hasReal=false;for(var k=0;k<links.length;k++){var h=links[k].getAttribute('href')||'';if(!h)co",
+        "ntinue;if(isPlaceholderHref(h))continue;if(!foreign(links[k].href)){hasReal=true;break;}}if(hasReal)break;if(_",
+        "_museUiCtlStop(p))break;if(p.querySelector('img,video,iframe'))break;if(txt(p).length>200)break;try{var __museSc=getComputedStyle(p);if((parseFloat(__museSc.paddingTop)||0)>=24&&p.getBoundingClientRect().top+(window.scrollY||0)<8)break;}catch(e){}var n=p.parent",
+        "Element;kill(p);p=n;i++;}}function killLoaderPadding(){var ss=document.querySelectorAll('style');for(v",
+        "ar i=0;i<ss.length;i++){var st=ss[i];var id=st.id||'';if(id.slice(-9)!=='_style_id')continue;var t=(st.textCon",
+        "tent||'').replace(/\\s/g,'');if(t.indexOf('padding-bottom:100px')>=0&&st.parentNode)st.parentNode.removeChild(s",
+        "t);}}function mainLink(card){var as=card.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){var a=as[i];",
+        "if(txt(a).length>=4)return a;}return as.length?as[0]:null;}\nfunction hideMixedForeignCards(){var lists=documen",
+        "t.querySelectorAll('ul,ol');for(var li=0;li<lists.length;li++){var list=lists[li];if(!list.isConnected)continu",
+        "e;if(list.closest('nav,header,footer'))continue;if(isAgeGate(list))continue;var cards=[];var kids=list.childre",
+        "n;for(var k=0;k<kids.length;k++){var c=kids[k];if(c.nodeType!==1)continue;if(!c.querySelector('a[href]'))conti",
+        "nue;cards.push(c);}if(cards.length<8)continue;var same=0,total=0;for(var m=0;m<cards.length;m++){var a=mainLin",
+        "k(cards[m]);if(!a)continue;var href=a.getAttribute('href')||'';if(!href)continue;total++;if(!foreign(href))sam",
+        "e++;}if(total<8)continue;if(same<=total*0.5)continue;for(var n=0;n<cards.length;n++){var a2=mainLink(cards[n])",
+        ";if(!a2||!a2.isConnected)continue;var h2=a2.getAttribute('href')||'';if(!h2)continue;if(foreign(h2)&&__museMix",
+        "Ad(a2,h2))kill(cards[n]);}}}function __museMixAd(a,h){try{if(isAdUrl(h))return true;var rel=(a.getAttribute('r",
+        "el')||'').toLowerCase();var tg=(a.getAttribute('target')||'').toLowerCase();if(/\\b(nofollow|sponsored)\\b/.test",
+        "(rel)&&tg==='_blank')return true;return false;}catch(e){return true;}}\nfunction hideNoidDiv(){var n=document.g",
+        "etElementById('noiddiv');if(!n||!n.isConnected||n===document.b",
+        "ody)return;if(n.querySelector&&n.querySelector('video'))return;n.style.display='none';}\nfunction hideHeadingPr",
+        "omoLinks(){var hs=document.querySelectorAll('h1 a[href],h2 a[href],h3 a[href],h4 a[href],h5 a[href],h6 a[href]",
+        "');for(var i=0;i<hs.length;i++){var a=hs[i];if(!a.isConnected)continue;if(inAgeGate(a))continue;var href=a.get",
+        "Attribute('href')||'';if(!href)continue;if(foreign(href))a.style.display='none';}}\nfunction noteHide(rule,el){",
+        "try{if(el&&el.parentElement)__museShellReg(el.parentElement);}catch(e){}try{if(!window.__museHideLog)window.__",
+        "museHideLog=[];if(window.__museHideLog.length<20){var cn=(el.className&&",
+        "el.className.baseVal!==undefined)?el.className.baseVal:(el.className||'');window.__museHideLog.push(rule+':'+(",
+        "el.tagName||'')+'.'+String(cn).slice(0,30));}}catch(e){}}\n/*push v30 R32-1*/function lfReg(h){h=String(h||'').",
+        "toLowerCase().replace(/^www\\./,'');var p=h.split('.');return p.length>2?p.slice(-2).join('.'):h;}function kill",
+        "LinkFarms(){var hr=lfReg(location.hostname);function same(u){try{var x=new URL(u,location.href);return lfReg(x",
+        ".hostname)===hr;}catch(e){return true;}}function real(a){var h=(a.getAttribute('href')||'').trim().toLowerCase",
+        "();return !!h&&h.charAt(0)!=='#'&&h.indexOf('javascript:')!==0;}var al=document.querySelectorAll('a[href]');va",
+        "r tot=0,ss=0;for(var i=0;i<al.length;i++){if(!real(al[i]))continue;tot++;if(same(al[i].href))ss++;}if(ss<2||ss",
+        "<tot*0.1)return;var cs=document.querySelectorAll('p,div,ul,ol,footer,nav,section,td,li,dl');var hit=[];for(var",
+        " j=0;j<cs.length;j++){var e=cs[j];if(e.getAttribute('data-muse-lf'))continue;if(e.querySelector('[data-muse-lf",
+        "]'))continue;var as=e.querySelectorAll('a[href]');var n=0,sameN=0,hs={},hn=0;for(var k=0;k<as.length;k++){var ",
+        "a=as[k];if(!real(a))continue;n++;if(same(a.href)){sameN++;break;}var rh='';try{rh=lfReg(new URL(a.href,locatio",
+        "n.href).hostname);}catch(x){rh='';}if(rh&&!hs[rh]){hs[rh]=1;hn++;}}if(sameN>0||n<8||hn<8)continue;if(e.querySe",
+        "lector('img,picture,video,audio,iframe,canvas,form,input,button,select,textarea,svg'))continue;var c=e.cloneNo",
+        "de(true);var rm=c.querySelectorAll('a,script,style');for(var q=0;q<rm.length;q++)if(rm[q].parentNode)rm[q].par",
+        "entNode.removeChild(rm[q]);var rest=(c.textContent||'').replace(/[\\s|｜/、，,·•:：\\-–—]+/g,'');if(rest.length>12)c",
+        "ontinue;hit.push(e);}for(var m=0;m<hit.length;m++){var h0=hit[m];var deeper=false;for(var o=0;o<hit.length;o++",
+        "){if(o!==m&&h0!==hit[o]&&h0.contains(hit[o])){deeper=true;break;}}if(deeper)continue;h0.setAttribute('data-mus",
+        "e-lf','1');try{h0.style.setProperty('display','none','important');}catch(x){}try{noteHide('lf',h0);}catch(x){}",
+        "}}",
+        "/*mhbl R33*/function lfEmb(a){var h=String(a.getAttribute('href')||'').trim();return /\\S\\s+\\S/.test(h)&&/https",
+        "?:\\/\\//i.test(h);}function lfHostOf(a){var h=String(a.getAttribute('href')||'').trim();if(lfEmb(a)){var m=/htt",
+        "ps?:\\/\\/([^\\/?#:\\s]+)/i.exec(h);return m?m[1].toLowerCase():'';}try{return new URL(a.href,location.href).hostn",
+        "ame.toLowerCase();}catch(e){return '';}}function lfFix(){var hr=lfReg(location.hostname);function real(a){var ",
+        "h=(a.getAttribute('href')||'').trim().toLowerCase();return !!h&&h.charAt(0)!=='#'&&h.indexOf('javascript:')!==",
+        "0;}function fo(a){if(lfEmb(a))return true;var h=lfHostOf(a);return !!h&&lfReg(h)!==hr;}var al=document.querySe",
+        "lectorAll('a[href]');var tot=0,ss=0,em=[];for(var i=0;i<al.length;i++){var a=al[i];if(!real(a))continue;tot++;",
+        "if(lfEmb(a)){em.push(a);continue;}if(!fo(a))ss++;}if(ss<20||ss*4<tot)return;for(var j=0;j<em.length;j++){var e",
+        "=em[j].parentElement;if(!e||e===document.body||e.closest('[data-muse-lf]'))continue;if(!/^(P|DIV|UL|OL|NAV|SEC",
+        "TION|TD|LI|DL|FOOTER)$/.test(e.tagName))continue;var as=e.querySelectorAll('a[href]');var n=0,bad=false,hs={},",
+        "hn=0;for(var k=0;k<as.length;k++){var b=as[k];if(!real(b))continue;n++;if(!fo(b)){bad=true;break;}var rh=lfReg",
+        "(lfHostOf(b));if(rh&&!hs[rh]){hs[rh]=1;hn++;}}if(bad||n<8||hn<8)continue;if(e.querySelector('img,picture,video",
+        ",audio,iframe,canvas,form,input,button,select,textarea,svg'))continue;var c=e.cloneNode(true);var rm=c.querySe",
+        "lectorAll('a,script,style');for(var q=0;q<rm.length;q++)if(rm[q].parentNode)rm[q].parentNode.removeChild(rm[q]",
+        ");if((c.textContent||'').replace(/[\\s|｜/、，,·•:：\\-–—]+/g,'').length>12)continue;e.setAttribute('data-muse-lf','",
+        "2');try{e.style.setProperty('display','none','important');}catch(x){}try{noteHide('lfe',e);}catch(x){}}var hid",
+        "=document.querySelectorAll('[data-muse-lf=\\'2\\'] a[href]');var set={},sn=0;for(var u=0;u<hid.length;u++){var h",
+        "h=String(hid[u].getAttribute('href')||'').trim();if(hh&&!set[hh]){set[hh]=1;sn++;}}if(sn>=8){for(var v=0;v<al.",
+        "length;v++){var d=al[v];if(!d.isConnected||d.closest('[data-muse-lf]')||d.getAttribute('data-muse-lfd'))contin",
+        "ue;var dh=String(d.getAttribute('href')||'').trim();if(!set[dh]||!fo(d))continue;if(d.querySelector('img,pictu",
+        "re,video,svg,canvas'))continue;if((d.textContent||'').replace(/\\s+/g,'').length>20)continue;d.setAttribute('da",
+        "ta-muse-lfd','1');try{d.style.setProperty('display','none','important');}catch(x){}try{noteHide('lfd',d);}catc",
+        "h(x){}}}var ct=document.querySelectorAll('div[style*=fixed]');for(var w=0;w<ct.length;w++){var t=ct[w];if(t.ge",
+        "tAttribute('data-muse-ct'))continue;if(t.children.length||(t.textContent||'').replace(/\\s+/g,'').length)contin",
+        "ue;var cs=null;try{cs=getComputedStyle(t);}catch(x){continue;}if(cs.position!=='fixed'||cs.display==='none')co",
+        "ntinue;var op=parseFloat(cs.opacity);if(!(op<0.05))continue;var r=t.getBoundingClientRect();if(r.width<4||r.he",
+        "ight<4)continue;t.setAttribute('data-muse-ct','1');try{t.style.setProperty('display','none','important');}catc",
+        "h(x){}try{noteHide('ct',t);}catch(x){}}}",
+        "/*push v30 R32-2*/function brandOf(h){var l=lfReg(h).split('.')[0]||'';return l.replace(/[0-9]+/g,'');}funct",
+        "ion sameBrand(u){try{var x=new URL(u,location.href);var a=brandOf(x.hostname),b=brandOf(location.hostname);ret",
+        "urn a.length>=3&&a===b;}catch(e){return false;}}/*push v28 F1*/function adFrameDoc(d){try{if(!d||!d.body)retur",
+        "n false;var loc='';try{loc=String(d.location&&d.location.href||'');}catch(e){}if(/cdn-cgi\\/challenge|captcha|t",
+        "urnstile|challenges\\.cloudflare/i.test(loc))return false;if(d.querySelector('[class*=captcha],[id*=captcha],.c",
+        "f-turnstile,[class*=turnstile],[id*=challenge]'))return false;var site='';try{site=String(d.location.hostname|",
+        "|'').toLowerCase().replace(/^www\\./,'');}catch(e){}var ad=0,els=d.querySelectorAll('script[src],iframe[src]');",
+        "for(var i=0;i<els.length;i++){var s=els[i].getAttribute('src')||'';if(/^\\s*\\/\\//.test(s))s='https:'+s.trim();v",
+        "ar m=/^\\s*https?:\\/\\/([^\\/?#:]+)/i.exec(s);if(m&&isAdDomain(m[1].toLowerCase()))ad++;}if(!ad)return false;var ",
+        "as=d.querySelectorAll('a[href]');for(var j=0;j<as.length;j++){var h=(as[j].getAttribute('href')||'').trim();if",
+        "(!h||h.charAt(0)==='#'||/^javascript:/i.test(h))continue;var hm=/^\\s*(?:https?:)?\\/\\/([^\\/?#:]+)/i.exec(h);if(",
+        "!hm)return false;var hh=hm[1].toLowerCase().replace(/^www\\./,'');if(site&&(hh===site||hh.slice(-site.length-1)",
+        "==='.'+site||site.slice(-hh.length-1)==='.'+hh))return false;}if(d.querySelector('video,audio,form,input,butto",
+        "n,textarea,select'))return false;var c=d.body.cloneNode(true);var rm=c.querySelectorAll('script,style,noscript",
+        ",template');for(var k=0;k<rm.length;k++)if(rm[k].parentNode)rm[k].parentNode.removeChild(rm[k]);if((c.textCont",
+        "ent||'').replace(/\\s+/g,'').length>0)return false;return true;}catch(e){return false;}}/*push v29 R31-2*/funct",
+        "ion f1Judge(f){if(f.__museF1)return;var d=null;try{d=f.contentDocument;}catch(e){d=null;}if(!d){f.__museF1=1;r",
+        "eturn;}var lh='';try{lh=String(d.location.href||'');}catch(e){}if(!lh||lh==='about:blank')return;var rs=d.read",
+        "yState;if(rs!=='interactive'&&rs!=='complete')return;if(rs==='interactive'){if(f.__museF1I===lh)return;f.__mus",
+        "eF1I=lh;}if(adFrameDoc(d)){f.__museF1=1;try{f.style.setProperty('display','none','important');}catch(e){}try{f",
+        ".src='about:blank';}catch(e){}return;}if(rs==='complete')f.__museF1=1;}function f1Hook(f){if(f.__museF1H)retur",
+        "n;f.__museF1H=1;try{f.addEventListener('load',function(){try{f1Judge(f);}catch(e){}});}catch(e){}var raf=windo",
+        "w.requestAnimationFrame?function(cb){window.requestAnimationFrame(cb);}:function(cb){setTimeout(cb,16);};var n",
+        "=0;(function poll(){if(f.__museF1||!f.isConnected||n++>1800)return;var d=null;try{d=f.contentDocument;}catch(e",
+        "){d=null;}if(!d){f.__museF1=1;return;}var lh='';try{lh=String(d.location.href||'');}catch(e){}if(lh&&lh!=='abo",
+        "ut:blank'&&d.readyState!=='loading'){try{f1Judge(f);}catch(e){}if(f.__museF1||f.__museF1I)return;}raf(poll);})",
+        "();}function killAdFrames(){var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){var f=fs[i",
+        "];if(f.__museF1)continue;f1Hook(f);f1Judge(f);}}/*push v29 R31-3*/function f3Style(){try{var st=document.getEl",
+        "ementById('__museF3Style');if(st&&st.isConnected)return;st=document.createElement('style');st.id='__museF3Styl",
+        "e';st.textContent='[data-cl-spot],[data-muse-f3]{display:none!important}';(document.head||document.documentEle",
+        "ment).appendChild(st);}catch(e){}}function pureAdWrap(p){var c=p.cloneNode(true);var rm=c.querySelectorAll('[d",
+        "ata-cl-spot],script,style,noscript,template,[data-muse-f3]');for(var k=0;k<rm.length;k++)if(rm[k].parentNode)r",
+        "m[k].parentNode.removeChild(rm[k]);if((c.textContent||'').replace(/\\s+/g,'').length>0)return false;if(c.queryS",
+        "elector('a[href],img,picture,svg,video,audio,iframe,canvas,embed,object,form,input,button,textarea,select'))re",
+        "turn false;return true;}function killClSpots(){f3Style();var ss=document.querySelectorAll('[data-cl-spot]');fo",
+        "r(var i=0;i<ss.length;i++){var s=ss[i];if(s.getAttribute('data-muse-f3'))continue;s.setAttribute('data-muse-f3",
+        "','1');var p=s.parentElement;while(p&&p!==document.body&&p!==document.documentElement){if(!pureAdWrap(p))break",
+        ";p.setAttribute('data-muse-f3','1');p=p.parentElement;}}}/*push v39 P1*/function isRemoveAdsBtn(c){if(!c)retur",
+        "n false;var ns=[c];var d=c.querySelectorAll?c.querySelectorAll('*'):[];for(var i=0;i<d.length&&i<30;i++)ns.pus",
+        "h(d[i]);for(var j=0;j<ns.length;j++){var n=ns[j];var cl=String((n.className&&n.className.baseVal!==undefined)?",
+        "n.className.baseVal:(n.className||''));var dh=(n.getAttribute&&(n.getAttribute('data-href')||n.getAttribute('h",
+        "ref')))||'';if(/adsremove|removebutton|remove-?cta/i.test(cl)||/premium_?signup/i.test(dh))return txt(c).lengt",
+        "h<=20;}return false;}function insShellOk(p,ins){if(!p||p===document.body||p===document.documentElement)return ",
+        "false;if(isChallenge(p)||inAgeGate(p))return false;if(p.querySelector('form,input,select,textarea'))return fal",
+        "se;var as=p.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){var a=as[i];if(ins.contains(a))continue;v",
+        "ar h=a.getAttribute('href')||'';if(isPlaceholderHref(h))continue;if(!foreign(a.href)){var pa='';try{pa=new URL",
+        "(a.href,location.href).pathname;}catch(e){}if(pa.indexOf('/_xa/')!==0)return false;}}var vs=p.querySelectorAll",
+        "('video');for(var v=0;v<vs.length;v++){if(!ins.contains(vs[v]))return false;}var cs=p.children;for(var k=0;k<c",
+        "s.length;k++){var c=cs[k];if(c===ins||c.contains(ins))continue;if(isRemoveAdsBtn(c))continue;if(txt(c).length=",
+        "==0&&!c.querySelector('img,video,iframe,canvas,picture'))continue;return false;}return true;}function killInsA",
+        "ds(){var ins=document.querySelectorAll('ins');for(var i=0;i<ins.length;i++){var el=ins[i];if(!el.isConnected)c",
+        "ontinue;var cn=String(el.className||'');if(!/(^|\\s)adsby/i.test(cn))continue;if(isChallenge(el)||inAgeGate(el)",
+        ")continue;var top=el,p=el.parentElement;for(var d=0;d<3&&p;d++){if(!insShellOk(p,el))break;top=p;p=p.parentEle",
+        "ment;}noteHide('insAd',top);kill(top);}}/*push v39 P2*/function isPaidMark(a){var mk=(a.getAttribute('data-eve",
+        "nt')||'')+' '+String(a.className||'');return /paid_?tabs?/i.test(mk);}function isPaidLink(a){if(isPaidMark(a))",
+        "return true;var h=a.getAttribute('href')||'';if(isPlaceholderHref(h))return false;return foreign(a.href)&&isAd",
+        "Url(a.href);}function paidBox(p){if(!p||p===document.body||p===document.documentElement)return false;if(isChal",
+        "lenge(p)||inAgeGate(p))return false;if(p.querySelector('form,input,select,textarea,video,iframe'))return false",
+        ";var ls=p.querySelectorAll('a[href]');var n=0;for(var i=0;i<ls.length;i++){var a=ls[i];if(isPlaceholderHref(a.",
+        "getAttribute('href')||''))continue;if(!isPaidLink(a))return false;n++;}if(n<2)return false;return txt(p).lengt",
+        "h<=200;}function killPaidLinks(){var as=document.querySelectorAll('a[href]');var hits=[];for(var i=0;i<as.leng",
+        "th;i++){var a=as[i];if(!a.isConnected)continue;if(isChallenge(a)||inAgeGate(a))continue;if(isPaidLink(a))hits.",
+        "push(a);}for(var j=0;j<hits.length;j++){var b=hits[j];if(!b.isConnected)continue;var top=b,p=b.parentElement;f",
+        "or(var d=0;d<3&&p;d++){if(!paidBox(p))break;top=p;p=p.parentElement;}if(top===b&&!isPaidMark(b))continue;noteH",
+        "ide(top===b?'paidLink':'paidBox',top);kill(top);}}/*push v39 M1*/function fixedAnc(el){var n=el,d=0;while(n&&n",
+        "!==document.body&&n!==document.documentElement&&d<6){var ps='';try{ps=getComputedStyle(n).position;}catch(e){}",
+        "if(ps==='fixed'||ps==='sticky')return n;n=n.parentElement;d++;}return null;}function adFloatShellOk(b){if(isCh",
+        "allenge(b)||inAgeGate(b))return false;if(b.querySelector('form,input,select,textarea'))return false;var ls=b.q",
+        "uerySelectorAll('a[href]');for(var i=0;i<ls.length;i++){if(isPlaceholderHref(ls[i].getAttribute('href')||''))c",
+        "ontinue;if(!foreign(ls[i].href))return false;}var ms=b.querySelectorAll('img,iframe,video,source');for(var j=0",
+        ";j<ms.length;j++){var s=ms[j].getAttribute('src')||'';if(!s||s.indexOf('data:')===0||s.indexOf('blob:')===0)co",
+        "ntinue;if(!isAdUrl(s))return false;}return true;}function killAdFloatShells(){var es=document.querySelectorAll",
+        "('a[href],img[src],iframe[src],video[src],source[src]');var seen=[];for(var i=0;i<es.length;i++){var e=es[i];i",
+        "f(!e.isConnected)continue;var u=e.tagName==='A'?e.href:(e.getAttribute('src')||'');if(!u||!isAdUrl(u))continue",
+        ";var b=fixedAnc(e);if(!b||seen.indexOf(b)>=0)continue;seen.push(b);if(!adFloatShellOk(b))continue;noteHide('ad",
+        "FloatShell',b);kill(b);}}/*push v40 S1*/function bkSrcBlank(f){var s=(f.getAttribute('src')||'').trim();return",
+        " !s||/^about:blank/i.test(s)||/^javascript:/i.test(s);}function bkHostOf(s){s=String(s||'').trim();if(/^\\/\\//.",
+        "test(s))s='https:'+s;var m=/^https?:\\/\\/([^\\/?#:]+)/i.exec(s);return m?m[1].toLowerCase():'';}function bkSameS",
+        "ite(hh){var site=String(host||'').toLowerCase().replace(/^www\\./,'');hh=String(hh||'').toLowerCase().replace(/",
+        "^www\\./,'');if(!hh||!site)return false;return hh===site||hh.slice(-site.length-1)==='.'+site||site.slice(-hh.l",
+        "ength-1)==='.'+hh;}function bkAdDoc(d){try{if(!d||!d.body)return null;if(String(d.designMode||'').toLowerCase(",
+        ")==='on'||d.body.isContentEditable)return null;if(d.querySelector('[class*=captcha],[id*=captcha],.cf-turnstil",
+        "e,[class*=turnstile],[id*=challenge],[contenteditable]'))return null;if(d.querySelector('video,audio,form,inpu",
+        "t,textarea,select'))return null;var fl=0,first='';var as=d.querySelectorAll('a[href]');for(var i=0;i<as.length",
+        ";i++){var h=(as[i].getAttribute('href')||'').trim();if(isPlaceholderHref(h))continue;var hh=bkHostOf(h);if(!hh",
+        ")return null;if(bkSameSite(hh))return null;fl++;if(!first)first=hh;}var af=0,of=0;var fs=d.querySelectorAll('i",
+        "frame');for(var j=0;j<fs.length;j++){var fh=bkHostOf(fs[j].getAttribute('src')||'');if(!fh)continue;if(bkSameS",
+        "ite(fh))return null;if(isAdDomain(fh)){af++;if(!first)first=fh;continue;}var al=String(fs[j].getAttribute('all",
+        "ow')||'').toLowerCase();if(fs[j].hasAttribute('allowfullscreen')||fs[j].hasAttribute('webkitallowfullscreen')|",
+        "|al.indexOf('fullscreen')>=0)return null;of++;if(!first)first=fh;}var asc=0;var ss=d.querySelectorAll('script[",
+        "src]');for(var k=0;k<ss.length;k++){var sh=bkHostOf(ss[k].getAttribute('src')||'');if(sh&&isAdDomain(sh)){asc+",
+        "+;if(!first)first=sh;}}if(fl>0)return {why:'links'+fl,to:first};if(af>0)return {why:'adframe',to:first};if(of>",
+        "0)return {why:'frame',to:first};if(asc>0)return {why:'adscript',to:first};return null;}catch(e){return null;}}",
+        "function bkLog(r){try{window.__museBKN=(window.__museBKN||0)+1;if(window.__museBKN>20)return;if(window.museCli",
+        "ckGuard&&window.museClickGuard.mark)window.museClickGuard.mark(String(r.to||''),String(location.href||''),Stri",
+        "ng(r.why||''),'adslot');}catch(e){}}function bkSiteLink(p){var as=p.querySelectorAll('a[href]');for(var i=0;i<",
+        "as.length;i++){var h=as[i].getAttribute('href')||'';if(isPlaceholderHref(h))continue;if(!foreign(as[i].href))r",
+        "eturn true;}return false;}function bkNoText(p){try{var c=p.cloneNode(true);var rm=c.querySelectorAll('script,s",
+        "tyle,noscript,template');for(var k=0;k<rm.length;k++)if(rm[k].parentNode)rm[k].parentNode.removeChild(rm[k]);r",
+        "eturn (c.textContent||'').replace(/\\s+/g,'').length===0;}catch(e){return false;}}function bkKill(f,r){var p=f.",
+        "parentElement;noteHide('blankAdFrame',f);bkLog(r);kill(f);for(var i=0;i<2&&p&&p!==document.body&&p!==document.",
+        "documentElement;i++){if(isChallenge(p)||inAgeGate(p))break;var n=p.parentElement;if(txt(p).length===0&&bkNoTex",
+        "t(p)&&!p.querySelector('img,video,audio,iframe,canvas,picture,svg,form,input,select,textarea,button')&&!bkSite",
+        "Link(p)){kill(p);p=n;}else break;}}function bkCheck(f){if(!f||f.__museBK||!f.isConnected)return;if(!bkSrcBlank",
+        "(f))return;if(isChallenge(f)||inAgeGate(f)){f.__museBK=1;return;}var d=null;try{d=f.contentDocument;}catch(e){",
+        "d=null;}if(!d)return;var r=bkAdDoc(d);if(r){f.__museBK=1;bkKill(f,r);}}function bkHook(f){if(!f||f.__museBKH)r",
+        "eturn;f.__museBKH=1;try{f.addEventListener('load',function(){try{bkCheck(f);}catch(e){}});}catch(e){}var ts=[3",
+        "00,1000,2500,5000,10000];for(var i=0;i<ts.length;i++)setTimeout(function(){try{bkCheck(f);}catch(e){}},ts[i]);",
+        "try{var d=f.contentDocument;if(d&&window.MutationObserver){var mo=new MutationObserver(function(){try{bkCheck(",
+        "f);if(f.__museBK||!f.isConnected)mo.disconnect();}catch(e){}});mo.observe(d.documentElement||d,{childList:true",
+        ",subtree:true,attributes:true});setTimeout(function(){try{mo.disconnect();}catch(e){}},30000);}}catch(e){}}fun",
+        "ction killBlankAdFrames(){var fs=document.getElementsByTagName('iframe');var a=[];for(var i=0;i<fs.length;i++)",
+        "a.push(fs[i]);for(var j=0;j<a.length;j++){var f=a[j];if(f.__museBK||!bkSrcBlank(f))continue;bkHook(f);bkCheck(",
+        "f);}}/*push v41 S2*/function sspCss(){try{var st=document.getElementById('__museSspCss');if(st&&st.isConnected",
+        ")return;st=document.createElement('style');st.id='__museSspCss';st.textContent='.ssp-layout:not(.__museSspKeep",
+        "),[data-ssp-slot-key]:not(.__museSspKeep),.ssp-overlay-popup:not(.__museSspKeep),.modal.ad-dialog:not(.__museS",
+        "spKeep),#tip_modal.dx-modal:not(.__museSspKeep){display:none!important}';(document.head||document.documentElem",
+        "ent).appendChild(st);}catch(e){}}function sspKeep(el){try{el.classList.add('__museSspKeep');var ds=el.querySel",
+        "ectorAll('[data-ssp-slot-key],.ssp-layout,.ssp-overlay-popup');for(var i=0;i<ds.length;i++)ds[i].classList.add",
+        "('__museSspKeep');}catch(e){}}function sspGuard(el){try{if(isChallenge(el)||inAgeGate(el))return true;if(el.qu",
+        "erySelector('video,audio,form,input,textarea,select,[class*=captcha],[id*=captcha],.cf-turnstile,[class*=turns",
+        "tile],[contenteditable]'))return true;}catch(e){}return false;}function sspLog(why,el){try{window.__museSSN=(w",
+        "indow.__museSSN||0)+1;if(window.__museSSN>20)return;var k='';try{k=el.getAttribute('data-ssp-slot-key')||el.ge",
+        "tAttribute('data-ssp-layout-role')||el.id||'';if(!k){var s=el.querySelector('[data-ssp-slot-key]');if(s)k=s.ge",
+        "tAttribute('data-ssp-slot-key')||'';}if(!k)k=String(el.className||'').slice(0,40);}catch(x){}if(window.museCli",
+        "ckGuard&&window.museClickGuard.mark)window.museClickGuard.mark(String(k||''),String(location.href||''),String(",
+        "why||''),'sspslot');}catch(e){}}function sspTipModal(m){try{if(!m||!m.classList||!m.classList.contains('modal'",
+        "))return false;if(m.id==='tip_modal'&&m.classList.contains('dx-modal'))return true;var t=m.querySelector('.mod",
+        "al-title');return !!(t&&/秒后将会自动关闭/.test(t.textContent||''));}catch(e){return false;}}function sspModalOpen(){t",
+        "ry{var ms=document.querySelectorAll('.modal');for(var i=0;i<ms.length;i++){var m=ms[i];if(m.classList.contains",
+        "('in')||m.classList.contains('show'))return true;var ds='';try{ds=getComputedStyle(m).display;}catch(e){ds=m.s",
+        "tyle.display||'';}if(ds&&ds!=='none')return true;}}catch(e){}return false;}function sspUnlock(){try{if(sspModa",
+        // 1.8.23：xhamster 上 sspUnlock 不做（与手机版实际行为一致：手机此处抛错被 try 吞掉）。
+        "lOpen())return;if((location.hostname||'').indexOf('xhamster')>=0)return;if(__musePlayerMenuOpen())return;var bd=document.querySelectorAll('.modal-backdrop');for(var i=0;i<bd.length;i++)kill(bd[i]);var",
+        " b=document.body;if(b&&!document.querySelector('.dx-drawer--open')){if(b.classList)b.classList.remove('modal-o",
+        "pen');if(b.style){b.style.overflow='';b.style.paddingRight='';}}}catch(e){}}function killSspSlots(){sspCss();v",
+        "ar n=0,mk=0;var q=[];try{q=document.querySelectorAll('.ssp-layout,[data-ssp-layout-role],[data-ssp-slot-key],.",
+        "ssp-overlay-popup,.ssp-overlay-popup-slot,.modal.ad-dialog');}catch(e){q=[];}var a=[];for(var i=0;i<q.length;i",
+        "++)a.push(q[i]);for(var j=0;j<a.length;j++){var el=a[j];if(!el.isConnected)continue;var t=null;try{t=el.closes",
+        "t('.modal.ad-dialog,.ssp-overlay-popup')||el.closest('.ssp-layout');}catch(e){t=null;}if(!t)t=el;if(t===docume",
+        "nt.body||t===document.documentElement)continue;if(t.__museSSP)continue;t.__museSSP=1;if(sspGuard(t)){sspKeep(t",
+        ");continue;}var isM=!!(t.classList&&t.classList.contains('modal'));noteHide(isM?'sspPopup':'sspSlot',t);sspLog",
+        "(isM?'popup':'slot',t);kill(t);n++;if(isM)mk++;}var ms=[];try{ms=document.querySelectorAll('.modal');}catch(e)",
+        "{ms=[];}var b=[];for(var k=0;k<ms.length;k++)b.push(ms[k]);for(var m=0;m<b.length;m++){var md=b[m];if(!md.isCo",
+        "nnected||md.__museTip)continue;if(!sspTipModal(md))continue;md.__museTip=1;if(md.querySelector('form,input,tex",
+        "tarea,select')||isChallenge(md)){sspKeep(md);continue;}noteHide('tipModal',md);sspLog('tipModal',md);kill(md);",
+        "n++;mk++;}if(mk){window.__museSSPDone=1;sspUnlock();}return n;}function sweep(){try{killAdFrames();}catch(e){}",
+        "try{killClSpots();}catch(e){}try{killLinkFarms();}catch(e){}try{lfFix();}catch(e){}try{killInsAds();}catch(e){}try{killPaidLinks();}c",
+        "atch(e){}try{killAdFloatShells();}catch(e){}try{killBlankAdFrames();}catch(e){}try{killSspSlots();}catch(e){}t",
+        "ry{killEmptyAdShells();}catch(e){}killLoaderPadding();killPreRoll();p",
+        "runeExtraVideos();",
+        "/*v77*/if(window.__museJumpDone||isRealSite()){var __museFAs=document.querySelectorAll('a[href]');for(var __museFI=0;__museFI<__museFAs.length;__museFI++){var __museFA=__museFAs[__museFI];if(!__museFA.isConnected)continue;if(inAgeGate(__museFA))continue;if(isContent(__museFA))continue;if(!foreign(__museFA.href))continue;/*push v30 R32-2*/if(sameBrand(__museFA.href))continue;var __museFP=__museFA.parentElement;kill(__museFA);collapseCard(__museFP);}var __museVAs=document.querySelectorAll('a[href^=\"javascript:void(0)\"]');for(var __museVI=0;__museVI<__museVAs.length;__museVI++){var __museVA=__museVAs[__museVI];if(!__museVA.isConnected)continue;if(inAgeGate(__museVA))continue;if(!__museVA.querySelector('img'))continue;var __museVP=__museVA.parentElement;kill(__museVA);collapseCard(__museVP);}}",
+        "var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){var a=as[i];if(!a.i",
+        "sConnected)continue;if(inAgeGate(a))continue;if((location.hostname||'').indexOf('xhamster')>=0&&a.href.indexOf('/ff/out')>=0){var p=a.parentElement;kill(a);collapseCard(p);continue;}if(!isAdUrl(a.href)&&((a.getAttribute('rel')||'').toLowerCase().indexOf('sponsored')<0)&&(a.getAttribute('data-ad_type')||'')!=='banner')continue;var rel=(a.getAttribute('rel')||'').",
+        "toLowerCase();var spon=rel.indexOf('sponsored')>=0;var hasImg=!!a.querySelector('img');var hasBg=false;if(!spo",
+        "n){var dv2=a.querySelectorAll('div');for(var q=0;q<dv2.length;q++){var de=dv2[q];if(de.getAttribute('x-bg-load",
+        "er-url')||de.getAttribute('data-bg')){hasBg=true;break;}var dc=getComputedStyle(de);if((dc.backgroundImage||''",
+        ").indexOf('url(')>=0){hasBg=true;break;}}}if(!spon&&!hasImg&&!hasBg)continue;if(!spon&&hasImg&&!hasBg&&txt(a).",
+        "length>8)continue;var p=a.parentElement;kill(a);collapse(p);}var bas=document.querySelectorAll('a[href]');for(",
+        "var i=0;i<bas.length;i++){var a=bas[i];if(!a.isConnected)continue;if(inAgeGate(a))continue;if(isAdUrl(a.href))",
+        "continue;if(isBannerAd(a)){var p=a.parentElement;kill(a);collapse(p);}}var imgs=document.querySelectorAll('img",
+        "');for(var j=0;j<imgs.length;j++){var im=imgs[j];if(!im.isConnected)continue;if(inAgeGate(im))continue;if(im.c",
+        "losest('a'))continue;var s=im.currentSrc||im.src||im.getAttribute('data-original')||'';if(s&&isAdUrl(s)){var q",
+        "=im.parentElement;var w2=im.parentElement,hid2=false;while(w2&&w2!==document.body){var csw2=getComputedStyle(w",
+        "2);if(csw2.position==='fixed'||csw2.position==='absolute'){var rw2=w2.getBoundingClientRect();if(rw2.width>=wi",
+        "ndow.innerWidth*0.6&&rw2.height>=window.innerHeight*0.35){w2.style.display='none';hid2=true;}else if(rw2.width",
+        ">=window.innerWidth*0.4&&rw2.bottom>=window.innerHeight-2&&rw2.top>=window.innerHeight*0.5&&rw2.height>=60){w2",
+        ".style.display='none';hid2=true;}break;}w2=w2.parentElement;}if(!hid2){kill(im);collapse(q);}continue;}if(s&&i",
+        "sOpaqueImg(s)){if(im.__museLb)continue;if(recentTap()&&window.__museTapImg){im.__museLb=1;continue;}var cs2=ge",
+        "tComputedStyle(im);if(cs2.position==='fixed'||cs2.position==='absolute'){var r2=im.getBoundingClientRect();if(",
+        "r2.width>=window.innerWidth*0.4||r2.height>=window.innerHeight*0.5){var w=im.parentElement,hid=false;while(w&&",
+        "w!==document.body){var csw=getComputedStyle(w);if(csw.position==='fixed'||csw.position==='absolute'){var rw=w.",
+        "getBoundingClientRect();if(rw.width>=window.innerWidth*0.4||rw.height>=window.innerHeight*0.5){w.style.display",
+        // 1.8.23（Liu 2026-12-03）：xhamster 按手机版实际行为处理——手机版 sweep 到这里就因守卫函数嵌套而中断，后面的覆盖层/底部广告大循环等都不跑；电视这里只对 xhamster 直接返回，其他站保持 1.8.19。
+        "='none';hid=true;}break;}w=w.parentElement;}if(!hid)kill(im);}}}}if((location.hostname||'').indexOf('xhamster')>=0)return;var dvs=document.querySelectorAll('div');for(",
+        "var k=0;k<dvs.length;k++){var d=dvs[k];if(!d.isConnected)continue;if(inAgeGate(d))continue;if(inSameHostLink(d",
+        "))continue;if(isContent(d))continue;if(d.querySelector&&d.querySelector('video'))continue;if(__museInPlayer(d)||__musePlayerMenu(d))continue;if(isClickTrap(d)){k",
+        "ill(d);continue;}if(isChallenge(d))continue;if(isModal(d)||isOpaqueModal(d)||isBigOverlay(d))d.style.display='",
+        "none';}var all=document.querySelectorAll('div,section,aside,ins,iframe');for(var m=0;m<all.length;m++){var el=",
+        "all[m];if(!el.isConnected)continue;if(inAgeGate(el))continue;if(isChallenge(el))continue;if(inSameHostLink(el)",
+        ")continue;if(isContent(el))continue;if(el.querySelector&&el.querySelector('video'))continue;if(__musePlayerMenu(el))continue;var hr=null;if(isA",
+        "dIframe(el))hr='isAdIframe';else if(isFixedBottomIframe(el))hr='isFixedBottomIframe';else if(isBottomBar(el))h",
+        "r='isBottomBar';else if(isBottomAd(el))hr='isBottomAd';else if(isBottomFlowAd(el))hr='isBottomFlowAd';else if(",
+        "isFloatAd(el))hr='isFloatAd';else if(isAdLinkGrid(el))hr='isAdLinkGrid';else if(isFixedBottomAd(el))hr='isFixe",
+        "dBottomAd';else if(isGenericBottomBanner(el))hr='isGenericBottomBanner';else if(isFixedBottomImageCardRow(el))hr='isFixedBottomImageCardRow';else if(isFixedBottomImageAd(el))hr='i",
+        "sFixedBottomImageAd';else if(isGenericMidBanner(el))hr='isGenericMidBanner';else if(isFixedTopBanner(el))hr='i",
+        "sFixedTopBanner';else if(isBottomPornAd(el))hr='isBottomPornAd';if(hr){noteHide(hr,el);el.style.display='none'",
+        ";}}var bare=document.querySelectorAll('img,video');for(var bm=0;bm<bare.length;bm++){var be=bare[bm];if(!be.is",
+        "Connected)continue;if(isFixedBottomBareMedia(be)){noteHide('isFixedBottomBareMedia',be);be.style.display='none",
+        "';}}hideSpriteBarGroup();var links=document.querySelectorAll('a[href]');for(var q=0;q<links.length;q++){var lk",
+        "=",
+        "links[q];if(!lk.isCon",
+        "nected)continue;if(inAgeGate(lk))continue;if(isAdImageLink(lk)||isBottomPornAd(lk)){lk.style.display='none';co",
+        "ntinue;}if(foreign(lk.href)||isAdUrl(lk.href)){var fbr=fixedBottomAdRoot(lk);if(fbr){noteHide('isFixedBottomAd",
+        "',fbr);fbr.style.display='none';}}}var cbs=document.querySelectorAll('[class*=\"close\"],[id*=\"close\"]');for(var",
+        " n=0;n<cbs.length;n++){var cb=cbs[n];if(!isAdClose((cb.className&&cb.className.baseVal!==undefined?cb.classNam",
+        "e.baseVal:cb.className||'')+' '+(cb.id||'')))continue;var slot=cb.closest('div,section,aside,ins');if(slot&&sl",
+        "ot!==document.body&&!slot.querySelector('video'))slot.style.display='none';}hideMixedForeignCards();hideNoidDi",
+        "v();hideHeadingPromoLinks();}function isNavMenu(el){if(!el||!el.querySelectorAll)return false;if(el.tagName===",
+        "'NAV')return true;if(el.closest){try{var nv=el.closest('nav,[role=\"navigation\"]');if(nv)return true;}catch(e){",
+        "}}var as=el.querySelectorAll('a[href]');if(as.length<3)return false;var same=0;for(var i=0;i<as.length;i++){if",
+        "(!foreign(as[i].href))same++;}return same>=3&&same/as.length>0.6;}\nfunction isModal(el){if(!el||el===document.",
+        "body)return false;if(isAgeGate(el))return false;if(isChallenge(el))return false;if(isNavMenu(el))return false;",
+        "if(el.querySelector('video,iframe'))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.posi",
+        "tion!=='absolute')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.6||r.height<win",
+        "dow.innerHeight*0.35)return false;var as=el.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){if(isAdUr",
+        "l(as[i].href))return true;}var ims=el.querySelectorAll('img');for(var j=0;j<ims.length;j++){var s=ims[j].curre",
+        "ntSrc||ims[j].src||'';if(s&&isAdUrl(s))return true;}return false;}function __museO_isBottomBar(el){if(!el||el===docume",
+        "nt.body)return false;if(el.querySelector('.dplayer'))return false;var cs=getComputedStyle(el);if(cs.position!=",
+        "='fixed'&&cs.position!=='sticky'&&cs.position!=='absolute')return false;var r=el.getBoundingClientRect();if(r.",
+        "width<window.innerWidth*0.4)return false;if(r.bottom<window.innerHeight-2)return false;if(r.top<window.innerHe",
+        "ight*0.5)return false;var as=el.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){if(isAdUrl(as[i].href",
+        "))return true;}var ims=el.querySelectorAll('img');for(var j=0;j<ims.length;j++){var s=ims[j].currentSrc||ims[j",
+        "].src||'';if(s&&isAdUrl(s))return true;}var frs=el.querySelectorAll('iframe');for(var k=0;k<frs.length;k++){va",
+        "r f=frs[k].src||'';if(f&&isAdUrl(f))return true;}if(el.tagName==='IFRAME'){var s2=el.src||'';if(s2&&isAdUrl(s2",
+        "))return true;}return false;}function __museBaOrig(el){if(!el||el===document.body)return false;if(isAgeGate(el))",
+        "return false;if(el.querySelector('.dplayer'))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'",
+        "&&cs.position!=='sticky'&&cs.position!=='absolute')return false;var r=el.getBoundingClientRect();if(r.width<wi",
+        "ndow.innerWidth*0.4)return false;if(r.bottom<window.innerHeight-2)return false;if(r.top<window.innerHeight*0.5",
+        ")return false;if(r.height<60&&r.height<window.innerHeight*0.08)return false;if(el.tagName==='IFRAME')return tr",
+        "ue;var im=el.querySelector('img');var vd=el.querySelector('video');var bg=cs.backgroundImage||'';var bgF=false",
+        ";if(bg.indexOf('url(')>=0){var bm=bg.match(/url\\(['\"]?([^'\")]+)['\"]?\\)/);if(bm&&bm[1]&&isAdUrl(bm[1]))bgF=true",
+        ";}var fl=false;var fas=el.querySelectorAll('a[href]');for(var fi=0;fi<fas.length;fi++){if(isAdUrl(fas[fi].href",
+        ")){fl=true;break;}}if(!im&&!vd&&!bgF&&!fl)return false;if(cs.position==='absolute'){var fa=false;var abs=el.qu",
+        "erySelectorAll('a[href]');for(var ai=0;ai<abs.length;ai++){if(isAdUrl(abs[ai].href)){fa=true;break;}}var fsrc=",
+        "'';if(im)fsrc=im.currentSrc||im.src||'';if(!vd&&!fa&&!(fsrc&&isAdUrl(fsrc)))return false;}return true;}functio",
+        "n pruneExtraVideos(){var players=document.querySelectorAll('div.dplayer');for(var i=0;i<players.length;i++){va",
+        "r d=players[i];if(!d.isConnected)continue;var vs=d.querySelectorAll('video');if(vs.length<2)continue;var keep=",
+        "null;for(var k=0;k<vs.length;k++){if(!vs[k].classList.contains('ads_video')){keep=vs[k];break;}}if(!keep)keep=",
+        "vs[0];for(var j=0;j<vs.length;j++){var av=vs[j];if(av===keep)continue;var wp=av.parentElement;if(av.parentNode",
+        ")av.parentNode.removeChild(av);if(wp&&wp!==d&&wp.children.length===0&&wp.parentNode)wp.parentNode.removeChild(",
+        "wp);}}}function isBottomFlowAd(el){if(!el||el===document.body)return false;if(isAgeGate(el))return false;if(el",
+        ".querySelector('video,iframe'))return false;var cs=getComputedStyle(el);if(cs.position==='fixed'||cs.position=",
+        "=='sticky')return false;var r=el.getBoundingClientRect();if(r.width>=window.innerWidth*0.9&&r.height>=window.i",
+        "nnerHeight*0.9)return false;var _ims0=el.querySelectorAll('img');if(_ims0.length>=10)return false;var _cx=wind",
+        "ow.innerWidth/2,_cy=window.innerHeight/2;if(r.left<=_cx&&_cx<=r.right&&r.top<=_cy&&_cy<=r.bottom)return false;",
+        "var docBot=r.top+(window.scrollY||0)+r.height;var dh=document.documentElement.scrollHeight||0;if(docBot<dh-400",
+        ")return false;if(r.width<window.innerWidth*0.5||r.height<80)return false;var cn=((el.className&&el.className.b",
+        "aseVal!==undefined)?el.className.baseVal:(el.className||''))+' '+(el.id||'');if(/footer|copyright/i.test(cn))r",
+        "eturn false;var ims=el.querySelectorAll('img');for(var i=0;i<ims.length;i++){var s=ims[i].currentSrc||ims[i].s",
+        "rc||'';if(isOpaqueImg(s))return true;}var as=el.querySelectorAll('a[href]');for(var j=0;j<as.length;j++){var a",
+        "=as[j];if(isAdUrl(a.href)&&a.querySelector('img'))return true;}for(var j2=0;j2<as.length;j2++){var a2=as[j2];i",
+        "f(foreign(a2.href)){var im2=a2.querySelector('img');if(im2)return true;}}var fbg=cs.backgroundImage||'';if(fbg",
+        ".indexOf('url(')>=0){var fbm=fbg.match(/url\\(['\"]?([^'\")]+)['\"]?\\)/);if(fbm&&fbm[1]&&isAdUrl(fbm[1]))return tr",
+        "ue;}return false;}function __museO_isBottomPornAd(el){if(!el||el===document.body)return false;if(inAgeGate(el))return ",
+        "false;if(isContent(el))return false;var cs=getComputedStyle(el);var r=el.getBoundingClientRect();var isFixed=c",
+        "s.position==='fixed'||cs.position==='sticky'||cs.position==='absolute';if(isFixed){if(r.bottom<window.innerHei",
+        "ght-2)return false;if(r.top<window.innerHeight*0.5)return false;}else{if(r.top<window.innerHeight*0.7)return f",
+        "alse;}if(r.width<window.innerWidth*0.4)return false;if(r.height<40||r.height>300)return false;var t=(el.innerT",
+        "ext||'');if(!/(约炮|兼职上门|国产自拍|性感少妇|裸聊)/.test(t))return false;if(el.querySelector('img,video'))return true;var bg",
+        "=cs.backgroundImage||'';if(bg.indexOf('url(')>=0)return true;var kids=el.querySelectorAll('*');for(var k=0;k<k",
+        "ids.length;k++){var kb=getComputedStyle(kids[k]).backgroundImage||'';if(kb.indexOf('url(')>=0)return true;}ret",
+        "urn false;}\nfunction isAdImageLink(el){if(!el||el.tagName!=='A')return false;if(inAgeGate(el))return false;if(",
+        "isContent(el))return false;var href=el.getAttribute('href')||'';if(!href)return false;if(!foreign(href)&&!isAd",
+        "Url(href))return false;var txt=(el.innerText||'').trim();if(txt.length>8)return false;var cs=getComputedStyle(",
+        "el);var bg=cs.backgroundImage||'';if(bg.indexOf('url(')>=0)return true;var im=el.querySelector('img');if(im){v",
+        "ar ir=im.getBoundingClientRect();if(ir.width>=100&&ir.height>=60)return true;var src=im.currentSrc||im.src||''",
+        ";if(src&&(foreign(src)||isAdUrl(src)))return true;}return false;}\nfunction isAdIframe(el){if(!el||el.tagName!=",
+        "='IFRAME')return false;if(isAgeGate(el))return false;if(inAgeGate(el))return false;var src=el.src||el.getAttri",
+        "bute('src')||'';if(!src)return false;var h='';try{h=new URL(src,location.href).hostname.toLowerCase();}catch(e",
+        "){}if(h.indexOf('cloudflare')>=0||h.indexOf('hcaptcha')>=0||h.indexOf('recaptcha')>=0)return false;var r=el.ge",
+        "tBoundingClientRect();if(r.width<100||r.height<40)return false;var ar=r.width/Math.max(1,r.height);if(r.width>",
+        "=300&&r.height>=150&&ar>1.5&&ar<1.9)return false;if(el.hasAttribute&&el.hasAttribute('allowfullscreen')&&r.wid",
+        "th>=300&&r.height>=150)return false;if(isAdUrl(src))return true;if(ar>=3)return true;if(!foreign(src)&&!isAdUr",
+        "l(src))return false;if(ar>=1.0&&ar<=1.4&&r.width>=250&&r.height>=200)return true;return false;}function __museO_isFixe",
+        "dBottomIframe(el){if(!el||el.tagName!=='IFRAME')return false;if(isAgeGate(el))return false;if(isContent(el))re",
+        "turn false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.position!=='stic",
+        "ky')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r.bottom<wi",
+        "ndow.innerHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;if(r.height<60||r.height>250)retu",
+        "rn false;var ar=r.width/Math.max(1,r.height);if(r.width>=300&&r.height>=150&&ar>1.5&&ar<1.9)return false;if(el",
+        ".hasAttribute&&el.hasAttribute('allowfullscreen')&&r.width>=300&&r.height>=150)return false;var src=el.src||el",
+        ".getAttribute('src')||'';var h='';try{h=new URL(src,location.href).hostname.toLowerCase();}catch(e){}if(h.inde",
+        "xOf('cloudflare')>=0||h.indexOf('hcaptcha')>=0||h.indexOf('recaptcha')>=0)return false;if(src&&(foreign(src)||",
+        "isAdUrl(src)))return true;if(!src)return true;if(ar>=3)return true;return false;}\nfunction fixedBottomAdRoot(e",
+        "l){if(!el)return null;if(isAgeGate(el))return null;if(inAgeGate(el))return null;var cur=el,depth=0;while(cur&&",
+        "cur!==document.body&&depth<4){if(isFixedBottomAd(cur))return cur;cur=cur.parentElement;depth++;}return null;}\n",
+        "function __museFbaOrig(el){if(!el||el===document.body)return false;if(isAgeGate(el))return false;if(isConten",
+        "t(el))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.position",
+        "!=='sticky')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r.b",
+        "ottom<window.innerHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;if(r.height<60||r.height>",
+        "250)return false;var hasForeign=false;if(el.tagName==='IFRAME'){var fs=el.src||'';if(fs&&(foreign(fs)||isAdUrl",
+        "(fs)))hasForeign=true;}var as=el.querySelectorAll('a[href]');for(var j=0;j<as.length;j++){if(foreign(as[j].hre",
+        "f)){hasForeign=true;break;}}if(!hasForeign){var ims=el.querySelectorAll('img');for(var i=0;i<ims.length;i++){v",
+        "ar s=ims[i].currentSrc||ims[i].src||'';if(s&&(foreign(s)||isAdUrl(s))){hasForeign=true;break;}}}if(!hasForeign",
+        "){var frs=el.querySelectorAll('iframe');for(var k=0;k<frs.length;k++){var f=frs[k].src||'';if(f&&(foreign(f)||",
+        "isAdUrl(f))){hasForeign=true;break;}}}if(!hasForeign){var bg=cs.backgroundImage||'';if(bg.indexOf('url(')>=0){",
+        "var bm=bg.match(/url\\(['\"]?([^'\")]+)['\"]?\\)/);if(bm&&bm[1]&&(foreign(bm[1])||isAdUrl(bm[1])))hasForeign=true;}",
+        "}if(!hasForeign)return false;var hasVisual=false;if(el.tagName==='IFRAME')hasVisual=true;else if(el.querySelec",
+        "tor('img'))hasVisual=true;if(!hasVisual){var bg2=cs.backgroundImage||'';if(bg2.indexOf('url(')>=0)hasVisual=tr",
+        "ue;}if(!hasVisual){var kids=el.querySelectorAll('*');for(var k2=0;k2<kids.length;k2++){var kb=getComputedStyle",
+        "(kids[k2]).backgroundImage||'';if(kb.indexOf('url(')>=0){hasVisual=true;break;}}}if(!hasVisual&&el.querySelect",
+        "or('iframe'))hasVisual=true;if(!hasVisual)return false;return true;}\nfunction __museO_isFixedBottomImageAd(el){if(!el|",
+        "|el===document.body)return false;if(isAgeGate(el))return false;if(isChallenge(el))return false;if(isContent(el",
+        "))return false;if(isNavMenu(el))return false;if(el.querySelector&&el.querySelector('video'))return false;var c",
+        "s=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.position!=='sticky')return false",
+        ";var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r.bottom<window.innerHeight",
+        "-2)return false;if(r.top<window.innerHeight*0.5)return false;if(r.height<60)return false;var has",
+        "Visual=false;if(el.tagName==='IMG'||el.tagName==='IFRAME')hasVisual=true;else if(el.querySelector&&el.querySel",
+        "ector('img,iframe'))hasVisual=true;if(!hasVisual){var bg=cs.backgroundImage||'';if(bg.indexOf('url(')>=0)hasVi",
+        "sual=true;}if(!hasVisual){var kids=el.querySelectorAll('*');for(var k=0;k<kids.length;k++){var kb=getComputedS",
+        "tyle(kids[k]).backgroundImage||'';if(kb.indexOf('url(')>=0){hasVisual=true;break;}}}if(!hasVisual)return false",
+        ";return true;}\nfunction __museFbmOrig(el){if(!el||el===document.body)return false;if(el.tagName!=='IM",
+        "G'&&el.tagName!=='VIDEO')return false;if(isAgeGate(el))return false;if(isChallenge(el))return false;if(isConte",
+        "nt(el))return false;if(isNavMenu(el))return false;if(el.closest){try{if(el.closest('.dplayer'))return false;}c",
+        "atch(e){}}var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.position!=='stick",
+        "y')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r.bottom<win",
+        "dow.innerHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;var s='';try{s=el.currentSrc||el.s",
+        "rc||'';}catch(e){s=el.src||'';}var cross=false;if(s&&(foreign(s)||isAdUrl(s)))cross=true;var click=false;if(el",
+        ".getAttribute){try{if(el.getAttribute('onclick'))click=true;}catch(e2){}}if(!click){try{if(el.onclick)click=tr",
+        "ue;}catch(e3){}}if(!cross&&!click)return false;return true;}\nfunction isImageCard(c){if(!c||c.nodeType!==1)ret",
+        "urn false;if(c.tagName==='IMG')return false;va",
+        "r hasImg=false;var ch=c.children;for(var i=0;i<ch.length;i++){if(ch[i].tagName==='IMG'){hasImg=true;break;}}if",
+        "(!hasImg){var b=getComputedStyle(c).backgroundImage||'';if(b.indexOf('url(')>=0)hasImg=true;}if(!hasImg)return",
+        " false;return txt(c).length<=16;}\nfunction __museO_isFixedBottomImageCardRow(el){if(!el||el===document.body)return fal",
+        "se;if(isAgeGate(el)||inAgeGate(el))return false;if(isChallenge(el))return false;if(isContent(el))return false;",
+        "if(el.tagName==='NAV')return false;if(el.closest){try{if(el.closest('nav,[role=\"navigation\"]'))return false;}c",
+        "atch(e){}}var isClose=function(n){if(!n||n.nodeType!==1)return false;var t=((n.textContent||'')+(n.value||''))",
+        ".replace(/\\s+/g,'');if(t==='\\u00d7'||t==='\\u2715'||t==='\\u2716'||t==='\\u2573'||t==='x'||t==='X'||t==='\\u5173\\u",
+        "95ed')return true;var s=((n.id||'')+' '+((n.className&&n.className.baseVal!==undefined)?n.className.baseVal:(n",
+        ".className||''))+' '+(n.getAttribute?n.getAttribute('aria-label')||'':'')).toLowerCase();if(s.indexOf('close')",
+        ">=0||s.indexOf('dismiss')>=0)return true;return false;};if(el.querySelector&&el.querySelector('video,.dplayer'",
+        "))return false;if(el.querySelector){if(el.querySelector('form,select,textarea'))return false;var bs=el.querySe",
+        "lectorAll('button,input');for(var bi=0;bi<bs.length;bi++){if(bs[bi].tagName==='INPUT'&&(bs[bi].type||'').toLow",
+        "erCase()==='hidden')continue;if(!isClose(bs[bi]))return false;}}var an=el,depth=0,found=false;while(an&&an!==d",
+        "ocument.body&&depth<=2){var cs=getComputedStyle(an);if(cs.position==='fixed'||cs.position==='absolute'||cs.pos",
+        "ition==='sticky'){found=true;break;}an=an.parentElement;depth++;}if(!found)return false;var r=an.getBoundingCl",
+        "ientRect();if(r.width<window.innerWidth*0.02||r.height<window.innerHeight*0.01)return false;if(r.bottom<window",
+        ".innerHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;var as=el.querySelectorAll('a[href]')",
+        ";for(var i=0;i<as.length;i++){var h=as[i].getAttribute('href')||'';if(isPlaceholderHref(h))continue;if(!foreig",
+        "n(as[i].href))return false;}var cards=0;var kids=el.children;for(var k=0;k<kids.length;k++){if(kids[k].tagName",
+        "==='BUTTON'||kids[k].tagName==='INPUT')continue;if(isClose(kids[k]))continue;if(isImageCard(kids[k])){cards++;",
+        "continue;}var gcs=kids[k].children;for(var g=0;g<gcs.length;g++){if(gcs[g].tagName==='BUTTON'||gcs[g].tagName=",
+        "=='INPUT')continue;if(isClose(gcs[g]))continue;if(isImageCard(gcs[g]))cards++;}}if(cards<2)return false;return",
+        " true;}\nfunction hideSpriteBarGroup(){var hidden=0;var isSpriteLike=function(el){if(!el||el.nodeType!==1||el==",
+        "=document.body)return false;var tag=el.tagName;if(tag==='IMG'||tag==='VIDEO'||tag==='BUTTON'||tag==='INPUT'||t",
+        "ag==='FORM'||tag==='SELECT'||tag==='TEXTAREA'||tag==='A'||tag==='IFRAME'||tag==='SCRIPT'||tag==='STYLE'||tag==",
+        "='NAV')return false;try{if(isContent(el))return false;if(isAgeGate(el)||inAgeGate(el))return false;if(isChalle",
+        "nge(el))return false;if(el.closest){var nv=el.closest('nav,[role=\"navigation\"]');if(nv)return false;}}catch(e)",
+        "{return false;}if(txt(el).length>0)return false;if(el.children&&el.children.length>0)return false;if(el.queryS",
+        "elector&&el.querySelector('a[href],img,video,button,input,form,select,textarea,iframe'))return false;var cs;tr",
+        "y{cs=getComputedStyle(el);}catch(e2){return false;}if(!cs)return false;var pos=cs.position;if(pos!=='fixed'&&p",
+        "os!=='absolute'&&pos!=='sticky')return false;if(__museFlowPos(el))return false;var bg=cs.backgroundImage||'';if(bg.indexOf('url(')<0)return fals",
+        "e;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.02||r.height<window.innerHeight*0.01)return ",
+        "false;return true;};var isSeed=function(el){if(!isSpriteLike(el))return false;var r=el.getBoundingClientRect()",
+        ";if(r.bottom<window.innerHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;return true;};var ",
+        "fire=function(el,type){try{el.dispatchEvent(new Event(type));return;}catch(e){}try{var ev=document.createEvent",
+        "('Event');ev.initEvent(type,false,false);el.dispatchEvent(ev);}catch(e2){}};var removeSpriteStyle=function(tag",
+        "){var low=tag.toLowerCase();var styles=document.querySelectorAll('style');for(var s=0;s<styles.length;s++){var",
+        " st=styles[s];var tx=st.textContent||'';if(tx.length>2000)continue;var lx=tx.toLowerCase();if(lx.indexOf(low)<",
+        "0)continue;if(lx.indexOf('background-image')<0)continue;if(lx.indexOf('url(')<0)continue;if(st.parentNode)st.p",
+        "arentNode.removeChild(st);}};try{var body=document.body;if(!body)return 0;var kids=body.children;if(!kids||kid",
+        "s.length===0)return 0;var groups={};var order=[];var i,j,k;for(i=0;i<kids.length;i++){var t=kids[i].tagName;if",
+        "(!groups[t]){groups[t]=[];order.push(t);}groups[t].push(kids[i]);}for(var g=0;g<order.length;g++){var tagG=ord",
+        "er[g];var members=groups[tagG];var likes=[];var seeds=0;var top=1000000000;for(j=0;j<members.length;j++){var m",
+        "=members[j];if(isSpriteLike(m)){likes.push(m);var rr=m.getBoundingClientRect();if(rr.top<top)top=rr.top;if(isS",
+        "eed(m))seeds++;}}if(seeds<4||likes.length<4)continue;var barH=window.innerHeight-top;var closeEl=null;var tol=",
+        "window.innerHeight*0.05;for(k=0;k<kids.length;k++){var c=kids[k];if(c.tagName===tagG)continue;if(groups[c.tagN",
+        "ame].length!==1)continue;var ct=c.tagName;if(ct==='IMG'||ct==='VIDEO'||ct==='BUTTON'||ct==='INPUT'||ct==='FORM",
+        "'||ct==='SELECT'||ct==='TEXTAREA'||ct==='A'||ct==='IFRAME'||ct==='SCRIPT'||ct==='STYLE'||ct==='NAV')continue;i",
+        "f(txt(c).length>0)continue;if(c.children&&c.children.length>0)continue;if(c.querySelector&&c.querySelector('a[",
+        "href],img,video,button,input,form,select,textarea,iframe'))continue;var bad=false;try{if(isContent(c)||isAgeGa",
+        "te(c)||inAgeGate(c)||isChallenge(c))bad=true;}catch(e3){bad=true;}if(bad)continue;var cs2;try{cs2=getComputedS",
+        "tyle(c);}catch(e4){continue;}if(!cs2)continue;var pos2=cs2.position;if(pos2!=='fixed'&&pos2!=='absolute'&&pos2",
+        "!=='sticky')continue;var bg2=cs2.backgroundImage||'';if(bg2.indexOf('url(')<0)continue;var r2=c.getBoundingCli",
+        "entRect();if(r2.width<=0||r2.height<=0)continue;if(r2.bottom>=window.innerHeight-2)continue;if(r2.bottom<top-t",
+        "ol||r2.bottom>top+tol)continue;closeEl=c;break;}if(closeEl){fire(closeEl,'touchstart');if(closeEl.isConnected)",
+        "fire(closeEl,'click');}for(j=0;j<likes.length;j++){likes[j].style.display='none';hidden++;}if(likes.length>0)n",
+        "oteHide('hideSpriteBarGroup',likes[0]);removeSpriteStyle(tagG);var pb=body.style.paddingBottom||'';if(pb){var ",
+        "n=parseInt(pb,10);if(!isNaN(n)&&Math.abs(n-barH)<=2)body.style.paddingBottom='';}}}catch(e){}return hidden;}\nf",
+        "unction __museO_isGenericBottomBanner(el){if(!el||el===document.body)return false;if(isAgeGate(el))ret",
+        "urn false;if(isChallenge(el))return false;if(isContent(el))return false;if(isNavMenu(el))return false;if(el.qu",
+        "erySelector&&el.querySelector('video'))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.p",
+        "osition!=='absolute'&&cs.position!=='sticky')return false;var r=el.getBoundingClientRect();if(r.width<window.i",
+        "nnerWidth*0.4)return false;if(r.bottom<window.innerHeight-60)return false;if(r.top<window.innerHeight*0.5)retu",
+        "rn false;if(r.height<60||r.height>250)return false;var hasForeign=false;if(el.tagName==='IFRAME'){var fs=el.sr",
+        "c||'';if(fs&&foreign(fs))hasForeign=true;}var as=el.querySelectorAll('a[href]');for(var j=0;j<as.length;j++){i",
+        "f(foreign(as[j].href)){hasForeign=true;break;}}if(!hasForeign){var ims=el.querySelectorAll('img');for(var i=0;",
+        "i<ims.length;i++){var s=ims[i].currentSrc||ims[i].src||'';if(s&&foreign(s)){hasForeign=true;break;}}}if(!hasFo",
+        "reign){var frs=el.querySelectorAll('iframe');for(var k=0;k<frs.length;k++){var f=frs[k].src||'';if(f&&foreign(",
+        "f)){hasForeign=true;break;}}}if(!hasForeign)return false;var hasVisual=false;if(el.tagName==='IFRAME')hasVisua",
+        "l=true;else if(el.querySelector('img'))hasVisual=true;if(!hasVisual){var bg2=cs.backgroundImage||'';if(bg2.ind",
+        "exOf('url(')>=0)hasVisual=true;}if(!hasVisual){var kids=el.querySelectorAll('*');for(var k2=0;k2<kids.length;k",
+        "2++){var kb=getComputedStyle(kids[k2]).backgroundImage||'';if(kb.indexOf('url(')>=0){hasVisual=true;break;}}}i",
+        "f(!hasVisual&&el.querySelector(\'iframe\'))hasVisual=true;if(!hasVisual)return false;return true;}\n",
+        "var __museSameHostStats=null;function sameHostLinkStats(){if(__museSameHostStats)return __museSameHostStats;va",
+        "r as=document.querySelectorAll('a[href]');var same=0,total=0;for(var i=0;i<as.length;i++){var h=as[i].getAttri",
+        "bute('href')||'';if(isPlaceholderHref(h))continue;total++;if(!foreign(as[i].href))same++;}__museSameHostStats=",
+        "{same:same,total:total};return __museSameHostStats;}\n",
+        "function isGe",
+        "nericMidBanner(el){if(!el||el===document.body)return false;",
+        "var __st=sameHostLinkStats();if(__st.same<2||__st.same*10<__st.total)return false;",
+        "if(isAgeGate(el))return false;if(isChallenge(el))re",
+        "turn false;if(isContent(el))return false;if(isNavMenu(el))return false;if(el.querySelector&&el.querySelector(\'",
+        "video\'))return false;if(el.querySelector&&el.querySelector(\'iframe\'))return false;var cs=getComputedStyle(el);",
+        "if(cs.position===\'fixed\'||cs.position===\'sticky\')return false;var r=el.getBoundingClientRect();if(r.width<wind",
+        "ow.innerWidth*0.02||r.height<window.innerHeight*0.01)return false;var pe=el.parentElement;if(!pe)return false;",
+        "var pr=pe.getBoundingClientRect();if(r.width<pr.width*0.8)return false;var gp=pe.parentElement;if(gp){var gr=g",
+        "p.getBoundingClientRect();if(pr.width<gr.width*0.5)return false;}var hasForeign=false;var as=el.querySelectorA",
+        "ll(\'a[href]\');for(var j=0;j<as.length;j++){var h=as[j].getAttribute(\'href\')||\'\';if(isPlaceholderHref(h))contin",
+        "ue;if(foreign(as[j].href))hasForeign=true;else return false;}if(!hasForeign)return false;var hasVisual=false;i",
+        "f(el.querySelector(\'img\'))hasVisual=true;if(!hasVisual){var bg=cs.backgroundImage||\'\';if(bg.indexOf(\'url(\')>=0",
+        ")hasVisual=true;}if(!hasVisual){var kids=el.querySelectorAll(\'*\');for(var k2=0;k2<kids.length;k2++){var kb=get",
+        "ComputedStyle(kids[k2]).backgroundImage||\'\';if(kb.indexOf(\'url(\')>=0){hasVisual=true;break;}}}if(!hasVisual)re",
+        "turn false;return true;}\nfunction isFixedTopBanner(el){if(!el||el===document.body)return false;i",
+        "f(isAgeGate(el))return false;if(isChallenge(el))return false;if(isContent(el))return false;if(isNavMenu(el))re",
+        "turn false;if(el.querySelector&&el.querySelector('video'))return false;var cs=getComputedStyle(el);if(cs.posit",
+        "ion!=='fixed')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r",
+        ".bottom>=window.innerHeight-60)return false;if(r.height<60||r.height>250)return false;var hasForeign=false;var",
+        " as=el.querySelectorAll('a[href]');for(var j=0;j<as.length;j++){if(foreign(as[j].href)){hasForeign=true;break;",
+        "}}if(!hasForeign){var ims=el.querySelectorAll('img');for(var i=0;i<ims.length;i++){var s=ims[i].currentSrc||im",
+        "s[i].src||'';if(s&&foreign(s)){hasForeign=true;break;}}}if(!hasForeign)return false;var hasVisual=false;if(el.",
+        "querySelector('img'))hasVisual=true;if(!hasVisual){var bg=cs.backgroundImage||'';if(bg.indexOf('url(')>=0)hasV",
+        "isual=true;}if(!hasVisual){var kids=el.querySelectorAll('*');for(var k2=0;k2<kids.length;k2++){var kb=getCompu",
+        "tedStyle(kids[k2]).backgroundImage||'';if(kb.indexOf('url(')>=0){hasVisual=true;break;}}}if(!hasVisual&&el.que",
+        "rySelector('iframe'))hasVisual=true;if(!hasVisual)return false;return true;}\nfunction isAdLinkGrid(el){if(!el|",
+        "|el===document.body)return false;if(isAgeGate(el))return false;if(isContent(el))return false;if(el.querySelect",
+        "or('video,iframe'))return false;if(el.querySelector('p'))return false;var as=el.querySelectorAll('a[href]');if",
+        "(as.length<8)return false;var total=0,foreignCount=0,shortText=0;for(var i=0;i<as.length;i++){var a=as[i];var ",
+        "href=a.getAttribute('href')||'';if(!href)continue;total++;if(foreign(href))foreignCount++;var t=txt(a);if(t.le",
+        "ngth>0&&t.length<=6)shortText++;}if(total<8)return false;if(foreignCount<total*0.7)return false;if(shortText<t",
+        "otal*0.7)return false;return true;}\nfunction isBannerAd(a){if(!a||a===document.body)return false;if(inAgeGate(",
+        "a))return false;if(isContent(a))return false;var href=a.getAttribute('href')||'';if(!href)return false;if(!for",
+        "eign(href))return false;var im=a.querySelector('img');if(!im)return false;if(txt(a).length>8)return false;var ",
+        "r=im.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r.height<20)return false;return ",
+        "true;}\nfunction __museO_isFloatAd(el){if(!el||el===document.body)return false;if(isAgeGate(el))return false;if(el.quer",
+        "ySelector('.dplayer'))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolu",
+        "te')return false;var r=el.getBoundingClientRect();if(r.width>=window.innerWidth*0.6)return false;if(r.height>=",
+        "window.innerHeight*0.4)return false;if(r.width<20||r.height<20)return false;if(r.bottom<window.innerHeight-120",
+        ")return false;if(r.top<window.innerHeight*0.4)return false;var hasClose=false;var cbs=el.querySelectorAll('[cl",
+        "ass*=\"close\"],[id*=\"close\"]');if(cbs.length>0)hasClose=true;if(!hasClose){var t0=txt(el);if(t0.indexOf('\\u00d7",
+        "')>=0||t0.indexOf('\\u2715')>=0||t0.indexOf('\\u2573')>=0)hasClose=true;}if(!hasClose)return false;var hasCarous",
+        "el=false;var t=txt(el);if(/\\d+\\s*\\/\\s*\\d+/.test(t))hasCarousel=true;if(!hasCarousel){var pg=el.querySelectorAl",
+        "l('[class*=\"pagination\"],[class*=\"swiper-pagination\"],[class*=\"dot\"],[class*=\"dots\"],[class*=\"indicator\"]');if",
+        "(pg.length>0)hasCarousel=true;}var hasForeign=false;var as=el.querySelectorAll('a[href]');for(var i=0;i<as.len",
+        "gth;i++){var h=as[i].href||'';if(h&&(foreign(h)||isAdUrl(h))){hasForeign=true;break;}}if(!hasForeign){var ims=",
+        "el.querySelectorAll('img');for(var j=0;j<ims.length;j++){var s2=ims[j].currentSrc||ims[j].src||'';if(s2&&(fore",
+        "ign(s2)||isAdUrl(s2))){hasForeign=true;break;}}}if(!hasForeign&&el.tagName==='A'){var h0=el.href||'';if(h0&&(f",
+        "oreign(h0)||isAdUrl(h0)))hasForeign=true;}if(hasForeign||hasCarousel)return true;return false;}function isAdCl",
+        "ose(cls){var t=(' '+cls+' ').toLowerCase().split(/[\\s_-]+/);var a=false,c=false;for(var i=0;i<t.length;i++){if",
+        "(t[i]==='ad'||t[i]==='ads')a=true;if(t[i].indexOf('close')>=0)c=true;}return a&&c;}window.__museLastTap=0;wind",
+        "ow.__museTapImg=false;document.addEventListener('click',function(e){window.__museLastTap=Date.now();var t=e?e.",
+        "target:null;var ti=false;if(t&&t.closest){if(t.closest('img'))ti=true;else{var a=t.closest('a');if(a&&a.queryS",
+        "elector('img'))ti=true;}}window.__museTapImg=ti;},true);function recentTap(){return (Date.now()-(window.__muse",
+        "LastTap||0))<1500;}function isClickTrap(el){if(!el||el===document.body)return false;if(el.querySelector('video",
+        ",iframe,img'))return false;if(txt(el).length>0)return false;var cs=getComputedStyle(el);if(cs.position!=='fixe",
+        "d')return false;var op=parseFloat(cs.opacity);if(!(op<0.05))return false;var r=el.getBoundingClientRect();if(r",
+        ".width<window.innerWidth*0.02&&r.height<window.innerHeight*0.02)return false;return true;}function isOpaqueMod",
+        "al(el){if(!el||el===document.body)return false;if(el.__museLb)return false;if(isAgeGate(el))return false;if(is",
+        "Challenge(el))return false;if(isNavMenu(el))return false;if(el.querySelector('video,iframe'))return false;var ",
+        "cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute')return false;var r=el.getBoundingCl",
+        "ientRect();if(r.width<window.innerWidth*0.4&&r.height<window.innerHeight*0.5)return false;var ims=el.querySele",
+        "ctorAll('img');var hasOpaque=false;for(var i=0;i<ims.length;i++){var s=ims[i].currentSrc||ims[i].src||'';if(is",
+        "OpaqueImg(s)){hasOpaque=true;break;}}if(!hasOpaque)return false;if(recentTap()&&window.__museTapImg){el.__muse",
+        "Lb=1;return false;}return true;}function isBigOverlay(el){if(!el||el===document.body)return false;if(el.__muse",
+        "Lb)return false;if(isAgeGate(el))return false;if(isChallenge(el))return false;if(isNavMenu(el))return false;if",
+        "(el.querySelector('video,iframe'))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.positi",
+        "on!=='absolute')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.8||r.height<windo",
+        "w.innerHeight*0.7)return false;if(!el.querySelector('img'))return false;if(recentTap()&&window.__museTapImg){e",
+        "l.__museLb=1;return false;}return true;}function preRollBox(cd){var n=cd;while(n&&n!==document.body){if(n.quer",
+        "ySelector&&n.querySelector('video'))return n;n=n.parentElement;}return cd.parentElement||cd;}function adOverla",
+        "y(cd,box){if(!box||!cd)return null;var v=box.querySelector('video');if(!v)return null;var cur=cd;while(cur.par",
+        "entElement&&cur.parentElement!==box){cur=cur.parentElement;}if(cur===cd)return null;if(cur.contains&&cur.conta",
+        "ins(v))return null;return cur;}function clickNeutral(el){if(!el)return;var oo=window.open;try{window.open=func",
+        "tion(){return null;};el.click();}catch(e){}try{window.open=oo;}catch(e){}}function killPreRollOne(cd){if(!cd||",
+        "!cd.isConnected)return;var box=preRollBox(cd);if(!box)return;var ov=adOverlay(cd,box);var scope=ov||box;var im",
+        "g=scope.querySelector('.dplayer-pre-img');if(!img){var ims=scope.querySelectorAll('img'),best=null,ba=0;for(va",
+        "r i=0;i<ims.length;i++){var r=ims[i].getBoundingClientRect(),a=r.width*r.height;if(a>ba){ba=a;best=ims[i];}}im",
+        "g=best;}if(img)clickNeutral(img);var cd2=cd,box2=box,ov2=ov,img2=img;setTimeout(function(){if(!cd2.isConnected",
+        ")return;if(ov2&&ov2.parentNode){ov2.parentNode.removeChild(ov2);}else{var ns=box2.querySelectorAll('.dplayer-p",
+        "re-bg,.dplayer-pre-img,.dplayer-pre-countdown');for(var k=0;k<ns.length;k++){if(ns[k].parentNode)ns[k].parentN",
+        "ode.removeChild(ns[k]);}var vs=box2.querySelectorAll('video');for(var vi=1;vi<vs.length;vi++){var av=vs[vi];va",
+        "r wp=av.parentElement;if(av.parentNode)av.parentNode.removeChild(av);if(wp&&wp!==box2&&wp.children.length===0&",
+        "&wp.parentNode)wp.parentNode.removeChild(wp);}if(img2&&img2.parentNode){var ip=img2.parentElement;img2.parentN",
+        "ode.removeChild(img2);if(ip&&ip!==box2&&ip.children.length===0&&ip.parentNode)ip.parentNode.removeChild(ip);}i",
+        "f(cd2.parentNode)cd2.parentNode.removeChild(cd2);}box2.classList.remove('dplayer-pre-playing');box2.classList.",
+        "remove('dplayer-pre-clickable');var v=box2.querySelector('video');if(v){try{v.play();}catch(e){}}},200);}function killPreRoll(){try{__museAdStructInit();}catch(e){}var cds=",
+        "document.querySelectorAll('.dplayer-pre-countdown');for(var i=0;i<cds.length;i++){ki",
+        "llPreRollOne(cds[i]);}var els=document.querySelectorAll((location.hostname||'').indexOf('xhamster')>=0?'div,span,button,a':'div,span,button');for(var j=0;j<els.length;j++){var e",
+        "l2=els[j];if(!el2.isConnected)continue;if(el2.querySelector('video,iframe'))continue;var t=txt(el2);if(t.lengt",
+        "h>16)continue;if(/^(广告)?(\\d{1,2}:\\d{2}|\\d+s?|\\d+秒)后(自动)?(关闭|关)$/.test(t)){killPreRollOne(el2);}else if(__museSkipRe().test(t)){/*2026-11-29 C/D：跳过按钮多语言（简繁日英韩，可带倒计时数字）；倒计时未完不点、完了再点；贴片视频静音跳到结尾*/if(/^Skip(in)?([›»>▶⏭→]{1,3}|…|\\.{3})?$/i.test(t.replace(/\\d+(seconds?|secs?|s|秒)?/gi,''))&&!__museSkipBox(el2))continue;try{__museAdVidSkip(el2,'跳过按钮:'+t);}catch(e){}if(__museSkipCd(el2)){__museSkipWatch(el2);continue;}__museSkipClick(el2);}}}function __museSkipRe(){return /^(\\d{1,2}(seconds?|secs?|s|秒)?)?(跳过广告|跳過廣告|広告をスキップ(する)?|Skip(Ads?)?(in)?|광고건너뛰기)(\\d{1,2}(seconds?|secs?|s|秒)?)?([›»>▶⏭→]{1,3}|…|\\.{3})?$/i;}function __museSkipClick(el){var h=el.tagName==='A'?(el.getAttribute('href')||''):'';if(el.tagName!=='A'||h.indexOf('javascript:')===0)clickNeutral(el);}function __museSkipCd(el){var t=txt(el);if(/\\d/.test(t))return true;var p=el.parentElement;if(p){var pt=txt(p);if(pt.length<=20&&__museSkipRe().test(pt)&&/\\d/.test(pt))return true;}try{if(__museSkipSideCd(el))return true;}catch(e){}return false;}/*2026-11-30 贴片1-3批：播放器框内独立倒计时短元素（如「15 sec」）也算倒计时未完*/function __museSkipSideCd(el){var box=__museSkipBox(el);if(!box)return false;var es=box.querySelectorAll('div,span,p,b,i,em,strong,small,label');for(var i=0;i<es.length&&i<400;i++){var e=es[i];if(e===el||el.contains(e)||e.contains(el))continue;if(e.children.length>0)continue;var t=txt(e);if(!t||t.length>14)continue;if(!/^\\d{1,2}(seconds?|secs?|s|秒)$/i.test(t)&&!/^(可在)?\\d{1,2}(秒|s)后?(可)?(跳过|跳過)(广告|廣告)?$/i.test(t))continue;var r=e.getClientRects();if(!r||!r.length)continue;var cs=null;try{cs=getComputedStyle(e);}catch(x){}if(cs&&(cs.visibility==='hidden'||cs.display==='none'))continue;return true;}return false;}function __museSkipWatch(el){if(el.__museSkW)return;el.__museSkW=1;var n=0;var iv=setInterval(function(){n++;if(n>60||!el.isConnected){clearInterval(iv);return;}try{__museAdVidSkip(el,'跳过按钮(倒计时)');}catch(e){}try{if(!__museSkipCd(el)&&__museSkipRe().test(txt(el))){clearInterval(iv);__museSkipClick(el);}}catch(e){}},1000);}function __museSkipBox(el){var a=el.parentElement;for(var d=0;d<8&&a&&a!==document.body;d++){if(a.querySelector('video'))return a;a=a.parentElement;}return null;}function __museDeclStreams(){var out=[];function add(v){if(typeof v==='string'){if(/^https?:\\/\\//i.test(v))out.push(v);}else if(v&&typeof v==='object'&&v.length!==undefined){for(var i=0;i<v.length&&i<20;i++)add(v[i]);}}try{var sd=window.stream_data;if(sd&&typeof sd==='object'){for(var k in sd){if(Object.prototype.hasOwnProperty.call(sd,k))add(sd[k]);}}}catch(e){}try{var fv=window.flashvars;if(fv&&typeof fv==='object'){for(var k2 in fv){if(/^video_(alt_)?url/i.test(k2))add(String(fv[k2]||'').replace(/^function\\/0\\//,''));}}}catch(e){}/*2026-11-30 贴片1-3批：XVideos 播放器 html5player.setVideoHLS/UrlHigh/UrlLow 声明（只正则抽字符串、不执行；按页缓存、script 数变才重算）*/try{if(window.html5player){var ss=document.scripts;if(window.__museXvN!==ss.length){window.__museXvN=ss.length;var xs=[];for(var xi=0;xi<ss.length&&xi<400;xi++){var sx=ss[xi];if(sx.src)continue;var tx=sx.text||'';if(tx.indexOf('html5player.setVideo')<0)continue;var re=/html5player\\.setVideo(HLS|UrlHigh|UrlLow)\\(\\s*['\\x22]([^'\\x22]+)['\\x22]/g;var mm;while((mm=re.exec(tx))&&xs.length<6)xs.push(mm[2]);}window.__museXvD=xs;}var xd=window.__museXvD||[];for(var xj=0;xj<xd.length;xj++)add(xd[xj]);}}catch(e){}/*Eporner：页面同步声明 EP.video.player.vid，正片各档由站方 /xhr/video 下发、均在站方同主域 CDN，故登记本页主机*/try{var ep=window.EP&&window.EP.video&&window.EP.video.player;if(ep&&typeof ep.vid==='string'&&/^[A-Za-z0-9]{6,16}$/.test(ep.vid))add(location.protocol+'//'+location.hostname+'/');}catch(e){}/*xhamster：正片 HLS 主清单以 <link rel=\"preload\" href=\"...m3u8\"> 预加载，直接登记（正片在 *.xhcdn.com，片头广告不在此域）*/try{var xh=document.querySelectorAll('link[rel=\"preload\"][href*=\".m3u8\"]');for(var xi=0;xi<xh.length;xi++)add(xh[xi].href);}catch(e){}return out;}function __museRegDom(h){var p=String(h||'').toLowerCase().split('.');return p.length>=2?p.slice(-2).join('.'):String(h||'').toLowerCase();}function __museIsDecl(s,dec){if(!dec.length)return false;var ns=String(s).split('#')[0].split('?')[0];var hs='';try{hs=new URL(s,location.href).hostname;}catch(e){}for(var i=0;i<dec.length;i++){var d=dec[i];if(String(d).split('#')[0].split('?')[0]===ns)return true;try{if(hs&&__museRegDom(new URL(d).hostname)===__museRegDom(hs))return true;}catch(e){}}return false;}function __museAdVidSkip(el,why){var box=__museSkipBox(el);if(!box)return;var vs=box.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{__museAdOne(vs[i],why);}catch(e){}}}/*2026-11-29 贴片按结构认（不看文字）：页面有站方声明正片地址时，正在播、地址非声明且非同主域的视频=贴片广告→静音跳尾（被拉回则16倍速），换回正片地址恢复声音/倍速/附属元素；跳过按钮按「播放器框内短文字+倒计时数字消失」认；外链CTA与短角标在贴片期间隐藏*/function __museAdStructInit(){if(window.__museAdSI)return;window.__museAdSI=1;var n=0;var iv=setInterval(function(){n++;if(n>170){clearInterval(iv);return;}try{var vs=document.getElementsByTagName('video');for(var i=0;i<vs.length;i++){try{__museAdOne(vs[i],'定时');}catch(e){}}}catch(e){}},700);try{var h=function(ev){var t=ev&&ev.target;if(t&&t.tagName==='VIDEO'){try{__museAdOne(t,'事件:'+ev.type);}catch(e){}}};var ks=['play','playing','loadedmetadata','durationchange','loadstart','emptied'];for(var k=0;k<ks.length;k++)document.addEventListener(ks[k],h,true);document.addEventListener('ended',function(ev){var t=ev&&ev.target;if(t&&t.tagName==='VIDEO'&&t.__museAdSrc){try{__museAdResume(t);}catch(e){}}},true);}catch(e){}}function __museAdIsAd(v,s){if(!s||/^(blob|data|mediasource):/i.test(s))return false;var dec=__museDeclStreams();if(!dec.length)return false;if(__museIsDecl(s,dec))return false;if(v.closest&&v.closest('a[href]'))return false;if(inAgeGate(v))return false;try{if(isChallenge(v.parentElement||v))return false;}catch(e){}return true;}function __museAdOne(v,why){if(!v||v.tagName!=='VIDEO')return;var s='';try{s=v.currentSrc||v.src||'';}catch(e){}var ad=__museAdIsAd(v,s);if(v.__museAdSrc&&v.__museAdSrc!==s){if(!s)return;if(!ad){__museAdRestore(v);return;}v.__museAdSrc='';}if(!ad)return;if(v.paused)return;if(v.__museAdSrc!==s){if(v.__museAdMu===undefined){v.__museAdMu=!!v.muted;v.__museAdRate=v.playbackRate||1;}v.__museAdSrc=s;v.__museAdN=0;try{if(window.museClickGuard&&window.museClickGuard.mark)window.museClickGuard.mark(String(s).slice(0,300),String(location.href||''),String(why).slice(0,60),'preroll');}catch(e){}}try{v.muted=true;}catch(e){}try{__museAdBox(v);}catch(e){}var du=v.duration;if(!(du>0)||!isFinite(du))return;if(v.currentTime<du-0.5){v.__museAdN++;if(v.__museAdN<=2){try{v.currentTime=du;}catch(e){}}else{try{if(v.playbackRate<16)v.playbackRate=16;}catch(e){}}}}function __museAdRestore(v){try{if(v.__museAdMu===false)v.muted=false;}catch(e){}try{var r=v.__museAdRate||1;if(v.playbackRate!==r)v.playbackRate=r;}catch(e){}v.__museAdSrc='';v.__museAdMu=undefined;v.__museAdRate=undefined;var hs=v.__museAdHid||[];for(var i=0;i<hs.length;i++){try{hs[i].style.removeProperty('visibility');}catch(e){}}v.__museAdHid=[];__museAdResume(v);}function __museAdResume(v){var n=0;var iv=setInterval(function(){n++;if(n>12){clearInterval(iv);return;}try{var vs=document.getElementsByTagName('video');var mainPlaying=false;for(var i=0;i<vs.length;i++){var x=vs[i];if(!x.isConnected)continue;var s='';try{s=x.currentSrc||x.src||'';}catch(e){}if(!s||x.__museAdSrc)continue;if(__museAdIsAd(x,s))continue;if(!x.paused){mainPlaying=true;continue;}if(x.readyState>0&&!x.ended&&x.currentTime<2){try{var p=x.play();if(p&&p.catch)p.catch(function(){});}catch(e){}}}if(mainPlaying){clearInterval(iv);}}catch(e){}},500);}function __museVidBox(v){var b=v.parentElement;if(!b)return null;for(var d=0;d<6;d++){var p=b.parentElement;if(!p||p===document.body||p===document.documentElement)break;if(isContent(p))break;b=p;}return b;}function __museAdBox(v){var box=__museVidBox(v);if(!box)return;var scope=[box];var sb=box.nextElementSibling;for(var q=0;q<2&&sb;q++){scope.push(sb);sb=sb.nextElementSibling;}for(var si=0;si<scope.length;si++){var as=scope[si].tagName==='A'?[scope[si]]:scope[si].querySelectorAll('a[href]');for(var i=0;i<as.length;i++){var a=as[i];if(!a.isConnected||a.__museAdCta)continue;if(a.contains(v))continue;if(inAgeGate(a))continue;try{if(isChallenge(a))continue;}catch(e){}var h=a.getAttribute('href')||'';if(isPlaceholderHref(h))continue;if(!foreign(a.href)||(typeof sameBrand==='function'&&sameBrand(a.href)))continue;if(isContent(a))continue;if(txt(a).length>40)continue;a.__museAdCta=1;try{a.style.setProperty('display','none','important');}catch(e){}}}var els=box.querySelectorAll('div,span,button,a,p');for(var j=0;j<els.length;j++){var el=els[j];if(!el.isConnected||el.querySelector('video,iframe,input,select,textarea'))continue;var t=txt(el);if(!t||t.length>24)continue;var leaf=true;for(var c=0;c<el.children.length;c++){if(txt(el.children[c])===t){leaf=false;break;}}if(!leaf)continue;var hasD=/\\d/.test(t);var idc=((el.id||'')+' '+(typeof el.className==='string'?el.className:'')).toLowerCase();if(t.length<=3&&!hasD&&idc.indexOf('skip')<0&&!__museSkipRe().test(t)){var cs=null;try{cs=getComputedStyle(el);}catch(e){}if(cs&&(cs.position==='absolute'||cs.position==='fixed')&&!el.querySelector('button,[role=button],svg')&&el.tagName!=='BUTTON'){if(el.style.visibility!=='hidden'){try{el.style.setProperty('visibility','hidden','important');}catch(e){}(v.__museAdHid=v.__museAdHid||[]).push(el);}continue;}}if(el.__museSkS)continue;if(!/[^\\d\\s:\\/.,()\\-+%]/.test(t))continue;if(hasD){el.__museSkS=1;__museSkipWatchAd(el,v);}else if(idc.indexOf('skip')>=0){el.__museSkS=1;__museSkipClick(el);}}}function __museSkipWatchAd(el,v){var src=v.__museAdSrc;var n=0;var iv=setInterval(function(){n++;if(n>120||!el.isConnected||v.__museAdSrc!==src){clearInterval(iv);return;}var t=txt(el);if(t&&!/\\d/.test(t)&&!v.paused){var sc=false;try{sc=__museSkipSideCd(el);}catch(e){}if(!sc){clearInterval(iv);__museSkipClick(el);}}},500);}",
+        "",
+        "/*push v40 S1*/try{if(window.MutationObserver&&document.documentElement&&!window.__museBKOb){window.__museBKOb=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var ns=ms[i].addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(!n||n.nodeType!==1)continue;var l=n.tagName==='IFRAME'?[n]:(n.getElementsByTagName?n.getElementsByTagName('iframe'):[]);for(var k=0;k<l.length;k++){var f=l[k];if(f.__museBK||!bkSrcBlank(f))continue;try{bkHook(f);bkCheck(f);}catch(e){}}}}});window.__museBKOb.observe(document.documentElement,{childList:true,subtree:true});}}catch(e){}/*push v41 S2*/try{if(window.MutationObserver&&document.documentElement&&!window.__museSSPOb){window.__museSSPOb=new MutationObserver(function(ms){var hit=false,bd=false;for(var i=0;i<ms.length;i++){var ns=ms[i].addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(!n||n.nodeType!==1)continue;var c=String(n.className||'');if(c.indexOf('modal-backdrop')>=0)bd=true;if(c.indexOf('ssp-')>=0||c.indexOf('ad-dialog')>=0||n.id==='tip_modal'||(n.hasAttribute&&(n.hasAttribute('data-ssp-slot-key')||n.hasAttribute('data-ssp-layout-role')))){hit=true;continue;}try{if(n.querySelector&&n.querySelector('.ssp-layout,[data-ssp-slot-key],[data-ssp-layout-role],.ad-dialog,#tip_modal'))hit=true;}catch(e){}}}if(hit){try{killSspSlots();}catch(e){}}if(bd&&window.__museSSPDone){setTimeout(function(){try{sspUnlock();}catch(e){}},600);}});window.__museSSPOb.observe(document.documentElement,{childList:true,subtree:true});}}catch(e){}function killChiguaAds(){try{var r=document.querySelectorAll('.recommend-layer');for(var i=0;i<r.length;i++){kill(r[i]);}}catch(e){}try{var f=document.getElementById('adFloat');if(f)kill(f);}catch(e){}}function __museXhAge(){if((location.hostname||'').indexOf('xhamster')<0)return;try{var els=document.querySelectorAll('button,a,[role=button]');for(var i=0;i<els.length;i++){var el=els[i];if(!el.isConnected)continue;var t=txt(el);if(!t||t.length>40)continue;if(t.indexOf('未满')>=0)continue;if(/年满\\s*18\\s*岁/.test(t)){try{clickNeutral(el);}catch(e){}return;}}var ds=document.querySelectorAll('div,span');for(var j=0;j<ds.length;j++){var d=ds[j];if(!d.isConnected)continue;if(d.children.length>0)continue;var td=txt(d);if(!td||td.length>40)continue;if(td.indexOf('未满')>=0)continue;if(/年满\\s*18\\s*岁/.test(td)){try{clickNeutral(d);}catch(e){}return;}}}catch(e){}}function __museXhAutoPlay(){if((location.hostname||'').indexOf('xhamster')<0)return;try{var dec=__museDeclStreams();if(!dec.length)return;var vs=document.getElementsByTagName('video');for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.isConnected)continue;var s='';try{s=v.currentSrc||v.src||'';}catch(e){}if(!s||!v.paused)continue;if(__museAdIsAd(v,s)){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}}else if(!v.__museAdSrc&&v.readyState>0&&!v.ended&&v.currentTime<2){try{var p2=v.play();if(p2&&p2.catch)p2.catch(function(){});}catch(e){}}}}catch(e){}}function run(){",
+        "__museSameHostStats=null;",
+        "if(document.fullscreenElement)return;try{sweep();}catch(e){}try{killChiguaAds();}catch(e){}try{__museXhAge();}catch(e){}try{__museXhAutoPlay();}catch(e){}}run();setTimeout(run,1200);setTimeout(run,3500);var sweepTimer=setInterval(run,5000);setTimeout(functio",
+        "n(){try{clearInterval(sweepTimer);}catch(e){}},60000);if(document.addEventListener){document.addEventListener",
+        "('fullscreenchange',function(){if(!document.fullscreenElement){var vs=document.querySelectorAll('video');for(v",
+        "ar i=0;i<vs.length;i++){var v=vs[i];if(v.style&&v.style.display==='none')v.style.display='';var p=v.parentElem",
+        "ent;while(p&&p!==document.body){if(p.style&&p.style.display==='none')p.style.display='';p=p.parentElement;}}se",
+        "tTimeout(function(){run();},300);}});}if(window.addEventListener){window.addEventListener('pageshow',function(",
+        "){run();});}if(document.addEventListener){document.addEventListener('visibilitychange',function(){if(!document",
+        ".hidden)run();});}var pending=null;var ob=new MutationObserver(function(){if(pending)return;pending=setTimeout",
+        "(function(){pending=null;run();},100);});if(document.documentElement)ob.observe(document.documentElement,{chil",
+        "dList:true,subtree:true,attributes:true,attributeFilter:['style']});setTimeout(function(){try{ob.disconnect();",
+        "}catch(e){}},300000);var preOb=new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){var ns=muts[",
+        "i].addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(!n||n.nodeType!==1)continue;var cd=null;if(n.classLi",
+        "st&&n.classList.contains('dplayer-pre-countdown'))cd=n;else if(n.querySelector)cd=n.querySelector('.dplayer-pr",
+        "e-countdown');if(cd){killPreRollOne(cd);return;}}}});if(document.documentElement)preOb.observe(document.docume",
+        "ntElement,{childList:true,subtree:true});setTimeout(function(){try{preOb.disconnect();}catch(e){}},600000);/*push v29 R31-2*/var f1Ob=new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){var ns=muts[i].addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(!n||n.nodeType!==1)continue;if(n.hasAttribute&&n.hasAttribute('data-cl-spot')){try{killClSpots();}catch(e){}}var l=n.tagName==='IFRAME'?[n]:(n.querySelectorAll?n.querySelectorAll('iframe'):[]);for(var k=0;k<l.length;k++){try{f1Hook(l[k]);f1Judge(l[k]);}catch(e){}}}}});if(document.documentElement)f1Ob.observe(document.documentElement,{childList:true,subtree:true});setTimeout(function(){try{f1Ob.disconnect();}catch(e){}},600000);})(",
+        ");",
+        // push v49/v33（123av 弹窗修法 2）：全屏透明点击陷阱（固定/绝对定位盖满视口、无文字图片视频表单验证、指向外站或 # 加开窗）→ 移除并盯重插。
+        "(function(){try{if(window.__museTrapOn)return;var __t0=(document.title||'').toLowerCase();if(__t0.indexOf('请稍候')>=0||__t0.indexOf('just a moment')>=0)return;window.__museTrapOn=1;function reg(h){var p=String(h||'').toLowerCase().split('.');return p.length>=2?p.slice(-2).join('.'):String(h||'').toLowerCase();}function foreignHref(h){try{var u=new URL(h,location.href);if(u.protocol!=='http:'&&u.protocol!=='https:')return false;return reg(u.hostname)!==reg(location.hostname);}catch(e){return false;}}function placeholder(h){h=String(h||'').trim().toLowerCase();return h===''||h.charAt(0)==='#'||h.indexOf('javascript:')===0;}function opensWindow(a){if(String(a.getAttribute('target')||'').toLowerCase()==='_blank')return true;if(typeof a.onclick==='function')return true;if(a.getAttribute('onclick'))return true;return false;}function guarded(el){var n=el,d=0;while(n&&n.nodeType===1&&d<8){var c=(typeof n.className==='string')?n.className:((n.className&&n.className.baseVal)||'');var id=((n.id||'')+' '+c).toLowerCase();if(/agedisclaimer|age[-_]?verif|age[-_]?gate|age[-_]?check|over18|under18|age[-_]?confirm|challenge|captcha|turnstile|cf-/.test(id))return true;if(n!==document.body&&n!==document.documentElement&&n.querySelector&&n.querySelector('video,iframe'))return true;n=n.parentElement;d++;}return false;}function blankEl(el){if((el.textContent||'').trim()!=='')return false;if(el.querySelector('img,video,iframe,svg,canvas,picture,object,embed,form,input,button,select,textarea,label'))return false;var cs=getComputedStyle(el);if(cs.backgroundImage&&cs.backgroundImage!=='none')return false;return true;}function coversViewport(el){var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute')return false;if(cs.display==='none'||cs.visibility==='hidden'||cs.pointerEvents==='none')return false;var r=el.getBoundingClientRect();var de=document.documentElement;var W=(de&&de.clientWidth)||window.innerWidth;var H=(de&&de.clientHeight)||window.innerHeight;if(!(W>0&&H>0))return false;return r.left<=1&&r.top<=1&&r.right>=W-1&&r.bottom>=H-1;}function trapWhy(a){if(!a||a.tagName!=='A'||!a.isConnected)return '';if(!coversViewport(a))return '';if(!blankEl(a))return '';if(guarded(a))return '';var h=a.getAttribute('href')||'';if(foreignHref(h))return '全屏透明外站链接';if(placeholder(h)&&opensWindow(a))return '全屏透明开窗链接';return '';}function note(a,why){try{window.__museTrapN=(window.__museTrapN||0)+1;if(window.__museTrapN>20)return;if(window.museClickGuard&&window.museClickGuard.mark)window.museClickGuard.mark(String(a.getAttribute('href')||''),String(location.href||''),why,'trap');}catch(e){}}function zap(a){var why=trapWhy(a);if(!why)return false;var p=a.parentElement;note(a,why);if(a.parentNode)a.parentNode.removeChild(a);try{if(p&&p!==document.body&&p!==document.documentElement&&p.children.length===0&&blankEl(p)&&coversViewport(p)&&!guarded(p))p.parentNode.removeChild(p);}catch(e){}return true;}function sweep(root){try{var l=(root&&root.tagName==='A')?[root]:((root||document).querySelectorAll?(root||document).querySelectorAll('a'):[]);for(var i=0;i<l.length;i++){try{zap(l[i]);}catch(e){}}}catch(e){}}sweep(document);setTimeout(function(){sweep(document);},1000);setTimeout(function(){sweep(document);},3000);if(window.MutationObserver&&document.documentElement){var ob=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='attributes'){if(m.target&&m.target.tagName==='A')sweep(m.target);continue;}var ns=m.addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(n&&n.nodeType===1)sweep(n);}}});ob.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','href','target','class']});setTimeout(function(){try{ob.disconnect();}catch(e){}},600000);}}catch(e){}})();"
+    };
+    // 1080 视口：电视浏览器按固定宽度布局，桌面站导航不再裹成多行（吃瓜/黑料/大赛上框占比大）。
+    // push tv v32：宽度改读设置「浏览器缩放」（1920/1600/1280，1.8.16 起默认 1920），页面提交时现读。
+    // push tv 1.8.17（Liu 2026-12-03 P站首次进浏览器只显示半截、带横向滚动条）：P站手机页自带 initial-scale=1.0，
+    // （推断，未在真机抓到内核日志）首次开浏览器内核慢，页面先按 1.0 定了缩放，之后才注入 width=1920；只改宽度不带 initial-scale 时内核不重置缩放，
+    // 于是 1920 宽的页面按 1.0 显示、只看到左半截还能横向拖。这里把“铺满 WebView 宽度”的缩放一起写进 initial-scale，
+    // 内核见到新的 initial-scale 会重置缩放；注入后与页面完成时再查一次是否铺满（ensureFitWidth 兜底）。
+    // 规则（Liu）：电视浏览器永远不横向滚动，左右固定、只上下滑。
+    private static String viewportJs(View view, float density) {
+        int w = Setting.getWebViewport();
+        String content = String.valueOf(w);
+        int vw = view == null ? 0 : view.getWidth();
+        if (vw > 0 && density > 0) {
+            float s = (vw / density) / w;
+            if (s > 0.05f && s < 10f) content += ", initial-scale=" + String.format(Locale.US, "%.4f", s);
+        }
+        return VIEWPORT_JS_TPL.replace("__W__", content);
+    }
+
+    // 1.8.17：查当前是否铺满（可视宽度 < 布局宽度 = 没缩到铺满，会出现横向滚动）；返回 "可视宽,布局宽"。
+    private static final String FIT_CHECK_JS = "(function(){try{var vv=window.visualViewport;var cw=document.documentElement.clientWidth;var vw=vv?vv.width:window.innerWidth;return vw+','+cw;}catch(e){return '';}})()";
+
+    /** 1.8.17：没铺满就按比例缩到铺满，并把横向位置归零（只纵向滚动）。已铺满时什么都不做。 */
+    private void ensureFitWidth(WebView view) {
+        if (view == null || isFinishing() || mCustomView != null) return;
+        try {
+            view.evaluateJavascript(FIT_CHECK_JS, value -> {
+                try {
+                    if (value == null || isFinishing() || mCustomView != null) return;
+                    String[] a = value.replace("\"", "").split(",");
+                    if (a.length < 2) return;
+                    float vw = Float.parseFloat(a[0]);
+                    float cw = Float.parseFloat(a[1]);
+                    if (vw > 0 && cw > 0 && vw < cw - 2) {
+                        float f = vw / cw;
+                        if (f >= 0.05f && f < 1f) {
+                            view.zoomBy(f);
+                            DebugLogStore.add("WebPlay", "fit width zoomBy " + f + " vw=" + vw + " cw=" + cw);
+                        }
+                    }
+                    if (view.getScrollX() != 0) view.scrollTo(0, view.getScrollY());
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static final String VIEWPORT_JS_TPL = "(function(){try{var ms=document.getElementsByTagName('meta');var m=null;for(var i=0;i<ms.length;i++){if(ms[i].getAttribute('name')==='viewport'){m=ms[i];break;}}if(!m){m=document.createElement('meta');m.setAttribute('name','viewport');document.head.appendChild(m);}m.setAttribute('content','width=__W__');}catch(e){}})();";
+    private static final String CLEAN_JS;
+    static {
+        StringBuilder sb = new StringBuilder();
+        for (String p : CLEAN_JS_PARTS) sb.append(p);
+        CLEAN_JS = sb.toString();
+    }
+    // push v1: fuzi 多线探针（MacCMS 播放页全部线路 + 每线选集表）与页面 video 直取探针——逐字取自 fuzi BrowserActivity，不转录。
+                            private static final String PROBE_JS = "(function(){function txt(el){return el?(el.innerText||'').trim():'';}function cleanName(t){return (t||'').replace(/[\\uE000-\\uF8FF]/g,'').replace(/\\s+/"
+        + "g,' ').trim();}function tabText(el){if(!el)return '';var parts=[];var ns=el.childNodes;for(var i=0;i<ns.length;i++){var n=ns[i];if(n.nodeType===3)part"
+        + "s.push(n.textContent||'');else if(n.nodeType===1){var tg=n.tagName;var cl=n.getAttribute('class')||'';if(tg==='I'||/badge|num|count/i.test(cl))continu"
+        + "e;var ct=(n.innerText||n.textContent||'').trim();if(ct==='广告'||/^广告?\\d+\\s*集$/.test(ct))continue;parts.push(n.innerText||n.textContent||'');}}return cl"
+        + "eanName(parts.join(' '));}function cleanCand(L){var c=L.cand||'';if(!c)return c;var cnt=L.order.length;var m=c.match(/^(.*?)[-_\\s·]*?(\\d+)$/);if(m&&pa"
+        + "rseInt(m[2],10)===cnt&&m[1]&&m[1].trim())c=m[1].trim();return c.replace(/[-_\\s·]+$/,'');}function picOf(){try{var m=document.querySelector('meta[prope"
+        + "rty=\"og:image\"],meta[name=\"twitter:image\"]');if(m&&m.content){try{return new URL(m.content,location.href).href}catch(e){return m.content}}var ps=['.vo"
+        + "dpic img','.detail-pic img','.poster img','[class*=\"vodpic\"] img','[class*=\"poster\"] img','.detail .pic img','.video-info .pic img','.stui-content__th"
+        + "umb img','.myui-content__thumb img','.vod-detail img','.detail-box img','.play-pic img','[class*=\"thumb\"] img','[class*=\"cover\"] img','.thumb img','.c"
+        + "over img'];for(var i=0;i<ps.length;i++){var im=document.querySelector(ps[i]);if(!im)continue;var u=im.getAttribute('data-src')||im.getAttribute('data-"
+        + "original')||im.getAttribute('src')||'';if(u&&u.indexOf('data:')!==0){try{return new URL(u,location.href).href}catch(e){return u}}}var imgs=document.im"
+        + "ages;for(var g=0;g<imgs.length&&g<6;g++){var gi=imgs[g];var gu=gi.getAttribute('data-src')||gi.getAttribute('src')||'';if(!gu||gu.indexOf('data:')===0"
+        + ")continue;var okN=(gi.naturalWidth||0)>=400&&(gi.naturalHeight||0)>=150;var okC=(gi.clientWidth||0)>=300&&(gi.clientHeight||0)>=140;if(!okN&&!okC)cont"
+        + "inue;var ga=gi.closest?gi.closest('a'):null;if(ga){var gh=ga.getAttribute('href')||'';if(/^https?:\\/\\//i.test(gh)&&gh.indexOf(location.host)<0)continu"
+        + "e;}try{return new URL(gu,location.href).href}catch(e){return gu}}var bs=['.this-pic-bj','[class*=\"pic-bj\"]','[class*=\"backdrop\"]'];for(var j=0;j<bs.le"
+        + "ngth;j++){var be=document.querySelector(bs[j]);if(!be)continue;var bg='';try{bg=getComputedStyle(be).backgroundImage||''}catch(e){}var bm=/url\\([\"']?("
+        + "[^\"')]+)[\"']?\\)/.exec(bg);if(bm&&bm[1]&&bm[1].indexOf('data:')!==0){try{return new URL(bm[1],location.href).href}catch(e){return bm[1]}}}}catch(e){}re"
+        + "turn '';}function epName(t){var m=t.match(/第\\s*\\d+\\s*[集期话回]|\\d+\\s*[集期]/);if(m)return m[0].replace(/\\s+/g,'');if(/^\\d{1,4}$/.test(t))return '第'+parseIn"
+        + "t(t,10)+'集';var dm=t.match(/^(\\d{4})[-/.年](\\d{1,2})[-/.月](\\d{1,2})[日]?$/);if(dm)return dm[1]+'-'+('0'+dm[2]).slice(-2)+'-'+('0'+dm[3]).slice(-2);if(/^"
+        + "\\d{8}$/.test(t))return t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8);return '';}var STOP=/上一|下一|预告|播放|详情|首页|返回|收藏|分享|评论|清空|倒序|正序|排序|切换|展开|收起|更多|全部|点赞"
+        + "|纠错|下载|下集|上集/;function stopWord(t){return STOP.test(t)||/^(线路|来源)\\d{0,2}$/.test(t);}function isSourceTab(t){return /^播放源\\d{1,2}$/.test(t);}var pm=loca"
+        + "tion.pathname.match(/(\\d+)-(\\d+)-(\\d+)\\.html/);var vid=pm?pm[1]:'',sid=pm?pm[2]:'',curEp=pm?parseInt(pm[3],10):-1;if(!vid){var dv=location.pathname.ma"
+        + "tch(/\\/(?:voddetail|vodplay|movie|detail|view|watch|[vV]ideo[dD]etail)\\/(\\d+)/);if(dv)vid=dv[1];}var __museOwnV=vid||((__museSelfPlay(location.href)||{}).v)||'';var lines={},lineOrder=[];function lineOf(s){if(!lines[s]){lines[s]={si"
+        + "d:s,cand:'',candRaw:'',raws:[],eps:{},order:[],singles:[]};lineOrder.push(lines[s]);}return lines[s];}function put(s,aep,name,url){var L=lineOf(s);var"
+        + " old=L.eps[aep];if(old){if(!old.clean&&name.clean){old.name=name.text;old.clean=true;old.url=url;}return;}var en={name:name.text,url:url,ep:aep,cur:(s"
+        + "id!==''&&s===sid&&aep===curEp),clean:name.clean};L.eps[aep]=en;L.order.push(en);}function nameOf(raw){var en=epName(raw);if(en)return{text:en,clean:tr"
+        + "ue};return{text:raw,clean:false};}var links=document.querySelectorAll('a[href]');for(var j=0;j<links.length;j++){var a=links[j];var h=a.href||'';var m"
+        + "=h.match(/(\\d+)-(\\d+)-(\\d+)\\.html($|\\?)/);if(!m)continue;if(vid&&m[1]!==vid)continue;if(!vid){if(__museOwnV){if(m[1]!==__museOwnV)continue;}else if(__musePosterCard(a,null))continue;}var raw=txt(a);if(!raw)continue;var aep=parseInt(m[3],10);if(epNa"
+        + "me(raw)){put(m[2],aep,nameOf(raw),h);}else{var craw=tabText(a);var inBox=false;try{inBox=!!(a.closest&&a.closest('.anthology-list-box,.anthology-list,"
+        + ".tab-pane,[id^=\"down\"],[id^=\"playlist\"],.playlist-box,[class*=\"playlist-box\"],.stui-content__playlist'));}catch(e){}if(inBox&&craw&&craw.length<=20&&c"
+        + "raw.indexOf(':')<0&&!/^\\d+(\\.\\d+)?\\s*(小时|分钟|秒)$/.test(craw)&&!stopWord(craw)&&!/^[[【]/.test(craw)){var L2=lineOf(m[2]);if(!L2.cand){L2.cand=craw;L2.ca"
+        + "ndRaw=craw;}if(L2.singles.length<50)L2.singles.push({name:craw,url:h,ep:aep});}else{var L3=lineOf(m[2]);var rt=(raw||'').replace(/\\s+/g,' ').trim().sli"
+        + "ce(0,30);if(rt&&L3.raws.length<2&&L3.raws.indexOf(rt)<0)L3.raws.push(rt);}}}var nids=document.querySelectorAll('[data-nid]');for(var q=0;q<nids.length"
+        + ";q++){var el2=nids[q];var nid=parseInt(el2.getAttribute('data-nid'),10);if(isNaN(nid))continue;var oc=el2.getAttribute('onclick')||(el2.parentElement?"
+        + "el2.parentElement.getAttribute('onclick')||'':'');var om=oc.match(/play\\((\\d+)\\D+(\\d+)\\)/);var esid=om?om[1]:(el2.getAttribute('data-sid')||sid);if(!e"
+        + "sid||!pm)continue;var raw2=txt(el2);var url2=location.origin+location.pathname.replace(/(\\d+)-(\\d+)-(\\d+)\\.html/,vid+'-'+esid+'-'+nid+'.html');if(!epN"
+        + "ame(raw2)){var craw2=tabText(el2);if(craw2&&craw2.length<=20&&craw2.indexOf(':')<0&&!/^\\d+(\\.\\d+)?\\s*(小时|分钟|秒)$/.test(craw2)&&!stopWord(craw2)&&!/^[[【"
+        + "]/.test(craw2)){var L9=lineOf(esid);if(L9.singles.length<50)L9.singles.push({name:craw2,url:url2,ep:nid});}continue;}put(esid,nid,nameOf(raw2),url2);}f"
+        + "or(var si=0;si<lineOrder.length;si++){var SL=lineOrder[si];"
+        // push 推送探针 v2026-12-04：本片同一线路里的多个非「第N集」按钮（多版本电影 HD中字/TC/国语…）全收，不再只取一个。
+        + "if(!vid||!SL.singles.length)continue;for(var gi=0;gi<SL.singles.length;gi++){var sg=SL.singles[gi];put(SL.sid,sg.ep,{text:sg.name,clean:false},sg.url);}}var sels=['.play_source .active','.play-source .active','.player_source .active','.myui-player__source .active','.stui-player__source .active"
+        + "','.source-list .active','[class*=\"source\"] .active','[class*=\"source\"] .on','[class*=\"source\"] .current'];var activeName='';for(var i=0;i<sels.length"
+        + ";i++){var e=document.querySelector(sels[i]);if(e){var t=tabText(e);if(t&&t.length<=24&&!epName(t)&&(!stopWord(t)||isSourceTab(t))){activeName=t;break;"
+        + "}}}var sorted=lineOrder.filter(function(L){return L.order.length>0;});sorted.sort(function(a,b){return parseInt(a.sid,10)-parseInt(b.sid,10);});var ta"
+        + "bNames=[],tabActive=-1,tabRaw=[],tabSel=-1,tabEls=[];(function(){var ts=['.anthology-tab a','[class*=\"anthology-tab\"] a','[class*=\"anthology-tab\"] li'"
+        + ",'a[data-form]','[class*=\"source\"] a','[class*=\"source\"] li','[class*=\"from_list\"] li','[class*=\"from_list\"] a','[class*=\"play_from\"] li','a[data-togg"
+        + "le=\"tab\"]'];var tabs=null;for(var i=0;i<ts.length;i++){var c=document.querySelectorAll(ts[i]);if(c.length>=2){tabs=c;tabSel=i;break;}}if(!tabs)return;"
+        + "for(var j=0;j<tabs.length;j++){var el=tabs[j];var nm2=tabText(el);if(!nm2||nm2.length>24||epName(nm2)||(stopWord(nm2)&&!isSourceTab(nm2))||/^[[【]/.tes"
+        + "t(nm2)){if(nm2&&tabRaw.length<3)tabRaw.push(nm2.slice(0,24));nm2='';}tabNames.push(nm2);tabEls.push(el);var cls=el.getAttribute('class')||'';if(tabAct"
+        + "ive<0&&/(^|\\s)(on|active|current|cur|selected)(\\s|$)/.test(cls))tabActive=j;}})();function boxSid(box){if(!box)return '';try{var as=box.querySelectorA"
+        + "ll('a[href]');for(var bi=0;bi<as.length;bi++){var hm=(as[bi].href||'').match(/(\\d+)-(\\d+)-(\\d+)\\.html($|\\?)/);if(hm&&(!vid||hm[1]===vid))return hm[2];var sp=__museSelfPlay(as[bi].href);if(sp&&__museOwnV&&sp.v===__museOwnV)return sp.s;"
+        + "}}catch(e){}return '';}var tabFor={};for(var ta=0;ta<tabEls.length;ta++){var tn0=tabNames[ta]||'';if(!tn0)continue;var tel0=tabEls[ta];var taEl=(tel0."
+        + "tagName==='A')?tel0:(tel0.querySelector?tel0.querySelector('a'):null);if(!taEl)continue;var tgt=(taEl.getAttribute('href')||taEl.getAttribute('data-ta"
+        + "rget')||'').trim();if(!tgt||tgt.charAt(0)!=='#')continue;var bx=null;try{bx=document.getElementById(tgt.slice(1));}catch(e){}var bs=boxSid(bx);if(bs&&"
+        + "!tabFor[bs])tabFor[bs]=tn0;}var boxSels=['.anthology-list-box','.tab-pane','[id^=\"down\"]','[id^=\"playlist\"]','.playlist-box','[class*=\"playlist-box\"]'"
+        + "];var sortedSids={};for(var ss=0;ss<sorted.length;ss++)sortedSids[sorted[ss].sid]=1;for(var bsi=0;bsi<boxSels.length;bsi++){var boxes=null;try{boxes=d"
+        + "ocument.querySelectorAll(boxSels[bsi]);}catch(e){continue;}if(!boxes||boxes.length!==tabNames.length)continue;var bSids=[];var okB=true;var seenB={};f"
+        + "or(var bj=0;bj<boxes.length;bj++){var bs2=boxSid(boxes[bj]);if(!bs2||!sortedSids[bs2]||seenB[bs2]){okB=false;break;}seenB[bs2]=1;bSids.push(bs2);}if(!"
+        + "okB)continue;for(var bk=0;bk<tabNames.length;bk++){var nmB=tabNames[bk]||'';if(!nmB)continue;if(!tabFor[bSids[bk]])tabFor[bSids[bk]]=nmB;}break;}var o"
+        + "ut=[];for(var z=0;z<sorted.length&&z<8;z++){var L=sorted[z];L.order.sort(function(x,y){return x.ep-y.ep;});L.cand=cleanCand(L);var tn=tabFor[L.sid]||'"
+        + "';var nm=tn||((sid!==''&&L.sid===sid&&activeName)?activeName:(L.cand||('线路'+(out.length+1))));var eps=[];for(var w=0;w<L.order.length&&w<3000;w++){var "
+        + "o=L.order[w];eps.push({name:o.name,url:o.url,cur:o.cur?1:0});}out.push({sid:L.sid,name:nm,cur:(sid!==''&&L.sid===sid)?1:0,episodes:eps});}function own"
+        + "Hidden(el){if(!el)return true;try{if(el.hidden)return true;}catch(e){}try{var s=el.getAttribute?el.getAttribute('style')||'':'';if(/display\\s*:\\s*none"
+        + "/i.test(s)||/visibility\\s*:\\s*hidden/i.test(s))return true;}catch(e){}try{var c=el.getAttribute?el.getAttribute('class')||'':'';if(/(^|[\\s_\\-])(displa"
+        + "yNone|display-none|hidden|hide|invisible|collapsed)([\\s_\\-]|$)/i.test(c))return true;}catch(e){}return false;}function epNumOf(t){var m=/(\\d+)/.exec(t"
+        + "||'');if(!m)return -1;try{return parseInt(m[1],10);}catch(e){return -1;}}function btnUrlOf(el){try{if(el.tagName==='A'){var h=el.getAttribute('href')|"
+        + "|'';if(h)return absUrl(h);}}catch(e){}return '';}function isCurBtn(el){try{var c=el.getAttribute('class')||'';if(/(^|\\s)(active|current|cur|selected|o"
+        + "n|yH)(\\s|$)/.test(c))return true;if(el.getAttribute('aria-current'))return true;if(el.getAttribute('aria-selected')==='true')return true;}catch(e){}re"
+        + "turn false;}function isCurTab(el){try{var c=el.getAttribute('class')||'';if(/(^|\\s)(active|current|cur|selected|on)(\\s|$)/.test(c))return true;if(el.g"
+        + "etAttribute('aria-selected')==='true')return true;}catch(e){}return false;}function tabPanelOf(tab){var tgt='';try{tgt=tab.getAttribute('aria-controls"
+        + "')||tab.getAttribute('data-target')||'';}catch(e){}if(!tgt){try{var h=tab.getAttribute('href')||'';if(h&&h.charAt(0)==='#')tgt=h;}catch(e){}}if(tgt){t"
+        + "ry{var id=tgt.charAt(0)==='#'?tgt.slice(1):tgt;var p=document.getElementById(id);if(p)return p;}catch(e){}}try{var par=tab.parentElement;if(!par)retur"
+        + "n null;var sibs=par.querySelectorAll('[role=\"tab\"]');var idx=-1;for(var k=0;k<sibs.length;k++){if(sibs[k]===tab){idx=k;break;}}if(idx<0)return null;va"
+        + "r anc=par;for(var d=0;d<4&&anc;d++){var panels=anc.querySelectorAll('[role=\"tabpanel\"]');if(panels.length===sibs.length)return panels[idx];anc=anc.par"
+        + "entElement;}}catch(e){}return null;}"
+        // push 推送探针 v2026-12-04（先认本片播放地址）：链接解析出本片 id（同 id、仅线路号/集号不同）才算本片选集，文字只作名字（正片/HD中字/国语 都收）；认出本片 id 后，凡不是本片播放地址的真链接（别片详情页 /weihu/N.html、别片播放页、猜你喜欢/同类型/同年份）一律不收；认不出本片 id 时退回排除海报卡。
+        + "function __museSelfPlay(u){try{u=String(u||'');var m=u.match(/(\\d+)-(\\d+)-(\\d+)\\.html($|[?#])/);if(m)return{v:m[1],s:m[2],n:parseInt(m[3],10)};m=u.match(/\\/id\\/(\\d+)\\/sid\\/(\\d+)\\/nid\\/(\\d+)/);if(m)return{v:m[1],s:m[2],n:parseInt(m[3],10)};m=u.match(/\\/(?:vodplay|play|video|vod|v)\\/(\\d+)[-_\\/](\\d+)[-_\\/](\\d+)(\\.html?|\\/)?($|[?#])/);if(m)return{v:m[1],s:m[2],n:parseInt(m[3],10)};"
+        + "var vd=u.match(/\\/[vV]ideo[dD]etail\\/(\\d+)(?:[\\/?#]|$)/);if(vd){var vq=(u.split('#')[0].split('?')[1]||'').match(/(^|&)(episode|ep|nid|num)=(\\d+)/);if(vq)return{v:vd[1],s:'1',n:parseInt(vq[3],10)};}"
+        + "var q=u.split('#')[0].split('?')[1]||'';if(q){var gv=q.match(/(^|&)(id|vid|vod_id)=(\\d+)/),gs=q.match(/(^|&)(sid|line|source)=(\\d+)/),gn=q.match(/(^|&)(nid|ep|num|episode)=(\\d+)/);if(gv&&gs&&gn)return{v:gv[3],s:gs[3],n:parseInt(gn[3],10)};}}catch(e){}return null;}function __museVodOf(u){var p=__museSelfPlay(u);if(p)return p.v;var m=String(u||'').match(/\\/(?:voddetail|vodplay|detail|movie|vod|view|watch|play|video)\\/(?:id\\/)?(\\d+)([\\/.\\-_?#]|$)/);return m?m[1]:'';}function __musePosterCard(el,stop){try{if(el.querySelector&&el.querySelector('img,picture'))return true;var n=el,d=0;while(n&&n.nodeType===1&&d<3){if(n.getAttribute('data-original')||n.getAttribute('data-src')||/background(-image)?\\s*:[^;]*url\\(/i.test(n.getAttribute('style')||''))return true;if(n===stop)break;if(n!==el&&n.querySelector&&n.querySelector('img,picture'))return true;n=n.parentElement;d++;}}catch(e){}return false;}function __museLinkKind(el,href,stop){try{if(!href||/^\\s*(#|javascript:)/i.test(href))return '';var abs=href;try{abs=new URL(href,location.href).href;}catch(e){}if(__museOwnV){var p=__museSelfPlay(abs);if(p)return p.v===__museOwnV?'self':'foreign';if(abs.split('#')[0]===location.href.split('#')[0])return '';return 'foreign';}if(abs.split('#')[0]===location.href.split('#')[0])return '';return __musePosterCard(el,stop)?'foreign':'';}catch(e){return '';}}function panelEps(panel){var eps=[];var singles=[];var seen={};try{var btns=panel.querySelectorAll('button,a');for"
+        + "(var b=0;b<btns.length;b++){var btn=btns[b];if(ownHidden(btn))continue;try{if(btn.getAttribute('role')==='tab'||btn.getAttribute('data-toggle')==='tab"
+        + "')continue;}catch(e){}if(hasAdMark(btn))continue;var __lk=__museLinkKind(btn,btn.getAttribute('href')||'',panel);if(__lk==='foreign')continue;var t=cleanName(txt(btn));if(!t||t.length>20)continue;var bd={id:'',mid:'',path:''};try{bd.id=btn.get"
+        + "Attribute('data-id')||'';bd.mid=btn.getAttribute('data-mid')||'';bd.path=btn.getAttribute('data-path')||'';}catch(e){}var nm=epName(t);if(nm){if(seen["
+        + "nm])continue;seen[nm]=1;eps.push({name:nm,url:btnUrlOf(btn),cur:isCurBtn(btn)?1:0,id:bd.id,mid:bd.mid,path:bd.path,_i:b});}else{if(stopWord(t))continu"
+        + "e;if(/^[【\\[]/.test(t))continue;singles.push({self:__lk==='self',name:t,url:btnUrlOf(btn),cur:isCurBtn(btn)?1:0,id:bd.id,mid:bd.mid,path:bd.path,_i:b});}}if(!eps.length){var __ss=[];for(var __k=0;__k<singles.length;__k++)if(singles[__k].self)__ss.push(singles[__k]);if(__ss.length>1){for(var __k2=0;__k2<__ss.length;__k2++)eps.push(__ss[__k2]);}else if(singles.length===1){eps.push(singles[0]);}}}catch(e){}eps.sort(function(x,y){var nx=epNumOf(x.name),ny=epNumOf(y.name);if(nx>=0&&ny>=0&&nx!==ny)return "
+        + "nx-ny;return x._i-y._i;});var out=[];for(var k=0;k<eps.length;k++)out.push({name:eps[k].name,url:eps[k].url,cur:eps[k].cur,id:eps[k].id||'',mid:eps[k]"
+        + ".mid||'',path:eps[k].path||''});return out;}function panelCurEp(eps){for(var i=0;i<eps.length;i++){if(eps[i].cur)return eps[i].name;}if(eps.length===1"
+        + ")return eps[0].name;return '';}function genericTabLines(){var res={lines:[],curEpName:'',tabsFound:0,epsFound:0,tabsPending:0,preloadTabs:[],preloadAc"
+        + "tive:-1};try{var tabs=[];function addTab(el){if(!el)return;for(var q=0;q<tabs.length;q++){if(tabs[q]===el)return;}tabs.push(el);}var i,j;for(i=0;i<tab"
+        + "Els.length;i++)addTab(tabEls[i]);var rts=document.querySelectorAll('[role=\"tab\"],[data-toggle=\"tab\"]');for(i=0;i<rts.length;i++){if(!ownHidden(rts[i])"
+        + ")addTab(rts[i]);}res.tabsFound=tabs.length;try{window.__musePreloadTabs=tabs;window.__musePreloadClick=function(k){var t=(window.__musePreloadTabs||[]"
+        + ")[k];if(!t)return false;try{t.click();return true;}catch(e){return false;}};window.__musePreloadReady=function(k){var t=(window.__musePreloadTabs||[])"
+        + "[k];if(!t)return false;var p=tabPanelOf(t);if(!p)return false;try{return panelEps(p).length>0;}catch(e){return false;}};}catch(e){}if(tabs.length<2)re"
+        + "turn res;var firstName='';var curLineEp='';for(i=0;i<tabs.length;i++){var tab=tabs[i];var name=tabText(tab);if(!name||name.length>24||epName(name))con"
+        + "tinue;if(stopWord(name)&&!isSourceTab(name))continue;if(!firstName)firstName=name;var panel=tabPanelOf(tab);if(!panel)continue;if(isCurTab(tab)&&res.p"
+        + "reloadActive<0)res.preloadActive=i;var eps=panelEps(panel);if(!eps.length){try{if(!panel.querySelectorAll('button,a').length)res.preloadTabs.push(i);}"
+        + "catch(e){}continue;}var cep=panelCurEp(eps);for(j=0;j<eps.length;j++)res.epsFound++;res.lines.push({sid:'g'+i,name:name,cur:isCurTab(tab)?1:0,episodes"
+        + ":eps});if(isCurTab(tab)&&cep)curLineEp=cep;}if(res.lines.length){if(curLineEp)res.curEpName=curLineEp;else{for(i=0;i<res.lines.length;i++){var ce=pane"
+        + "lCurEp(res.lines[i].episodes);if(ce){res.curEpName=ce;break;}}}return res;}res.tabsPending=1;if(firstName){var cand=[];var seenU={};var tabParents={};"
+        + "for(i=0;i<tabs.length;i++){try{var p=tabs[i].parentElement;if(p)tabParents[p.tagName+'|'+(p.getAttribute('class')||'')+'|'+(p.getAttribute('id')||'')]"
+        + "=1;}catch(e){}}var links=document.querySelectorAll('a[href]');for(i=0;i<links.length;i++){var a=links[i];var h=a.href||'';var m=h.match(/(\\d+)-(\\d+)-("
+        + "\\d+)\\.html($|\\?)/);if(!m)continue;if(vid&&m[1]!==vid)continue;if(!vid){if(__museOwnV){if(m[1]!==__museOwnV)continue;}else if(__musePosterCard(a,null))continue;}var par=null;try{par=a.parentElement;}catch(e){}var pk='';try{pk=par?par.tagName+'|'+(pa"
+        + "r.getAttribute('class')||'')+'|'+(par.getAttribute('id')||''):'';}catch(e){}if(tabParents[pk])continue;if(hasAdMark(a)||inRecCtx(a))continue;try{if(a."
+        + "closest&&(a.closest('header')||a.closest('nav')||a.closest('footer')))continue;}catch(e){}var t2=cleanName(txt(a));if(!t2||t2.length>20||stopWord(t2))"
+        + "continue;if(seenU[h])continue;seenU[h]=1;cand.push({name:epName(t2)||t2,url:h});}if(cand.length===1){var activeName='';for(i=0;i<tabs.length;i++){var "
+        + "nm2=tabText(tabs[i]);if(nm2&&!epName(nm2)&&!(stopWord(nm2)&&!isSourceTab(nm2))){if(isCurTab(tabs[i])){activeName=nm2;break;}if(!activeName)activeName="
+        + "nm2;}}var ln=activeName||firstName;res.lines.push({sid:'g0',name:ln,cur:1,episodes:[{name:cand[0].name,url:cand[0].url,cur:1}]});res.epsFound=1;res.cu"
+        + "rEpName=cand[0].name;res.tabsPending=0;}}}catch(e){}return res;}function articleBody(){try{var a=document.querySelector('.post-content[itemprop=\"artic"
+        + "leBody\"]');if(a)return a;return document.querySelector('.post-content');}catch(e){return null;}}function inRemovedZone(el){try{var n=el;while(n&&n!==d"
+        + "ocument.body){if(n.matches&&n.matches('.post-near,.content-copyright,.hot-news-section,.tags,.content-tabs,.txt-apps,.horizontal-banner,.article-ads-b"
+        + "tn,.btn-app,.line,blockquote,table'))return true;n=n.parentElement;}return false;}catch(e){return false;}}function dplayerCfg(el){var c='';try{c=el.ge"
+        + "tAttribute('data-config')||'';}catch(e){}if(!c)return null;try{return JSON.parse(c);}catch(e){try{var m=/\\\"video\\\"\\s*:\\s*\\{[^}]*?\\\"url\\\"\\s*:\\s*\\\"((?:["
+        + "^\\\"\\\\]|\\\\.)*)\\\"/.exec(c);if(m)return{video:{url:m[1].replace(/\\\\\\//g,'/')}};var m2=/\\\"video_h265\\\"\\s*:\\s*\\{[^}]*?\\\"url\\\"\\s*:\\s*\\\"((?:[^\\\"\\\\]|\\\\.)*)\\\"/"
+        + ".exec(c);if(m2)return{video_h265:{url:m2[1].replace(/\\\\\\//g,'/')}};}catch(e2){}return null;}}function dplayerUrl(cfg){try{var u=cfg&&cfg.video&&cfg.vi"
+        + "deo.url;if(u&&/^https?:/i.test(u))return u;var h=cfg&&cfg.video_h265&&cfg.video_h265.url;if(h&&/^https?:/i.test(h))return h;}catch(e){}return '';}func"
+        + "tion dplayerLines(cfg){try{var v=cfg&&cfg.video;var arr=null;if(v&&Array.isArray(v.urls)&&v.urls.length)arr=v.urls;else if(cfg&&Array.isArray(cfg.line"
+        + "s)&&cfg.lines.length)arr=cfg.lines;if(!arr)return [];var r=[];for(var i=0;i<arr.length;i++){var x=arr[i];if(!x||typeof x.url!=='string'||!/^https?:/i."
+        + "test(x.url))continue;var nm='';try{nm=cleanName((typeof x.name==='string'&&x.name)||(typeof x.label==='string'&&x.label)||'');}catch(e){}r.push({id:(x"
+        + ".id!=null?String(x.id):''),name:nm,url:x.url});}return r;}catch(e){return [];}}function dplayerSelLine(el,ls){try{var sc=(el.closest&&el.closest('.opt"
+        + "-shell'))||el.parentElement||document;var os=sc.querySelectorAll('[data-line-id]');for(var i=0;i<os.length;i++){var o=os[i];var cl=o.getAttribute('cla"
+        + "ss')||'';if(!(/(^|\\s)(is-selected|selected|active|current|on)(\\s|$)/.test(cl)||o.getAttribute('aria-checked')==='true'||o.getAttribute('aria-selected'"
+        + ")==='true'))continue;var lid=o.getAttribute('data-line-id')||'';var lt=cleanName(txt(o));for(var k=0;k<ls.length;k++){if(lt&&ls[k].name&&ls[k].name==="
+        + "lt)return k;}for(var k2=0;k2<ls.length;k2++){if(lid&&ls[k2].id===lid)return k2;}for(var k3=0;k3<ls.length;k3++){if(lid&&('l'+(k3+1))===lid)return k3;}"
+        + "}}catch(e){}return 0;}function dplayerEpisodes(){try{var dps=document.querySelectorAll('.dplayer[data-config]');if(!dps||!dps.length)return null;var e"
+        + "ps=[];for(var i=0;i<dps.length;i++){var el=dps[i];try{if(hasAdMark(el)||inRecCtx(el))continue;}catch(e){}var cfg=dplayerCfg(el);var ls=dplayerLines(cf"
+        + "g);var u=dplayerUrl(cfg);if(!u&&ls.length)u=ls[0].url;if(!u)continue;eps.push({url:u,el:el,ls:ls});}if(!eps.length)return null;var art=articleBody();v"
+        + "ar atxt='';try{atxt=art?(art.innerText||art.textContent||''):'';}catch(e){}if(!atxt){try{atxt=document.body?(document.body.innerText||document.body.te"
+        + "xtContent||''):'';}catch(e){}}var epNames=atxt.match(/第[一二三四五六七八九十百]+集/g)||[];var curIdx=0;for(var j=0;j<eps.length;j++){var v=null;try{v=eps[j].el.qu"
+        + "erySelector('video');}catch(e){}if(v&&v.paused===false){curIdx=j;break;}}var lineName='';try{lineName=cleanName(document.title||'');}catch(e){}if(!lin"
+        + "eName)lineName='视频';var epNm=[];for(var k=0;k<eps.length;k++){epNm.push(epNames.length>=eps.length?epNames[k]:(eps.length===1?'正片':('第'+(k+1)+'集')));}"
+        + "var nL=0;for(var q=0;q<eps.length;q++){if(eps[q].ls.length>nL)nL=eps[q].ls.length;}if(nL>=2){var curL=dplayerSelLine(eps[curIdx].el,eps[curIdx].ls);if"
+        + "(curL<0||curL>=nL)curL=0;var dls=[];for(var li=0;li<nL&&li<8;li++){var lnm='';for(var q2=0;q2<eps.length;q2++){var x2=eps[q2].ls[li];if(x2&&x2.name){l"
+        + "nm=x2.name;break;}}if(!lnm)lnm='线路'+(li+1);var les=[];for(var k4=0;k4<eps.length;k4++){var E=eps[k4];var lu=(E.ls.length>=2&&E.ls[li])?E.ls[li].url:E."
+        + "url;les.push({name:epNm[k4],url:lu,cur:k4===curIdx?1:0});}dls.push({sid:(li===0?'dp':('dp'+(li+1))),name:lnm,cur:li===curL?1:0,episodes:les});}if(curL"
+        + ">=dls.length)curL=0;return{line:dls[curL],lines:dls,curUrl:dls[curL].episodes[curIdx].url,curName:epNm[curIdx]};}var out_eps=[];for(var k5=0;k5<eps.le"
+        + "ngth;k5++){out_eps.push({name:epNm[k5],url:eps[k5].url,cur:k5===curIdx?1:0});}return{line:{sid:'dp',name:lineName,cur:1,episodes:out_eps},curUrl:eps[c"
+        + "urIdx].url,curName:out_eps[curIdx].name};}catch(e){return null;}}function subEpsList(){try{var dps=document.querySelectorAll('.dplayer[data-config]');"
+        + "if(dps&&dps.length)return [];}catch(e){}try{var art=articleBody();if(!art)return [];var as=art.querySelectorAll('a[href]');var out2=[],seen={};for(var"
+        + " i=0;i<as.length&&out2.length<20;i++){var a=as[i];if(inRemovedZone(a))continue;var raw='';try{raw=a.getAttribute('href')||'';}catch(e){}if(!raw)contin"
+        + "ue;var u='';try{u=new URL(raw,location.href).href;}catch(e){continue;}var uu=null;try{uu=new URL(u);}catch(e){continue;}if(uu.host!==location.host)con"
+        + "tinue;if(!/^\\/archives\\/\\d+(\\/|\\.html)/.test(uu.pathname))continue;var norm=u.split('#')[0].split('?')[0];if(norm.charAt(norm.length-1)==='/')norm=nor"
+        + "m.slice(0,-1);var cur=location.href.split('#')[0].split('?')[0];if(cur.charAt(cur.length-1)==='/')cur=cur.slice(0,-1);if(norm===cur)continue;if(seen[n"
+        + "orm])continue;seen[norm]=1;var nm='';try{nm=cleanName(a.innerText||a.textContent||'');}catch(e){}out2.push({name:nm,url:u});}return out2;}catch(e){ret"
+        + "urn [];}}var curEpName='';for(var ce=0;ce<out.length;ce++){var epsC=out[ce].episodes;for(var cw=0;cw<epsC.length;cw++){if(epsC[cw].cur){curEpName=epsC"
+        + "[cw].name;break;}}if(curEpName)break;}var dp=null;try{dp=dplayerEpisodes();}catch(e){dp=null;}if(dp&&dp.lines&&dp.lines.length){for(var dq=0;dq<dp.lin"
+        + "es.length;dq++)out.push(dp.lines[dq]);}else if(dp&&dp.line)out.push(dp.line);var subs=[];try{subs=subEpsList();}catch(e){subs=[];}var gen=null;try{gen"
+        + "=genericTabLines();}catch(e){gen=null;}if(gen&&gen.lines&&gen.lines.length&&out.length===0&&!dp){for(var gi2=0;gi2<gen.lines.length;gi2++)out.push(gen"
+        + ".lines[gi2]);if(!curEpName&&gen.curEpName)curEpName=gen.curEpName;}else if(gen&&gen.lines&&gen.lines.length&&out.length>0){for(var gi3=0;gi3<gen.lines"
+        + ".length;gi3++){var gl=gen.lines[gi3];if(!gl.episodes||!gl.episodes.length)continue;var mm=(gl.episodes[0].url||'').match(/-(\\d+)-(\\d+)\\.html/);if(!mm)"
+        + "continue;var gsid=mm[1];for(var oi=0;oi<out.length;oi++){if(out[oi].sid===gsid&&/^线路\\d+$/.test(out[oi].name||'')){out[oi].name=gl.name;}}}}"
+        + "function __museDivEps(){var NUM=/^\\d{1,4}$/;var QRE=/^(\\d{3,4}[pPkK]|4[kK]|8[kK]|蓝光|超清|高清|标清|流畅|原画|自动)$/;var U_RE=/^https?:\\/\\/[^\\s'\"<>]+\\.(m3u8|mp4)([?#]|$)/i;function okTag(c){var t=c.tagName;return t==='DIV'||t==='SPAN'||t==='BUTTON';}function btnText(c){return cleanName(c.textContent||'');}var NUMT=/^\\s*\\d{1,4}\\s*$/;var cands=[];try{var tw=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);var tn;while(tn=tw.nextNode()){var tv=tn.nodeValue;if(tv.length>80||!NUMT.test(tv))continue;var be=tn.parentElement;for(var dd0=0;be&&dd0<3&&!okTag(be);dd0++)be=be.parentElement;for(var up=0,pe=be&&be.parentElement;pe&&up<2;up++,pe=pe.parentElement){if(cands.indexOf(pe)<0)cands.push(pe);}if(cands.length>200)break;}}catch(e){return null;}var best=null;for(var i=0;i<cands.length;i++){var p=cands[i];var ch=p.children;if(!ch||ch.length<2||ch.length>3000)continue;var nb=0,nn=0;for(var j=0;j<ch.length;j++){var c=ch[j];if(!okTag(c)||c.getAttribute('href')||c.childElementCount>6)continue;var t=btnText(c);if(!t||t.length>24)continue;if(c.querySelector('a,img,video,picture'))continue;nb++;if(NUM.test(t))nn++;}if(nn<2||nn*2<=ch.length||nb<ch.length*0.8)continue;if(p.querySelector('a'))continue;if(!best||nn>best.nn)best={p:p,nn:nn};}if(!best)return null;var hp=false;try{hp=hasMainPlayer();}catch(e){}var ms='';try{ms=mainStream()||'';}catch(e){}if(!hp&&!ms)return null;var P=best.p;try{if(hasAdMark(P)||inRecCtx(P))return null;}catch(e){}if(P.querySelector('form,textarea,input'))return null;function ctxS(e){var s='';try{s=(typeof e.className==='string'?e.className:'')+' '+(e.id||'')+' '+(e.getAttribute('role')||'')+' '+(e.getAttribute('aria-label')||'');}catch(x){}return s.toLowerCase();}var PAG=/(^|[\\s_\\-])(pag|pager|paging|pagination|paginate|pagenav|page-nav|page_nav|pages|pagelist|page-list|pagenum|page-num|pagebar|page-bar)([\\s_\\-]|$)|分页|翻页/;var CMT=/(^|[\\s_\\-])(comment|comments|respond|community|reply|replies)([\\s_\\-]|$)|评论/;var e1=P;for(var l1=0;e1&&e1!==document.body&&l1<=4;l1++,e1=e1.parentElement){if(PAG.test(ctxS(e1)))return null;}var e2=P;for(var l2=0;e2&&e2!==document.body&&l2<8;l2++,e2=e2.parentElement){if(CMT.test(ctxS(e2)))return null;if(e2!==P&&e2.tagName==='FORM')return null;}var NAV=/^(上一页|下一页|首页|尾页|末页|前一页|后一页|›|»|‹|«|>|<|>>|<<|next|prev|previous|next page|previous page)$/i;var near=[P,P.previousElementSibling,P.nextElementSibling];for(var nz=0;nz<near.length;nz++){var ne=near[nz];if(!ne)continue;var ds0=ne.getElementsByTagName('*');for(var nk=-1;nk<ds0.length&&nk<60;nk++){var ee=nk<0?ne:ds0[nk];if(nz===0&&nk<0)continue;if(ee.children&&ee.children.length>3)continue;if(NAV.test(cleanName(ee.textContent||'')))return null;}}var btns=[],names=[];for(var b=0;b<P.children.length;b++){var c2=P.children[b];if(!okTag(c2)||c2.getAttribute('href')||c2.childElementCount>6)continue;var t2=btnText(c2);if(!t2||t2.length>24||c2.querySelector('a,img,video,picture'))continue;btns.push(c2);names.push(t2);}var N=btns.length;var q=0;for(var b2=0;b2<N;b2++)if(QRE.test(names[b2]))q++;if(q===N)return null;var nums=[],seenN={},maxN=0,numIdx=[];for(var r=0;r<N;r++){if(!NUM.test(names[r]))continue;var nv=parseInt(names[r],10);if(seenN[nv])return null;seenN[nv]=1;nums.push(nv);numIdx.push(r);if(nv>maxN)maxN=nv;}for(var cn=1;cn<=maxN;cn++){if(!seenN[cn])return null;}function isCur(el){try{var c=el.getAttribute('class')||'';if(/(^|\\s)(active|current|cur|selected|on|yH)(\\s|$)/.test(c))return true;if(el.getAttribute('aria-current'))return true;if(el.getAttribute('aria-selected')==='true')return true;}catch(e){}return false;}var a1=[];for(var s=0;s<N;s++)if(isCur(btns[s]))a1.push(s);var sel=-1;if(a1.length===1)sel=a1[0];else if(a1.length===0){var IND=/(^|[\\s_\\-])(playing|wave|now|current|active|selected|checked)([\\s_\\-]|$)/i;var bb=[];for(var s2=0;s2<N;s2++){var dd=btns[s2].querySelectorAll('[class]');for(var k=0;k<dd.length&&k<10;k++){var cnm=dd[k].className;if(typeof cnm==='string'&&IND.test(cnm)){var hid=false;try{hid=getComputedStyle(dd[k]).display==='none';}catch(x){}if(!hid){bb.push(s2);break;}}}}var sc=[];for(var s3=0;s3<N;s3++){var c3c='';try{c3c=btns[s3].getAttribute('class')||'';}catch(x){}if(/(^|\\s)select(\\s|$)/.test(c3c))sc.push(s3);}if(sc.length===1){if(bb.length===1&&bb[0]!==sc[0])return null;sel=sc[0];}else if(bb.length===1)sel=bb[0];}if(sel<0||!NUM.test(names[sel]))return null;var selN=parseInt(names[sel],10);var here=location.href.split('#')[0];var qs=location.search?location.search.slice(1).split('&'):[];var PGP=/^(page|p|pg|pn|pageno|pagenum|pageindex|page_no|page_num|cpage|offset|start|limit|size)$/i;var pk=null,pv='',pc=0;for(var qi=0;qi<qs.length;qi++){var eq=qs[qi].indexOf('=');if(eq<=0)continue;var nmq=qs[qi].slice(0,eq),vq=qs[qi].slice(eq+1);if(!/^0*\\d{1,4}$/.test(vq)||parseInt(vq,10)!==selN||PGP.test(nmq))continue;pk=nmq;pv=vq;pc++;}var tok=false;try{var tt=String(document.title||'').trim();var segs=[tt].concat(tt.split(/\\s+[-|_–—]\\s+|\\s*\\|\\s*/));for(var si=0;si<segs.length&&!tok;si++){var tm=/(?:^|[^\\d])0*(\\d{1,4})\\s*[集话回期]?\\s*$/.exec(segs[si].trim());if(tm&&parseInt(tm[1],10)===selN)tok=true;}}catch(e){}if(!tok&&pc!==1)return null;function nmOf(t){return NUM.test(t)?(epName(t)||t):t;}var objs=[];var el=P;for(var lv=0;el&&lv<9;lv++,el=el.parentElement){try{var vm=el.__vue__;var addVm=function(m,dn){if(!m||objs.indexOf(m.$data)>=0)return;objs.push(m.$props);objs.push(m.$data);if(dn<2&&m.$children){for(var vk=0;vk<m.$children.length&&vk<12;vk++)addVm(m.$children[vk],dn+1);}};for(var v1=0;vm&&v1<3;v1++,vm=vm.$parent)addVm(vm,v1===0?0:2);}catch(e){}try{var vc=el.__vueParentComponent;for(var v2=0;vc&&v2<3;v2++,vc=vc.parent){objs.push(vc.props);objs.push(vc.setupState);objs.push(vc.data);}}catch(e){}try{for(var rk in el){if(rk.indexOf('__reactProps$')===0)objs.push(el[rk]);else if(rk.indexOf('__reactFiber$')===0){var fb=el[rk];for(var r1=0;fb&&r1<8;r1++,fb=fb.return)objs.push(fb.memoizedProps);}}}catch(e){}}function urlOf(o){var ks=['url','src','file','play_url','playUrl','link','m3u8','video'];for(var a=0;a<ks.length;a++){var v=o[ks[a]];if(typeof v==='string'&&U_RE.test(v))return v;}for(var kk in o){var v2=o[kk];if(typeof v2==='string'&&U_RE.test(v2))return v2;}return '';}function nameOk(o,nm){for(var kk in o){var v=o[kk];if((typeof v==='string'||typeof v==='number')&&cleanName(String(v))===nm)return true;}return false;}var seen=[];var hit=null;function scan(o,d){if(hit||!o||typeof o!=='object'||d>4)return;if(seen.indexOf(o)>=0)return;seen.push(o);if(seen.length>4000)return;if(Array.isArray(o)){if(o.length===N){var nmok=0,uc=0;for(var x=0;x<N;x++){var it=o[x];if(!it||typeof it!=='object')continue;if(nameOk(it,names[x]))nmok++;if(urlOf(it))uc++;}if(nmok>=N*0.9&&uc>=N*0.5&&uc>=2){hit=o;return;}}if(o.length>5000)return;for(var y=0;y<o.length&&y<50;y++)scan(o[y],d+1);return;}var c3=0;for(var kk in o){if(++c3>300)break;if(kk.charAt(0)==='_'||kk.charAt(0)==='$')continue;var v;try{v=o[kk];}catch(e){continue;}if(v&&typeof v==='object'&&!(v.nodeType))scan(v,d+1);}}for(var oi=0;oi<objs.length&&!hit;oi++){try{scan(objs[oi],0);}catch(e){}}if(!hit){try{var e3=P,rt=null;for(var lv3=0;e3&&lv3<12&&!rt;lv3++,e3=e3.parentElement){if(e3.__vue__)rt=e3.__vue__.$root;}if(rt){var qq=[rt],qn=0;while(qq.length&&qn<400&&!hit){var cm=qq.shift();qn++;try{scan(cm.$props,0);scan(cm.$data,0);}catch(e){}if(cm.$children)for(var ck=0;ck<cm.$children.length;ck++)qq.push(cm.$children[ck]);}}}catch(e){}}var pvid='';var pm2=/\\/(\\d+)(?:\\.html?)?\\/?$/.exec(location.pathname);if(pm2)pvid=pm2[1];var eps=[];var qok=false,wd=0,PRE=null;if(pc===1&&numIdx.length===N){wd=(pv.length>1&&pv.charAt(0)==='0')?pv.length:0;var ekey=pk.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');PRE=new RegExp('([?&]'+ekey+'=)'+pv+'(?=&|$)');qok=PRE.test(here);}function pageOf(w){if(w===sel)return here;var sv=String(parseInt(names[w],10));while(wd&&sv.length<wd)sv='0'+sv;return here.replace(PRE,'$1'+sv);}if(hit){for(var z=0;z<N&&z<3000;z++){var du=urlOf(hit[z]);if(qok&&du)eps.push({name:nmOf(names[z]),url:pageOf(z),stream:du,cur:z===sel?1:0,id:'',path:''});else if(qok)eps.push({name:nmOf(names[z]),url:pageOf(z),cur:z===sel?1:0,id:'',path:''});else eps.push({name:nmOf(names[z]),url:du,cur:z===sel?1:0,id:'',path:''});}return{line:{sid:'1',name:'选集',cur:1,episodes:eps},curName:eps[sel].name,vid:pvid,mode:qok?'state+page':'state'};}if(!qok)return null;for(var w=0;w<N&&w<3000;w++)eps.push({name:nmOf(names[w]),url:pageOf(w),cur:w===sel?1:0,id:'',path:''});return{line:{sid:'1',name:'选集',cur:1,episodes:eps},curName:eps[sel].name,vid:pvid,mode:'query'};}if((!gen||(gen.epsFound===0&&gen.lines.length===0))&&!out.length){var __museDE=null;try{__museDE=__museDivEps();}catch(e){__museDE=null;}if(__museDE){out.push(__museDE.line);curEpName=__museDE.curName;if(!vid&&__museDE.vid)vid=__museDE.vid;}}"
+        + "var diag=''"
+        + ";if((sorted.length>1&&tabNames.length!==sorted.length)||tabRaw.length){var dc=[];for(var d1=0;d1<sorted.length;d1++)dc.push(sorted[d1].sid+':'+(sorted"
+        + "[d1].candRaw||'-'));diag='tabs='+tabNames.length+' srcA='+document.querySelectorAll('[class*=\"source\"] a').length+' srcLi='+document.querySelectorAll("
+        + "'[class*=\"source\"] li').length+' cand='+dc.join('|');var dr=[];for(var d2=0;d2<sorted.length;d2++){var Lr=sorted[d2];if(!Lr.candRaw&&Lr.raws.length)dr"
+        + ".push(Lr.sid+'='+Lr.raws.join('~'));}if(dr.length)diag+=(diag?' ':'')+'raw='+dr.join('|');if(tabRaw.length)diag+=(diag?' ':'')+'tabRaw='+tabRaw.join('"
+        + "|');if(tabSel>=0)diag+=(diag?' ':'')+'tsel='+tabSel;if(tabNames.length!==sorted.length){var hs=[];var cs=document.querySelectorAll('ul,ol,div');for(va"
+        + "r hi=0;hi<cs.length&&hi<80;hi++){var c0=cs[hi];var ch=c0.children;if(!ch||ch.length<2||ch.length>8)continue;var ts2=[];var bad=false;for(var hj=0;hj<c"
+        + "h.length;hj++){var tt=tabText(ch[hj]);if(!tt||tt.length>12||epName(tt)){bad=true;break;}ts2.push(tt);}if(bad||ts2.length<2)continue;hs.push(((c0.getAt"
+        + "tribute('class')||c0.tagName)||'').slice(0,30)+':'+ts2.slice(0,3).join('~'));if(hs.length>=3)break;}if(hs.length)diag+=(diag?' ':'')+'hunt='+hs.join('"
+        + "|');}}function iframeVideo(){try{var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){try{var d=fs[i].contentDocument;if(!d)continu"
+        + "e;var v=d.querySelector('video');if(!v)continue;var s=v.currentSrc||v.src||'';if(s&&/\\.m3u8|\\.mp4/i.test(s))return s;}catch(e){}}return '';}catch(e){r"
+        + "eturn '';}}function __museSlashSfx(u){var l=(''+u).toLowerCase();var sf=['.m3u8/','.mp4/'];for(var k=0;k<sf.length;k++){var i=l.indexOf(sf[k]);while(i"
+        + ">=0){var a=i+sf[k].length;var c=l.charAt(a);if(a>=l.length||c==='?'||c==='&'||c==='#')return true;i=l.indexOf(sf[k],a);}}return false;}function isStre"
+        + "amUrl(u){if(!u)return false;if(__museSlashSfx(u))return true;var l=(''+u).toLowerCase();var q=l.indexOf('?');var p=q>0?l.substring(0,q):l;if(p.slice(-"
+        + "5)==='.m3u8'||p.slice(-4)==='.mp4')return true;var i=l.indexOf('.m3u8');while(i>=0){var a=i+5;if(a>=l.length||l.charAt(a)==='&'||l.charAt(a)==='#')ret"
+        + "urn true;i=l.indexOf('.m3u8',a);}i=l.indexOf('.mp4');while(i>=0){var a2=i+4;if(a2>=l.length||l.charAt(a2)==='&'||l.charAt(a2)==='#')return true;i=l.in"
+        + "dexOf('.mp4',a2);}return false;}function absUrl(u){if(!u)return '';try{return new URL(u,location.href).href;}catch(e){return u;}}function vidSrc(v){va"
+        + "r s='';try{s=v.currentSrc||v.src||'';}catch(e){}if(s===location.href)s='';if(s&&/^https?:/i.test(s))return s;if(v.querySelector){try{var qs=v.querySel"
+        + "ectorAll('source');for(var i=0;i<qs.length;i++){var q=qs[i].currentSrc||qs[i].src||'';if(q&&q!==location.href&&/^https?:/i.test(q))return q;}}catch(e)"
+        + "{}}return s||'';}function vidSrcAny(v){var s='';try{s=v.currentSrc||v.src||'';}catch(e){}if(s===location.href)s='';if(s)return s;if(v.querySelector){t"
+        + "ry{var q=v.querySelector('source');if(q){var qs2=q.currentSrc||q.src||'';if(qs2&&qs2!==location.href)s=qs2;}}catch(e){}}return s||'';}function __museNeg(s){return String(s||'').replace(/(^|\\s)(?:no|not|non|without)[-_][^\\s]*/gi,' ');}function ctxStr(el){return __museNeg((el.getAttribute('class')||'')+' '+(el.getAttribute('id')||''));}function hasAdMark(el){var n=el;while(n&&n!==document.body){if(/(^|[\\s_\\-"
+        + "])(ad|ads|advert|advertisement|banner|sponsor|sponsored|promotion)([\\s_\\-]|$)/i.test(ctxStr(n)))return true;n=n.parentElement;}return false;}function "
+        + "inRecCtx(el){var n=el;while(n&&n!==document.body){if(/(^|[\\s_\\-])(recommend|recommended|related|thumbnail|thumbnails|preview|previews|more-videos|side"
+        + "bar|also-watch)([\\s_\\-]|$)/i.test(ctxStr(n)))return true;n=n.parentElement;}return false;}function isGifPrev(v){var c=v.getAttribute('class')||'';if(/"
+        + "gifVideo|lazyVideo/i.test(c))return true;if(v.hasAttribute&&v.hasAttribute('data-mp4'))return true;return false;}function elHidden(el){if(!el)return t"
+        + "rue;if(el.hidden)return true;if(/(^|[\\s_\\-])(displayNone|display-none|hidden|hide|invisible|collapsed)([\\s_\\-]|$)/i.test(ctxStr(el)))return true;var s"
+        + "=el.getAttribute?el.getAttribute('style')||'':'';if(/display\\s*:\\s*none/i.test(s)||/visibility\\s*:\\s*hidden/i.test(s))return true;try{var cs=getComput"
+        + "edStyle(el);if(cs&&(cs.display==='none'||cs.visibility==='hidden'))return true;}catch(e){}if(el.tagName==='VIDEO'){var w=el.getAttribute('width'),h=el"
+        + ".getAttribute('height');if((w!==null&&parseInt(w,10)===0)||(h!==null&&parseInt(h,10)===0))return true;}return false;}function vidArea(v){try{var r=v.g"
+        + "etBoundingClientRect();if(r&&r.width>0&&r.height>0)return r.width*r.height;}catch(e){}var w=parseInt(v.getAttribute('width')||'0',10),h=parseInt(v.get"
+        + "Attribute('height')||'0',10);if(w>0&&h>0)return w*h;try{var a=v.videoWidth||0,b=v.videoHeight||0;if(a>0&&b>0)return a*b;}catch(e){}return 0;}function "
+        + "mainVideo(){var vs=document.querySelectorAll('video');var best=null,bs=-1;for(var i=0;i<vs.length;i++){var v=vs[i];if(isGifPrev(v)||hasAdMark(v)||inRe"
+        + "cCtx(v)||elHidden(v))continue;var s=vidArea(v);if(s>bs){bs=s;best=v;}}return best;}function mainVideoSrc(){var mv=mainVideo();if(!mv)return '';var s=v"
+        + "idSrc(mv);if(!s)return '';if(/^blob:/i.test(s))return '';if(/^https?:/i.test(s))return s;return absUrl(s);}function playerScope(mv){if(!mv)return docu"
+        + "ment;var sc=mv.parentElement||document;var n=mv.parentElement;for(var d=0;d<4&&n;d++){if(/(^|[\\s_\\-])player([\\s_\\-]|$)/i.test(ctxStr(n)))sc=n;n=n.pare"
+        + "ntElement;}return sc||document;}function adRollUi(mv){var n=mv.parentElement;for(var d=0;d<6&&n&&n!==document.body;d++){var c=ctxStr(n);if(/(^|[\\s_\\-]"
+        + ")(adrollrunning|adroll-running|preroll-playing|vast-playing|ad-showing|ima-ad-showing)([\\s_\\-]|$)/i.test(c))return true;var ui=n.querySelectorAll('[cl"
+        + "ass],[id]');for(var i=0;i<ui.length&&i<400;i++){var s=ctxStr(ui[i]);if(/adroll(skip|timeelapsed|container|link)|(^|[\\s_\\-])(skip-?ad|ad-?skip|vast-?sk"
+        + "ip)([\\s_\\-]|$)/i.test(s)&&!elHidden(ui[i]))return true;}n=n.parentElement;}return false;}function adPlaying(){try{var mv=mainVideo();if(!mv)return false;try{var cu=mv.currentSrc||mv.getAttribute('src')||'';if(cu&&/^https?:/i.test(cu)){var own=mv.querySelectorAll('source[src]');for(var oi=0;oi<own.length;oi++){if(absUrl(own[oi].getAttribute('src'))===cu)return false;}var kd=__museKvsDecl();if(kd&&kd.all){for(var ki=0;ki<kd.all.length;ki++){if(kd.all[ki].u===cu)return false;}}}}catch(e0){}if(adRollUi(mv))return true;var sc=playerScope(mv);var sk=sc.querySelectorAll('[class*=skip],[id*=skip]');for(var i=0;i<sk.length;i++){if(!elHidden"
+        + "(sk[i]))return true;}var els=sc.querySelectorAll('button,a,div,span');for(var j=0;j<els.length;j++){var e=els[j];if(e.children&&e.children.length>0)co"
+        + "ntinue;var t=txt(e);if(t&&t.length<40&&/^(\\d{1,2}\\s*(s|秒)?\\s*)?(skip|跳过|跳過|広告をスキップ|광고\\s*건너뛰기)/i.test(t))return true;}var ovs=sc.querySelectorAll('[class*=preroll],[class*=vast],[id*=preroll],[i"
+        + "d*=vast]');for(var k=0;k<ovs.length;k++){if(!elHidden(ovs[k]))return true;}return false;}catch(e){return false;}}function adSrcs(){var out=[],seen={};"
+        + "function add(u){if(!u)return;u=absUrl(u);if(!/^https?:/i.test(u))return;if(!isStreamUrl(u))return;if(seen[u])return;seen[u]=1;out.push(u);}try{var vs="
+        + "document.querySelectorAll('video');var ms0='';try{var _mv=mainVideo();if(_mv){var _s=vidSrc(_mv);if(_s)ms0=absUrl(_s);}}catch(e){}for(var i=0;i<vs.len"
+        + "gth;i++){var v=vs[i];var dm=v.getAttribute('data-mp4');if(dm)add(dm);var ds=v.getAttribute('data-src');if(ds){var a1=absUrl(ds);if(a1!==ms0)add(a1);}v"
+        + "ar du=v.getAttribute('data-url');if(du){var a2=absUrl(du);if(a2!==ms0)add(a2);}if(isGifPrev(v)||hasAdMark(v)||inRecCtx(v)||(v.loop&&v.muted))add(vidSr"
+        + "cAny(v));}if(adPlaying()){var mv=mainVideo();if(mv)add(vidSrcAny(mv));}}catch(e){}return out.slice(0,50);}function mediaDefDefault(){try{var ss=docume"
+        + "nt.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf('mediaDefinitions')<0)continue;var m;var re1=/\"def"
+        + "aultQuality\"\\s*:\\s*true[^}]{0,300}?\"videoUrl\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"/g;while((m=re1.exec(t))!==null){var u=m[1].replace(/\\\\\\//g,'/');if(isStreamUrl"
+        + "(u))return u;}var re2=/\"videoUrl\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"[^}]{0,300}?\"defaultQuality\"\\s*:\\s*true/g;while((m=re2.exec(t))!==null){var u2=m[1].replace"
+        + "(/\\\\\\//g,'/');if(isStreamUrl(u2))return u2;}}return '';}catch(e){return '';}}function parseQuoted(s,pos){var q=s.charAt(pos);if(q!==\"'\"&&q!=='\"')retur"
+        + "n null;var out='',i=pos+1;while(i<s.length){var ch=s.charAt(i);if(ch==='\\\\'){var nx=s.charAt(i+1);if(nx==='u'){out+=String.fromCharCode(parseInt(s.sub"
+        + "str(i+2,4),16));i+=6;continue;}if(nx==='x'){out+=String.fromCharCode(parseInt(s.substr(i+2,2),16));i+=4;continue;}if(nx==='n'){out+='\\n';i+=2;continue"
+        + ";}if(nx==='r'){out+='\\r';i+=2;continue;}if(nx==='t'){out+='\\t';i+=2;continue;}out+=nx;i+=2;continue;}if(ch===q)return [out,i+1];out+=ch;i++;}return nu"
+        + "ll;}function tokOf(n,a){if(a<=36)return n.toString(a);var s='',c=n;do{var r=c%a;s=((r>35?String.fromCharCode(r+29):r.toString(36))+s);c=Math.floor(c/a"
+        + ");}while(c>0);return s;}function decodePacker(t){var start=t.indexOf('eval(function(p,a,c,k,e,d)');if(start<0)return '';var call=-1;for(var i=start;i<"
+        + "t.length-2;i++){if(t.charAt(i)==='}'){var j=i+1;while(j<t.length&&(t.charAt(j)===' '||t.charAt(j)==='\\t'||t.charAt(j)==='\\n'||t.charAt(j)==='\\r'))j++;"
+        + "if(t.charAt(j)==='('){var k2=j+1;while(k2<t.length&&(t.charAt(k2)===' '||t.charAt(k2)==='\\t'||t.charAt(k2)==='\\n'||t.charAt(k2)==='\\r'))k2++;if(t.char"
+        + "At(k2)===\"'\"||t.charAt(k2)==='\"'){call=k2;break;}}}}if(call<0)return '';var p1=parseQuoted(t,call);if(!p1)return '';var rest=t.slice(p1[1]);var m=/^\\s"
+        + "*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*/.exec(rest);if(!m)return '';var a=parseInt(m[1],10),c=parseInt(m[2],10);var k1=parseQuoted(t,p1[1]+m[0].length);if(!k1)r"
+        + "eturn '';var p=p1[0],k=k1[0].split('|');for(var j2=c-1;j2>=0;j2--){var tok=tokOf(j2,a);var rep=(k[j2]!==undefined&&k[j2]!=='')?k[j2]:tok;if(rep===tok)"
+        + "continue;p=p.replace(new RegExp('\\\\b'+tok+'\\\\b','g'),rep);}return p;}function packedSource(){try{var ss=document.querySelectorAll('script');for(var i="
+        + "0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf('eval(function(p,a,c,k,e,d)')<0)continue;var dec=decodePacker(t);if(!dec)continue;var m=/s"
+        + "ource\\s*[:=]\\s*[^;]{0,400}?(https?:\\/\\/[^'\"\\s;]+\\.(?:m3u8|mp4)[^'\"\\s;]*)/.exec(dec);if(m&&isStreamUrl(m[1])){var rw=pageRw(m[1]);return (rw&&isStreamU"
+        + "rl(rw))?rw:m[1];}}}catch(e){}return '';}function pageRw(raw){try{var RW=/\\b([A-Za-z_$][\\w$]*)\\s*=\\s*\\1\\.replace\\(\\s*\\/((?:\\\\.|[^\\/\\\\\\n])+)\\/([gimsuy]*"
+        + ")\\s*,\\s*(['\"])([^'\"\\n]*)\\4\\s*\\)/g;var ss=document.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf('.r"
+        + "eplace(')<0)continue;var m;RW.lastIndex=0;while((m=RW.exec(t))){if(m[1]!=='source')continue;var re;try{re=new RegExp(m[2],m[3]);}catch(e){continue;}va"
+        + "r out=raw.replace(re,m[5]);if(out===raw)continue;try{if(new URL(out).origin===location.origin)return out;}catch(e){}}}}catch(e){}return '';}function p"
+        + "erfM3u8(){try{if(!window.performance||!performance.getEntriesByType)return '';var es=performance.getEntriesByType('resource');var found=[];for(var i=0"
+        + ";i<es.length;i++){var u=es[i].name||'';if(es[i].initiatorType==='iframe'||es[i].initiatorType==='navigation'){var pu='';try{var uo=new URL(u);uo.searchParams.forEach(function(val){if(!pu&&/\\.m3u8($|[?#])/i.test(val)){try{pu=new URL(val,u).href;}catch(e2){}}});}catch(e1){}if(!pu)continue;u=pu;}if(/\\.m3u8($|[?&#])/i.test(u)&&found.indexOf(u)<0)found.push(u);}if(found.length===1)return found[0];return '';"
+        + "}catch(e){return '';}}function frameStream(){try{var AD=/(^|[\\s_\\-])(ad|ads|advert|advertisement|banner|sponsor|sponsored|promotion)([\\s_\\-]|$)/i;var "
+        + "PL=/(^|[\\s_\\-])(player|playbox|dplayer)([\\s_\\-]|$)/i;var RC=/(^|[\\s_\\-])(recommend|recommended|related|thumbnail|thumbnails|preview|previews|more-vide"
+        + "os|sidebar|also-watch)([\\s_\\-]|$)/i;function cx(el){return __museNeg(((el.getAttribute&&el.getAttribute('class'))||'')+' '+((el.getAttribute&&el.getAttribute('id'))||''));}function up(el,re){var d=el.ownerDocument,n=el;while(n&&n!==d.body&&n!==d.documentElement){if(re.test(cx(n)))return true;n=n.parentElement;"
+        + "}return false;}var fr=document.querySelectorAll('iframe');for(var k=0;k<fr.length;k++){var f=fr[k];if(up(f,AD)||!up(f,PL))continue;var d=null,w=null;t"
+        + "ry{d=f.contentDocument;w=f.contentWindow;}catch(e){}if(!d||!d.body)continue;var vs=d.querySelectorAll('video'),best=null,bs=-1;for(var i=0;i<vs.length"
+        + ";i++){var v=vs[i];if(up(v,AD)||up(v,RC)||(v.loop&&v.muted))continue;var r=v.getBoundingClientRect(),a=r.width*r.height;if(a>bs){bs=a;best=v;}}if(best)"
+        + "{var s='';try{s=best.currentSrc||best.getAttribute('src')||'';}catch(e){}if(/^https?:/i.test(s)&&isStreamUrl(s))return s;}try{var es=w.performance.get"
+        + "EntriesByType('resource'),fl=[];for(var j=0;j<es.length;j++){var u=es[j].name||'';if(/\\.m3u8($|[?&#])/i.test(u)&&fl.indexOf(u)<0)fl.push(u);}if(fl.len"
+        + "gth===1)return fl[0];}catch(e){}}return '';}catch(e){return '';}}/*2026-11-30 批2（借鉴 Hentai-Park 思路自写）：只新增认法——KVS 去 _redirect/优先 get_file、mediaDefinitions mp4 回落、混淆元组只做字典替换不执行；认不出照原路*/function __museKvsRedir(fv){var r={};try{if(fv&&typeof fv==='object'){for(var k in fv){var m=/^(video_(?:alt_)?url[0-9]*)_redirect$/.exec(k);if(m&&String(fv[k])==='1')r[m[1]]=1;}}}catch(e){}try{var ss=document.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf('_redirect')<0)continue;var re=/(video_(?:alt_)?url[0-9]*)_redirect[ ]*:[ ]*['\"]?1['\"]?/g;var m2;while((m2=re.exec(t))!==null)r[m2[1]]=1;}}catch(e){}return r;}function __museKvsPick(list,fv){try{if(!list||!list.length)return list;var rd=__museKvsRedir(fv);var keep=[],gf=[];for(var i=0;i<list.length;i++){var x=list[i];var k=x.o===0?'video_url':x.o===1?'video_alt_url':'video_alt_url'+x.o;if(rd[k])continue;keep.push(x);if(/\\/get_file\\//.test(x.u))gf.push(x);}if(gf.length)return gf;if(keep.length)return keep;}catch(e){}return list;}function __museMdMp4(){try{var ss=document.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf('mediaDefinitions')<0)continue;var re=/\\{[^{}]*\"videoUrl\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"[^{}]*\\}/g;var m,best=null;while((m=re.exec(t))!==null){var o=m[0];var u=m[1].replace(/\\\\\\//g,'/');if(!/^https?:/i.test(u))continue;if(/\"remote\"\\s*:\\s*true/.test(o))continue;var fm=/\"format\"\\s*:\\s*\"([^\"]*)\"/.exec(o);var f=fm?fm[1].toLowerCase():'';if(f!=='mp4'&&!(!f&&/\\.mp4(\\?|$)/i.test(u)))continue;if(!isStreamUrl(u))continue;var hm=/\"height\"\\s*:\\s*\"?(\\d+)/.exec(o)||/\"quality\"\\s*:\\s*\"?(\\d+)/.exec(o);var h=hm?parseInt(hm[1],10):0;var d=/\"defaultQuality\"\\s*:\\s*true/.test(o)?1:0;if(!best||d>best.d||(d===best.d&&h>best.h))best={u:u,h:h,d:d};}if(best)return best.u;}}catch(e){}return '';}function __musePkLit(s){return s.replace(/\\\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\\\\'\"nrt])/g,function(_,e){if(e.charAt(0)==='u'||e.charAt(0)==='x')return String.fromCharCode(parseInt(e.slice(1),16));return e==='n'?'\\n':e==='r'?'\\r':e==='t'?'\\t':e;});}function __musePackDec(t){var out=[];try{var re=/\\}\\s*\\(\\s*'((?:\\\\.|[^'\\\\])*)'\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*'((?:\\\\.|[^'\\\\])*)'\\.split\\(\\s*'\\|'\\s*\\)/g;var m;while((m=re.exec(t))!==null&&out.length<6){var a=parseInt(m[2],10),c=parseInt(m[3],10);if(a<2||a>62||c>20000)continue;var p=__musePkLit(m[1]),k=__musePkLit(m[4]).split('|');var dict={};for(var i=0;i<c;i++){if(k[i])dict[tokOf(i,a)]=k[i];}out.push(p.replace(/\\b[0-9a-zA-Z]+\\b/g,function(w){return Object.prototype.hasOwnProperty.call(dict,w)?dict[w]:w;}));}}catch(e){}return out;}function __musePackedAny(kind){try{var ss=document.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf(\".split('|')\")<0)continue;var ps=__musePackDec(t);for(var j=0;j<ps.length;j++){var re=/(?:file|src|source|hls[0-9]?|videoUrl|url)['\"]?\\s*[:=]\\s*['\"](https?:\\/\\/[^'\"\\s\\\\]+)['\"]/g;var m,first='';while((m=re.exec(ps[j]))!==null){var u=m[1];if(!isStreamUrl(u))continue;if(/\\.m3u8/i.test(u))return u;if(!first)first=u;}if(first&&kind!=='m3u8')return first;}}}catch(e){}return '';}/*push v53 KVS*/function __museKvsDecl(){try{if(window.__museKvsC!==undefined&&window"
+        + ".__museKvsC.h===location.href)return window.__museKvsC.v;var list=[];function add(u,t,ord,sz){if(!u||typeof u!=='string')return;u=u.trim();if(u.indexO"
+        + "f('function/')===0)return;var a=absUrl(u);if(!/^https?:/i.test(a)||!isStreamUrl(a))return;var h=0;var ts=String(t||'');var m=/([0-9]{3,4})[pP]/.exec(t"
+        + "s);if(m)h=parseInt(m[1],10);else{var mk=/([0-9])[kK]/.exec(ts);if(mk){var kn=parseInt(mk[1],10);h=kn===8?4320:kn===4?2160:kn===2?1440:kn*540;}else{var"
+        + " ms=/[0-9]+[xX]([0-9]+)/.exec(String(sz||''));if(ms)h=parseInt(ms[1],10);}}var w=0;var mw=/([0-9]+)[xX]([0-9]+)/.exec(String(sz||''));if(mw){w=parseIn"
+        + "t(mw[1],10);if(!h)h=parseInt(mw[2],10);}list.push({u:a,h:h,w:w,t:ts,o:ord});}var fv=null;try{fv=window.flashvars;}catch(e){fv=null;}var ds='';try{if(f"
+        + "v&&fv.default_slot!=null)ds=String(fv.default_slot);}catch(e){}if(fv&&typeof fv==='object'){add(fv.video_url,fv.video_url_text,0,fv.video_url_size);fo"
+        + "r(var i=1;i<10;i++){var key=i===1?'video_alt_url':'video_alt_url'+i;add(fv[key],fv[key+'_text'],i,fv[key+'_size']);}}if(!list.length){var ss=document."
+        + "querySelectorAll('script');for(var s=0;s<ss.length&&!list.length;s++){var tx=ss[s].textContent||'';if(tx.indexOf('video_url')<0||(tx.indexOf('kt_playe"
+        + "r')<0&&tx.indexOf('flashvars')<0))continue;if(!ds){var mds=/default_slot[ ]*:[ ]*'([0-9]+)'/.exec(tx);if(mds)ds=mds[1];}var mp={};var re=/(video_(?:al"
+        + "t_)?url[0-9]*)(_text|_size)?[ ]*:[ ]*'([^']*)'/g;var mm;while((mm=re.exec(tx))!==null){var kk=mm[1];if(!mp[kk])mp[kk]={};mp[kk][mm[2]==='_text'?'t':(m"
+        + "m[2]==='_size'?'s':'u')]=mm[3];}var ks=['video_url','video_alt_url'];for(var j=2;j<10;j++)ks.push('video_alt_url'+j);for(var q=0;q<ks.length;q++){var "
+        + "e2=mp[ks[q]];if(e2)add(e2.u,e2.t,q,e2.s);}}}if(!list.length){try{var sv=mainVideo();if(!sv||sv.querySelectorAll('source[src]').length<2){var vs0=document.querySelectorAll('video');sv=null;for(var vq=0;vq<vs0.length;vq++){if(vs0[vq].querySelectorAll('source[src]').length>=2&&!hasAdMark(vs0[vq])){sv=vs0[vq];break;}}}if(sv){var so=sv.querySelectorAll('source[src]');var at=['size','label','res','data-res','data-quality','quality','data-label','title'];for(var si=0;si<so.length;si++){var sE=so[si];var su=sE.getAttribute('src')||'';var st='';for(var ai=0;ai<at.length&&!st;ai++){st=String(sE.getAttribute(at[ai])||'').trim();}if(/^[0-9]{3,4}$/.test(st))st+='p';if(!/[0-9]{3,4}[pP]|[0-9][kK]/.test(st)){var um=/(?:^|[^0-9])([0-9]{3,4})[pP](?:[^a-zA-Z0-9]|$)/.exec(su);if(um)st=(st?st+' ':'')+um[1]+'p';}add(su,st,so.length-1-si,'');}var kq={},l2=[];for(var x0=0;x0<list.length;x0++){var kx=list[x0].h>0?('h'+list[x0].h):('t'+(list[x0].t||list[x0].u));if(kq[kx])continue;kq[kx]=1;l2.push(list[x0]);}list=l2.length>=2?l2:[];if(list.length&&!ds)ds=String(so.length);}}catch(e){list=[];}}if(!list.length){try{var a2=__museScriptTiers();for(var a2i=0;a2i<a2.length;a2i++)add(a2[a2i].u,a2[a2i].t,a2.length-1-a2i,'');if(list.length>=2){if(!ds)ds=String(a2.length);}else list=[];}catch(e){list=[];}}list=__museKvsPick(list,fv);var best=null;for(var b=0;b<list.length;b++){var x=list[b];if(!best||x.h>best.h||(x.h===best.h&&x.o>best.o"
+        + "))best=x;}var v=best?{u:best.u,t:best.t||(best.h?best.h+'p':''),n:list.length,all:list,ds:ds}:null;window.__museKvsC={h:location.href,v:v};return v;}c"
+        + "atch(e){return null;}}function preloadM3u8(){try{var ls=document.querySelectorAll('link[rel=\"preload\"][href*=\".m3u8\"]');for(var i=0;i<ls.length;i++){var h=ls[i].href||'';if(/^https?:/i.test(h)&&isStreamUrl(h))return h;}}catch(e){}return '';}function mainStream(){try{var md0=mediaDefDefault();if(md0)return md0;var kv0=__museKvsDecl();if(kv0&&kv0.u)return kv0.u;var pm=preloadM3u8();if(pm)return pm;var h5=__museH5Hls();if(h5)return h5;var mv="
+        + "mainVideo();if(mv&&!adPlaying()){var s=vidSrc(mv);if(s&&/^https?:/i.test(s)&&isStreamUrl(s))return s;}try{var c=window.player_aaaa||window.player_data"
+        + "||window.player_config||window.MacPlayer;if(c&&c.url&&isStreamUrl(c.url))return absUrl(c.url);}catch(e){}var md=mediaDefDefault();if(md)return md;var "
+        + "pk=packedSource();if(pk)return pk;var pf=perfM3u8();if(pf)return pf;var fsr=frameStream();if(fsr)return fsr;var mp4d=__museMdMp4();if(mp4d)return mp4d;var pka=__musePackedAny('');if(pka)return pka;return '';}catch(e){return '';}}function m"
+        + "ediaDefAll(){var out=[];try{var ss=document.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';var k=t.indexOf('media"
+        + "Definitions');if(k<0)continue;var a=t.indexOf('[',k);if(a<0||a-k>40)continue;var dep=0,q='',e=-1;for(var p=a;p<t.length;p++){var ch=t.charAt(p);if(q){"
+        + "if(ch==='\\\\'){p++;continue;}if(ch===q)q='';continue;}if(ch==='\"'||ch===\"'\"){q=ch;continue;}if(ch==='[')dep++;else if(ch===']'){dep--;if(dep===0){e=p;b"
+        + "reak;}}}if(e<0)continue;var seg=t.substring(a,e+1);var objs=[],od=0,oq='',os=-1;for(var c=0;c<seg.length;c++){var cc=seg.charAt(c);if(oq){if(cc==='\\\\'"
+        + "){c++;continue;}if(cc===oq)oq='';continue;}if(cc==='\"'||cc===\"'\"){oq=cc;continue;}if(cc==='{'){if(od===0)os=c;od++;}else if(cc==='}'){od--;if(od===0&&"
+        + "os>=0){objs.push(seg.substring(os,c+1));os=-1;}}}for(var oi=0;oi<objs.length&&out.length<8;oi++){var o=objs[oi];var m=/\"videoUrl\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\"
+        + ".)*)\"/.exec(o);if(!m)continue;var u=m[1].replace(/\\\\\\//g,'/');if(!/^https?:/i.test(u))continue;if(/\"remote\"\\s*:\\s*true/.test(o))continue;var fm=/\"form"
+        + "at\"\\s*:\\s*\"([^\"]*)\"/.exec(o);var isH=fm?fm[1].toLowerCase()==='hls':/\\.m3u8/i.test(u);if(!isH)continue;var hm=/\"height\"\\s*:\\s*\"?(\\d+)/.exec(o)||/\"qual"
+        + "ity\"\\s*:\\s*\"?(\\d+)/.exec(o);var dq=/\"defaultQuality\"\\s*:\\s*true/.test(o)?1:0;var dup=false;for(var j=0;j<out.length;j++)if(out[j].u===u)dup=true;if(!d"
+        + "up)out.push({u:u,h:hm?parseInt(hm[1],10):0,d:dq});}if(out.length)return out;}}catch(e){}return out;}function declMasterSrc(){try{var s=packedSource();if(s&&/\\.m3u8/i.test(s))return s;}catch(e){}/*2026-11-29 A：站方 stream_data 声明的全档主清单（m3u8 键）*/try{var sd=window.stream_data;if(sd&&typeof sd==='object'){var m=sd.m3u8;if(m&&typeof m==='object'&&m.length!==undefined)m=m[0];if(typeof m==='string'&&/^https?:\\/\\//i.test(m)&&/\\.m3u8/i.test(m))return m;}}catch(e){}try{var pkm=__musePackedAny('m3u8');if(pkm)return pkm;}catch(e){}try{var h5m=__museH5Hls();if(h5m&&/\\.m3u8/i.test(h5m))return h5m;}catch(e){}return '';}function __museScriptTiers(){try{var docs=[document];try{var fr=document.querySelectorAll('iframe');for(var i=0;i<fr.length&&docs.length<6;i++){try{var fd=fr[i].contentDocument;if(fd&&fd.documentElement)docs.push(fd);}catch(e){}}}catch(e){}for(var di=0;di<docs.length;di++){var d=docs[di];var base=d.URL||location.href;var ss=d.querySelectorAll('script');for(var s=0;s<ss.length;s++){var t=ss[s].textContent||'';if(t.length>300000||!/\\.(m3u8|mp4)/i.test(t))continue;var re=/\\{[^{}]{0,600}?\\}/g;var m,run=[],lastEnd=-1,best=[];while((m=re.exec(t))!==null){var o=m[0];var um=/(?:^|[{,\\s])['\"]?(?:src|file|url)['\"]?\\s*:\\s*['\"]([^'\"\\s]+\\.(?:m3u8|mp4)(?:[?#][^'\"\\s]*)?)['\"]/i.exec(o);var lm=/(?:^|[{,\\s])['\"]?(?:size|label|res|quality|height)['\"]?\\s*:\\s*['\"]?([^'\",}\\s][^'\",}]{0,15})/i.exec(o);if(!um||!lm){if(run.length>best.length)best=run;run=[];lastEnd=-1;continue;}if(lastEnd>=0&&!/^\\s*,\\s*$/.test(t.slice(lastEnd,m.index))){if(run.length>best.length)best=run;run=[];}var u='';try{u=new URL(um[1],base).href;}catch(e){}if(!u){lastEnd=-1;continue;}var lb=String(lm[1]).trim();if(/^[0-9]{3,4}$/.test(lb))lb+='p';run.push({u:u,t:lb});lastEnd=m.index+o.length;}if(run.length>best.length)best=run;if(best.length>=2){var seen={},outA=[];for(var k=0;k<best.length;k++){if(seen[best[k].u]||seen['t'+best[k].t])continue;seen[best[k].u]=1;seen['t'+best[k].t]=1;outA.push(best[k]);}if(outA.length>=2)return outA;}}}}catch(e){}return [];}function __museH5Hls(){try{var ss=document.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf('setVideoHLS')<0)continue;var m=/setVideoHLS\\(\\s*['\"]([^'\"]+)['\"]/.exec(t);if(m){var u=absUrl(m[1]);if(/^https?:/i.test(u)&&isStreamUrl(u))return u;}}}catch(e){}return '';}"
+        + "function hasMainPlayer(){try{try{if(__museKvsDecl())return true;}catch(e){}var mv=mainVideo()"
+        + ";if(mv){var s='';try{s=mv.currentSrc||'';}catch(e){}if(!s){try{s=mv.getAttribute('src')||'';}catch(e){}}if(s===location.href)s='';if(s)return true;try"
+        + "{if(mv.paused===false)return true;}catch(e){}}}catch(e){}try{if(document.querySelector('video-player,[data-playback-player]'))return true;}catch(e){}t"
+        + "ry{if(mainVideoSrc())return true;}catch(e){}try{var c=window.player_aaaa;if(c)return true;}catch(e){}try{if(mediaDefDefault())return true;}catch(e){}t"
+        + "ry{if(packedSource())return true;}catch(e){}try{if(dp&&dp.line)return true;}catch(e){}try{if(out&&out.length)return true;}catch(e){}try{if(subs&&subs."
+        + "length)return true;}catch(e){}try{var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){var s='';try{s=fs[i].getAttribute('src')||fs"
+        + "[i].src||'';}catch(e2){}if(s&&(/\\/static\\/player\\//i.test(s)||/dplayer\\.html/i.test(s)||/artplayer\\.html/i.test(s)||/ckplayer\\.html/i.test(s)||/art\\.p"
+        + "hp/i.test(s)))return true;}}catch(e){}return false;}function playerCfg(){try{var c=window.player_aaaa||window.player_data||window.player_config||windo"
+        + "w.MacPlayer;if(!c)return '';return JSON.stringify(c);}catch(e){return '';}}return JSON.stringify({lines:out,diag:diag,pic:picOf(),player:playerCfg(),c"
+        + "urEpName:(dp&&dp.curName)||curEpName,iframeVideo:iframeVideo(),origin:location.origin,vid:vid,sid:sid,ep:curEp,mainStream:(dp&&dp.curUrl)||mainStream("
+        + "),mainVideo:mainVideoSrc(),kvsQ:(function(){var k=__museKvsDecl();return k?(k.t||'-'):'';})(),kvsU:(function(){var k=__museKvsDecl();return k?k.u:'';}"
+        + ")(),kvsAll:(function(){var k=__museKvsDecl();return k&&k.all?k.all:[];})(),kvsDs:(function(){var k=__museKvsDecl();return k&&k.ds?k.ds:'';})(),adSrcs:"
+        + "adSrcs(),hlsDefs:mediaDefAll(),declMaster:declMasterSrc(),adPlaying:adPlaying()?1:0,subEps:subs,hasMainPlayer:hasMainPlayer()?1:0,tabsFound:(gen?gen.t"
+        + "absFound:0),epsFound:(gen?gen.epsFound:0),tabsPending:(gen?gen.tabsPending:0),preloadTabs:(gen?gen.preloadTabs:[]),preloadActive:(gen?gen.preloadActiv"
+        + "e:-1),tabLines:((sorted.length===0&&!dp)?1:0)});})()";
+    // push v16：gaze 懒加载面板预加载——点 tab / 判面板出集的两段小 JS（%d 是探针
+    // __musePreloadTabs 里的下标；助手未就绪或序号越界时返回 '0'，调用方按超时处理）。
+    private static final String PRELOAD_CLICK_JS = "(function(){try{return window.__musePreloadClick&&window.__musePreloadClick(%d)?'1':'0';}catch(e){return '0';}})()";
+    private static final String PRELOAD_READY_JS = "(function(){try{return window.__musePreloadReady&&window.__musePreloadReady(%d)?'1':'0';}catch(e){return '0';}})()";
+    private static final String VIDEO_PROBE = "(function(){try{function hasM(el){var n=el;while(n&&n!==document.body){var c=((n.getAttribute('class')||'')+' '+(n.getAttribute('id')||''));if(/(^|[\\s_\\-])(ad|ads|advert|advertisement|banner|sponsor|sponsored|promotion)([\\s_\\-]|$)/i.test(c))return "
+                    + "true;n=n.parentElement;}return false;}function gif(v){var c=v.getAttribute('class')||'';if(/gifVideo|lazyVideo/i.test(c))return true;if(v.hasAttribute&&v.hasAttribute('data-mp4'))return true;return false;}function "
+                    + "rec(el){var n=el;while(n&&n!==document.body){var c=((n.getAttribute('class')||'')+' '+(n.getAttribute('id')||''));if(/(^|[\\s_\\-])(recommend|recommended|related|thumbnail|thumbnails|preview|previews|more-videos|sidebar|also-watch)([\\s_\\-]|$)/i.test(c))return "
+                    + "true;n=n.parentElement;}return false;}function hid(v){if(v.hidden)return true;if(/(^|[\\s_\\-])(displayNone|display-none|hidden|hide|invisible|collapsed)([\\s_\\-]|$)/i.test(((v.getAttribute('class')||'')+' "
+                    + "'+(v.getAttribute('id')||''))))return true;var s=v.getAttribute('style')||'';if(/display\\s*:\\s*none/i.test(s)||/visibility\\s*:\\s*hidden/i.test(s))return true;try{var cs=getComputedStyle(v);if(cs&&(cs.display==='none'||cs.visibility==='hidden'))return "
+                    + "true;}catch(e){}var w=v.getAttribute('width'),h=v.getAttribute('height');if((w!==null&&parseInt(w,10)===0)||(h!==null&&parseInt(h,10)===0))return true;return false;}function area(v){try{var r=v.getBoundingClientRect();if(r&&r.width>0&&r.height>0)return "
+                    + "r.width*r.height;}catch(e){}var w=parseInt(v.getAttribute('width')||'0',10),h=parseInt(v.getAttribute('height')||'0',10);if(w>0&&h>0)return w*h;try{var a=v.videoWidth||0,b=v.videoHeight||0;if(a>0&&b>0)return "
+                    + "a*b;}catch(e){}return 0;}function mainV(){var vs=document.querySelectorAll('video');var best=null,bs=-1;for(var i=0;i<vs.length;i++){var v=vs[i];if(gif(v)||hasM(v)||rec(v)||hid(v))continue;var s=area(v);if(s>bs){bs=s;best=v;}}return "
+                    + "best;}var v=mainV();if(!v)return '';var s=v.currentSrc||v.src||'';if(s===location.href)s='';if(s&&/^https?:/i.test(s))return s;if(v.querySelector){var qs=v.querySelectorAll('source');for(var i=0;i<qs.length;i++){var "
+                    + "q=qs[i].currentSrc||qs[i].src||'';if(q&&q!==location.href&&/^https?:/i.test(q))return q;}}return (s&&s!==location.href)?s:'';}catch(e){return ''}})()";
+    // TV push v4 fix 3(a)：点推时现扫——同源 iframe 里的 video.currentSrc（dplayer/ArtPlayer
+    // 在 iframe 里播；电视原生 HLS 时 .m3u8 不走 shouldInterceptRequest，嗅探抓不到）。
+    // 只读一层 iframe，跨域取 contentDocument 会抛，由每层 try/catch 吞掉；只回流地址
+    // （含 .m3u8/.mp4），Java 侧再过 isPushStreamUrl 精确门。探针跑时播放器可能还没挂载，
+    // 所以不在 PROBE_JS 里只读一次，而是在点推那一刻现扫。
+    private static final String IFRAME_VIDEO_PROBE =
+            "(function(){try{var fs=document.querySelectorAll('iframe');"
+                    + "for(var i=0;i<fs.length;i++){try{var d=fs[i].contentDocument;if(!d)continue;"
+                    + "var v=d.querySelector('video');if(!v)continue;"
+                    + "var s=v.currentSrc||v.src||'';if(s&&/\\.m3u8|\\.mp4/i.test(s))return s;}catch(e){}}"
+                    + "return ''}catch(e){return ''}})()";
+    // push v1: 浏览器转原生播放状态（嗅探到的直链 + 多线探针结果 + 当前页信息）。
+    private volatile String mPushLastSniff;
+    private volatile long mPushSniffAt;
+    // push v10：嗅流所属页（嗅到流时记 mPushPageUrl；切页时清，与流同生死，免得旧页流串到新页）。
+    private volatile String mPushSniffPageUrl = "";
+    // push v8：探针带回的主片流（声明地址）+ 广告流黑名单 + 片头广告播放中（PROBE_JS 新字段；切页时清）。
+    private volatile String mPushMainStream = "";
+    /** push v43/v25：探针带回的站方各档 hls（JSON 数组 [{u,h,d}]）与页面声明的主清单——推送多画质升级用（PushMultiRes）。 */
+    private volatile String mPushHlsDefs = "";
+    private volatile String mPushDeclMaster = "";
+    // push v53：探针取到的 KVS（kt_player）站方声明主片地址；切页时清。用于推送带 Cookie 与日志去重。
+    private volatile String mPushKvsUrl = "";
+    /** v54：站方 kt_player 声明的全部档位（探针 kvsAll 原样 JSON）与站方默认档序号（default_slot，1 起）；本次推的不是声明地址时清空。 */
+    private volatile String mPushKvsAll = "";
+    private volatile String mPushKvsDs = "";
+    private volatile String mPushKvsLogged = "";
+    private volatile java.util.Set<String> mPushAdSrcs = java.util.Collections.emptySet();
+    private volatile boolean mPushAdPlaying = false;
+    // push v11 B2：探针判定本页有主播放器（主视频直链 / player_aaaa / packed source / .dplayer / 有线路表 / 有子帖表 / 播放器型 iframe 任一成立）；切页时清，不许留旧页的 true。
+    private volatile boolean mPushHasMainPlayer = false;
+    private volatile Map<String, String> mPushSniffedHeaders;
+    // 2026-12-04 push rou：本页最近一条清单嗅流（见 notePushManifest / pushPreferManifest）。
+    private volatile String mPushManifest = "";
+    private volatile long mPushManifestAt;
+    private volatile String mPushManifestPage = "";
+    private volatile Map<String, String> mPushManifestHeaders;
+    private volatile String mPushProbeLines = "";
+    // push v9：子页解析进行中守卫（同页重复点推只解析一次；切页时清）。
+    private volatile boolean mPushSubResolving = false;
+    private volatile String mPushSubResolveUrl = "";
+    // TV push v4 fix 1：探针 player.url（player_aaaa 直链等），探针无 player 时清空；取流时过 isPushStreamUrl 门。
+    private volatile String mPushProbePlayerUrl = "";
+    // TV push v4 fix 3(b)：探针在同源 iframe 里见到的视频流 + 时间戳（120 秒窗口，与 hasFreshPushSniff 同口径）。
+    private volatile String mPushIframeVideo = "";
+    private volatile long mPushIframeVideoAt;
+    private volatile String mPushProbePageUrl = "";
+    private volatile boolean mPushPlayPending = false;
+    private volatile String mPushPagePic = "";
+    // push v33 M1：推送带简介/年份/地区——页完时从当前页 DOM 只读取一次（零网络请求），切页即清。
+    private volatile String mPushPageContent = "";
+    private volatile String mPushPageYear = "";
+    private volatile String mPushPageArea = "";
+    private volatile String mPushPageOgPic = "";
+    private volatile String mPushMetaPageUrl = "";
+    private static final String PUSH_META_JS = "(function(){try{function cl(s){return (s||'').replace(/[\\s\\u00a0\\u3000]+/g,' ').trim();}function codey(s){return /window\\.|function\\s*\\(|=\\s*\\[|[{}]|=>|\\bvar\\s/.test(s);}var c='';var m=document.querySelector('meta[property=\"og:description\"]');if(m&&cl(m.content).length>=20)c=cl(m.content);if(!c){m=document.querySelector('meta[name=\"description\"]');if(m&&cl(m.content).length>=20)c=cl(m.content);}if(!c){var ds=document.querySelectorAll('div[class*=\"desc\"],div[class*=\"content\"],div[class*=\"intro\"]');for(var i=0;i<ds.length&&i<40;i++){var cn=ds[i].getAttribute('class')||'';if(/^list/i.test(cn))continue;var t=cl(ds[i].innerText||'');if(t.length>=20&&t.length<=3000&&!codey(t)){c=t;break;}}}if(codey(c))c='';var y='',a='';var es=document.querySelectorAll('li,dd,p,span,div');for(var k=0;k<es.length&&k<4000&&(!y||!a);k++){var tx=cl(es[k].textContent||'');if(tx.length>40)continue;var lb=tx.match(/^(年份|年代|地区)[：:]$/);if(lb&&es[k].parentElement){var pt=cl(es[k].parentElement.textContent||'');var ix=pt.indexOf(tx);tx=ix>=0?(tx+pt.slice(ix+tx.length).slice(0,40)):tx;}var ym=tx.match(/^(?:年份|年代)[：:]\\s*([0-9]{4})(?![0-9])/);if(ym&&!y)y=ym[1];var am=tx.match(/^地区[：:]\\s*([^\\s：:]{1,12})(?:\\s|$)/);if(am&&!a&&!/[：:]/.test(tx.slice(am[0].length).split(' ')[0]||''))a=am[1];}var p='';var og=document.querySelector('meta[property=\"og:image\"]');if(og&&og.content){try{p=new URL(og.content,location.href).href}catch(e){p=og.content}}return JSON.stringify({c:c.slice(0,1500),y:y,a:a,p:p});}catch(e){return '';}})()";
+    private volatile String mPushPageUrl = "";
+    // 批 A R1（2026-12-01）：当前主文档主机命中的内置广告名单项（未命中为空）。页面自己的域名、同站子请求不按名单拦——
+    // 名单里误收的站主域（eporner/youporn/redtube…）以后即使再混进来，也不会把整站首页拦成空白。主框请求与 onPageStarted 各记一次。
+    private volatile String mAdPageHit = "";
+    // push v3：探针补跑状态（选集表可能是 JS 后渲染的，页完那一刻还没进 DOM）。
+    private Runnable mPushProbeRetry;
+    private int mPushProbeRetryCount;
+    private String mPushProbeRetryPageUrl = "";
+    private ActivityWebPlayBinding mBinding;
+    private WebResourceResponse mEmpty;
+    // 1080 视口：本页是否已注过视口宽度（onPageStarted 重置，onPageCommitVisible 只注一次）。
+    private boolean mViewportInjected;
+    private HashSet<String> mBlockedHosts = new HashSet<>();
+    private HashSet<String> mResErrUrls = new HashSet<>();
+    private HashSet<String> mConsoleErrSeen = new HashSet<>();
+    private Runnable mForceShowWeb;
+    // 黑屏修复 F：v96 首扫前“藏页面”改用近透明（不再设 INVISIBLE）。INVISIBLE 会让 WebView 内核把页面当后台，
+    // 站方播放器若在藏着时自动起播，视频画面层挂不上（有声无画、控制栏点不出）。近透明下页面始终在前台。
+    // mWebHidden=true 期间吞掉触摸/鼠标/按键，等同原来 INVISIBLE 不可点。
+    private boolean mWebHidden;
+    // 非 0：alpha=0 时系统渲染层可能整块跳过 WebView 绘制，等于又让页面停画；1% 透明度肉眼看不见（hsck 横幅照样不闪）。
+    private static final float WEB_HIDE_ALPHA = 0.01f;
+    private WebChromeClient mChromeClient;
+    private View mCustomView;
+    private WebChromeClient.CustomViewCallback mCustomCallback;
+    private ArrayList<String> mNames = new ArrayList<>();
+    private ArrayList<String> mIds = new ArrayList<>();
+    private ArrayList<WebFlag> mWebFlags = new ArrayList<>();
+    private HashMap<String, String> mHeader;
+    private String mTitle = "";
+    private String mKey = "";
+    private String mFlag = "";
+    private String mClick = "";
+    private String mAnchorUrl = "";
+    /** v61：主页是发布站/跳转页时其 host（VideoActivity 传进来）；该页上的人工点按跳转放行。 */
+    private String mJumpHost = "";
+    /** v72：用户是否已点按——mJumpHost 只在用户点按前跟进初始页跳转。 */
+    private boolean mUserGestured = false;
+    /** v73:经放行的点按/新窗口到达新页时,让 mJumpHost 跟到新页一次(修 v72 mUserGestured 缺陷)。 */
+    private boolean mFollowJumpHost = false;
+    /** v76：跳转已用——v61/v74/v92 放行一次跨站跳转后记下起跳 host；真实站落地时清 mJumpHost，之后真实站上的跨站点击不再放行（假分类/假视频）。 */
+    private boolean mJumpUsed = false;
+    private String mJumpOriginHost = null;
+    /** push v49/v33（123av 弹窗修法 1）：已按结构核实是「跳转页」的 host（站内深链少、不是真实站）。v61 带手势放行只在
+     * mJumpHost == 当前 host 且已核实时才生效——入口按 host 兜底默认出来的 mJumpHost 不再凭空享有放行；核实为真实站则清 mJumpHost。 */
+    private String mJumpPageHost = null;
+    /** push v49/v33：本页「拦外站跳转」日志计数（每页上限 20 行，新页清零）。 */
+    private int mAdJumpLogN = 0;
+    /** push v23 P2'：点按意图记录——{所点本站 <a> 的地址, 点按所在页地址}；页面 window 捕获阶段 click 监听经 JS 桥写入
+     * （只记录，永不放行）。非链接点按写 {"", 页}；新页开始导航即清。字段跟本浏览器实例走，不是全局状态。 */
+    private volatile String[] mClickMark = null;
+    /** push v28 F2a：按下记录（mousedown/pointerdown 捕获阶段，格式同 mClickMark）——广告脚本可能在按下那一刻就开窗，
+     * 早于 click 记录；只用于新窗口路径判定，主框路径不用（主框照 v23 只认 click）。新页开始导航即清。 */
+    private volatile String[] mPressMark = null;
+    /** 2026-12-04 x99dh：站方按钮自身点击处理发起的 window.open 记录 {目标地址, 所在页, 时刻}；只给新窗口路径用，新页开始导航即清。 */
+    private volatile String[] mOwnOpen = null;
+    /** push v23 P2'：主框最近一次开始导航的地址——拦下劫持后还原用户本意前，判断主框是否已在去那个链接的路上。 */
+    private volatile String mClickLastStarted = "";
+    // v93 跳转链路(v73 起放 Activity 层:onCreateWindow 放行中转跳转后也要记,供 302 跟进认)。
+    private String mJumpAnchorHost = null;
+    private String mJumpRelayHost = null;
+    private long mJumpChainUntil = 0;
+    private boolean mBlankRecovered = false;
+    private int mValidatorLogs = 0;
+    private int mPosition;
+    private boolean mBarsVisible = true;
+
+    /** 一条线路：名 + 该线路的集列表（名/标识），页内切线路时整组换。 */
+    private static class WebFlag {
+        final String flag;
+        final ArrayList<String> names;
+        final ArrayList<String> ids;
+
+        WebFlag(String flag, ArrayList<String> names, ArrayList<String> ids) {
+            this.flag = flag;
+            this.names = names;
+            this.ids = ids;
+        }
+    }
+
+    public static void start(Activity activity, String title, String url, Map<String, String> header, ArrayList<String> names, ArrayList<String> ids, int position, String key, String flag, String click, ArrayList<String> flags) {
+        // v75：不传 jumpHost 的入口也按入口 URL 的 host 算——主页浏览器入口（HomePageFragment.openBrowser）
+        // 走这条重载，之前传 "" 导致 mJumpHost 为空，v61/v74 永远不生效，发布站/中间页跳转全被拦。
+        String host = "";
+        try {
+            if (!TextUtils.isEmpty(url)) host = Uri.parse(url).getHost();
+        } catch (Exception ignored) {
+        }
+        start(activity, title, url, header, names, ids, position, key, flag, click, flags, host == null ? "" : host);
+    }
+
+    /**
+     * 纯网页源进站主页（Liu 2026-11-23 方案 A）：主页入口专用——与上面 11 参 start 同路（jumpHost 按入口 host），
+     * 只多带 homeEntry，顶栏才显示「切源」。蜘蛛源 VideoActivity 的网页播放入口不走这里，不显示切源。
+     */
+    public static void startHome(Activity activity, String title, String url, String key, String click) {
+        String host = "";
+        try {
+            if (!TextUtils.isEmpty(url)) host = Uri.parse(url).getHost();
+        } catch (Exception ignored) {
+        }
+        start(activity, title, url, null, null, null, 0, key, "", click, null, host == null ? "" : host, true);
+    }
+
+    /** v61：带跳转页 host 的重载——主页是发布站/跳转页时，把其 host 传进来放行该页上的人工点按跳转。 */
+    public static void start(Activity activity, String title, String url, Map<String, String> header, ArrayList<String> names, ArrayList<String> ids, int position, String key, String flag, String click, ArrayList<String> flags, String jumpHost) {
+        start(activity, title, url, header, names, ids, position, key, flag, click, flags, jumpHost, false);
+    }
+
+    private static void start(Activity activity, String title, String url, Map<String, String> header, ArrayList<String> names, ArrayList<String> ids, int position, String key, String flag, String click, ArrayList<String> flags, String jumpHost, boolean homeEntry) {
+        Intent intent = new Intent(activity, WebPlayActivity.class);
+        // v91：切源进新浏览器时，先关掉已在栈里的旧浏览器页（只留一个 webview 在跑；否则换 20 条站源就攒 20 个 webview，内存先爆）。
+        // standard 模式 + CLEAR_TOP = 旧实例 finish（onDestroy 里 web.destroy()）再建新实例；正常流程（已按返回关掉旧页）下是空操作。
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra("title", title == null ? "" : title);
+        intent.putExtra("url", url == null ? "" : url);
+        if (header != null && !header.isEmpty()) intent.putExtra("header", new HashMap<>(header));
+        intent.putStringArrayListExtra("names", names == null ? new ArrayList<>() : names);
+        intent.putStringArrayListExtra("ids", ids == null ? new ArrayList<>() : ids);
+        intent.putExtra("position", position);
+        intent.putExtra("key", key == null ? "" : key);
+        intent.putExtra("flag", flag == null ? "" : flag);
+        intent.putExtra("click", click == null ? "" : click);
+        intent.putStringArrayListExtra("flags", flags == null ? new ArrayList<>() : flags);
+        intent.putExtra("jumpHost", jumpHost == null ? "" : jumpHost);
+        intent.putExtra("homeEntry", homeEntry);
+        activity.startActivity(intent);
+    }
+
+    @Override
+    protected ViewBinding getBinding() {
+        return mBinding = ActivityWebPlayBinding.inflate(getLayoutInflater());
+    }
+
+    @Override
+    protected boolean customWall() {
+        return false;
+    }
+
+    @Override
+    protected void initView(Bundle savedInstanceState) {
+        // 电视版：强制横屏（manifest 里也锁了 landscape，双保险）。
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Intent intent = getIntent();
+        mTitle = intent.getStringExtra("title");
+        if (mTitle == null) mTitle = "";
+        mKey = intent.getStringExtra("key");
+        if (mKey == null) mKey = "";
+        mFlag = intent.getStringExtra("flag");
+        if (mFlag == null) mFlag = "";
+        mClick = intent.getStringExtra("click");
+        if (mClick == null) mClick = "";
+        mJumpHost = intent.getStringExtra("jumpHost");
+        if (mJumpHost == null) mJumpHost = "";
+        // v75：兜底——没传 jumpHost 的入口按入口 URL 的 host 算，mJumpHost 永不为空。
+        if (TextUtils.isEmpty(mJumpHost)) {
+            try {
+                String entryUrl = intent.getStringExtra("url");
+                if (!TextUtils.isEmpty(entryUrl)) {
+                    String h = Uri.parse(entryUrl).getHost();
+                    if (!TextUtils.isEmpty(h)) mJumpHost = h;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        mJumpUsed = false;
+        mJumpOriginHost = null;
+        mJumpPageHost = null;
+        ArrayList<String> names = intent.getStringArrayListExtra("names");
+        if (names != null) mNames = names;
+        ArrayList<String> ids = intent.getStringArrayListExtra("ids");
+        if (ids != null) mIds = ids;
+        ArrayList<String> flags = intent.getStringArrayListExtra("flags");
+        if (flags != null) {
+            for (String json : flags) {
+                try {
+                    JSONObject object = new JSONObject(json);
+                    ArrayList<String> flagNames = new ArrayList<>();
+                    ArrayList<String> flagIds = new ArrayList<>();
+                    JSONArray jNames = object.optJSONArray("names");
+                    JSONArray jIds = object.optJSONArray("ids");
+                    if (jNames != null) for (int i = 0; i < jNames.length(); i++) flagNames.add(jNames.optString(i));
+                    if (jIds != null) for (int i = 0; i < jIds.length(); i++) flagIds.add(jIds.optString(i));
+                    mWebFlags.add(new WebFlag(object.optString("flag"), flagNames, flagIds));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        mPosition = Math.clamp(intent.getIntExtra("position", 0), 0, Math.max(0, mNames.size() - 1));
+        try {
+            Object header = intent.getSerializableExtra("header");
+            if (header instanceof HashMap) mHeader = (HashMap<String, String>) header;
+        } catch (Exception ignored) {
+        }
+        mEmpty = new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+        initInsets();
+        initWebView();
+        // v56：只在换站时清缓存——v105 的无条件 clearCache(true) 会把 CF 验证关联的缓存状态一起清掉，
+        // 导致每次进站都像全新浏览器、反复验证。同站重进不再清缓存，验证状态得以保留。
+        String openUrl = intent.getStringExtra("url");
+        String openHost = "";
+        if (!TextUtils.isEmpty(openUrl)) {
+            String h = Uri.parse(openUrl).getHost();
+            if (h != null) openHost = h;
+        }
+        String lastHost = Setting.getLastWebHost();
+        if (!TextUtils.isEmpty(openHost) && openHost.equals(lastHost)) {
+        } else {
+            mBinding.web.clearCache(true);
+            if (!TextUtils.isEmpty(openHost)) Setting.putLastWebHost(openHost);
+        }
+        updateNav();
+        // 纯网页源进站主页：主页入口打开的浏览器顶栏显示「切源」（回首页并打开源列表）；其他入口不显示。
+        mBinding.switchSite.setVisibility(intent.getBooleanExtra("homeEntry", false) ? View.VISIBLE : View.GONE);
+        // 电视版：进页先把焦点落在顶栏返回键上，遥控器不用先找焦点；WebView 不抢焦点（布局里 focusable=false）。
+        mBinding.back.requestFocus();
+        mBinding.getRoot().post(this::applyBarOffset);
+        String url = intent.getStringExtra("url");
+        if (!TextUtils.isEmpty(url)) {
+            mAnchorUrl = url;
+            if (UrlUtil.isWebUrl(url)) loadPage(url, mHeader);
+            else {
+                Notify.show(R.string.web_load_fail);
+                finish();
+            }
+        } else if (!mIds.isEmpty()) playEpisode(mPosition);
+        // push v14 (c)：登记现存浏览器，供播放器点集时请求后台点按钮；onDestroy 注销。
+        sLiveBrowser = new WeakReference<>(this);
+    }
+
+    @Override
+    protected void initEvent() {
+        mBinding.back.setOnClickListener(view -> {
+            // 顶栏返回直回壳子播放器，不在网页历史里退。
+            if (mCustomView != null) mChromeClient.onHideCustomView();
+            else finish();
+        });
+        mBinding.refresh.setOnClickListener(view -> {
+            showBars();
+            mBinding.web.reload();
+        });
+        mBinding.flag.setOnClickListener(view -> showFlags());
+        mBinding.episodes.setOnClickListener(view -> showEpisodes());
+        // 纯网页源进站主页：顶栏「切源」chip（遥控器可聚焦）= 关浏览器回首页并打开切源对话框（Cookie 落盘照走 onPause）。
+        mBinding.switchSite.setOnClickListener(view -> {
+            HomeActivity.requestSiteDialog();
+            finish();
+        });
+        // TV push v5：顶栏「推送」钮（由右下角悬浮移入顶栏）——布局里 focusable，遥控器 D-pad 可聚焦操作；MacCMS 播放页探到可用线路表或 120 秒内嗅到过流时才亮起，点后转原生播放器。
+        mBinding.pushPlay.setOnClickListener(view -> playNative());
+        // 点页面只用来唤回/续住上下栏，手势原样透传给页面（不消费）
+        mBinding.web.setOnTouchListener((view, event) -> {
+            // 黑屏修复 F：首扫前页面近透明，触摸（含鼠标点击）一律吞掉，不穿透到看不见的页面。
+            if (mWebHidden) return true;
+            if (event.getAction() == MotionEvent.ACTION_UP) showBars();
+            return false;
+        });
+        // 黑屏修复 F：首扫前鼠标悬停/滚轮与遥控按键也吞掉（返回键放行），等同原 INVISIBLE 时页面收不到输入。
+        mBinding.web.setOnHoverListener((view, event) -> mWebHidden);
+        mBinding.web.setOnGenericMotionListener((view, event) -> mWebHidden);
+        mBinding.web.setOnKeyListener((view, keyCode, event) -> mWebHidden && keyCode != KeyEvent.KEYCODE_BACK);
+    }
+
+    /** 只留顶栏：常驻不自动隐藏（像浏览器一样）；全屏播放时顶栏由全屏视图接管隐藏。 */
+    private void showBars() {
+        if (mCustomView != null) return;
+        mBarsVisible = true;
+        mBinding.topBar.setVisibility(View.VISIBLE);
+        mBinding.topBar.post(this::applyBarOffset);
+    }
+
+    /** 顶栏在时把页面整体往下顶出顶栏的高度，视频排在顶栏下方不被遮；栏收起则回到全屏。 */
+    private void applyBarOffset() {
+        if (mBinding == null) return;
+        if (!(mBinding.web.getLayoutParams() instanceof FrameLayout.LayoutParams lp)) return;
+        int target = mBarsVisible ? mBinding.topBar.getHeight() : 0;
+        if (lp.topMargin != target) {
+            lp.topMargin = target;
+            mBinding.web.setLayoutParams(lp);
+        }
+    }
+
+    private void initInsets() {
+        int padH = dp(4);
+        int padTop = dp(3);
+        ViewCompat.setOnApplyWindowInsetsListener(mBinding.getRoot(), (v, insets) -> {
+            int top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+            mBinding.topBar.setPadding(padH, top + padTop, padH, dp(3));
+            return insets;
+        });
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void initWebView() {
+        CookieManager.getInstance().setAcceptThirdPartyCookies(mBinding.web, true);
+        WebSettings setting = mBinding.web.getSettings();
+        setting.setJavaScriptEnabled(true);
+        setting.setDomStorageEnabled(true);
+        setting.setDatabaseEnabled(true);
+        setting.setSupportZoom(true);
+        setting.setBuiltInZoomControls(true);
+        setting.setDisplayZoomControls(false);
+        setting.setUseWideViewPort(true);
+        setting.setLoadWithOverviewMode(true);
+        setting.setMediaPlaybackRequiresUserGesture(false);
+        setting.setSupportMultipleWindows(true);
+        setting.setJavaScriptCanOpenWindowsAutomatically(false);
+        setting.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        String ua = Setting.getUa();
+        if (!TextUtils.isEmpty(ua)) setting.setUserAgentString(ua);
+        mBinding.web.setWebViewClient(webViewClient());
+        // 电视卡顿优化（2026-11-16）：WebView 用硬件层，合成走 GPU，减轻 32 位电视 CPU 负担。
+        mBinding.web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // push v23 P2'：点按意图记录桥（只有一个 mark 方法，只写 mClickMark，不能放行任何东西）。
+        mBinding.web.addJavascriptInterface(new ClickMarkBridge(), "museClickGuard");
+        mChromeClient = webChromeClient();
+        mBinding.web.setWebChromeClient(mChromeClient);
+    }
+
+    private WebViewClient webViewClient() {
+        return new WebViewClient() {
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String host = request.getUrl().getHost();
+                String reqUrl = request.getUrl().toString();
+                // v92 金牌诊断：验证挑战——站点的 /api 被 307 到 /GE/CC/VALIDATOR 时，跟过去的请求会在这里出现；
+                // 记下来才知道接口是不是被验证拦了（只记前 20 次，接口重试循环时不刷屏）。
+                if (reqUrl.toLowerCase(Locale.US).contains("/ge/cc/validator") && mValidatorLogs < 20) {
+                    mValidatorLogs++;
+                    DebugLogStore.add("WebPlay", "validator hit url=" + reqUrl);
+                }
+                // 广告加载器（混淆 js 拉的远程广告脚本，域名按日期轮换）：按子串拦，通用、不只麦田。
+                // push v39（P站贴片）：MGP 播放器的贴片配置走同站 /_xa/ads?…preroll_type=json，按「路径 + 贴片专用参数」拦，
+                // 播放器拿不到配置就走自带失败分支直接起播正片；广告片本身（evtubescms.phncdn.com/pre_videos/）作第二道，
+                // 只拦这一主机 + 路径（正片在 em-h.phncdn.com，不整拦 phncdn）。不看时长。
+                if (isPrerollAdRequest(request.getUrl())) {
+                    if (mBlockedHosts.add("preroll:" + host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked preroll ad url=" + request.getUrl(), false);
+                    return mEmpty;
+                }
+                if (isAdLoaderUrl(request.getUrl().toString())) {
+                    if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked ad-loader url=" + request.getUrl(), false);
+                    return mEmpty;
+                }
+                // 奇优（只在奇优站内）：gdw.js 是奇优的广告加载器（写 #noiddiv + WebSocket 远程代码注底部横幅），
+                // xs2.js 是另一路广告注入器（往列表插「小说」推荐卡）。只拦文件名子串，不带 query 串；
+                // 不进全局黑名单，只在奇优站内拦，避免误伤别的站。
+                if (isQiyouSite() && isQiyouAdScript(reqUrl)) {
+                    if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked qiyou ad script url=" + request.getUrl(), false);
+                    return mEmpty;
+                }
+                // v53 奇优：/static/jquery.js 是底部横幅的 WebSocket 通道（解析阶段同步开 WS，早于 CLEAN_JS 注入；
+                // WS 握手不走 shouldInterceptRequest，只能拦加载器本身）。完整路径匹配：只拦 path 恰好是
+                // /static/jquery.js 的请求；页面真 jQuery 走 CDN（path 不是这条），不误伤。
+                // 根上拦（2026-11-16）：不 gate isQiyouSite()——新奇优域名（如 wdbay.com）key/title 里没有 qiyou/奇优，
+                // isQiyouSite() 认不出，门一关加载器就漏过去、WS 就开了、条幅就出来了；WS 域名轮换拦不住，按 path 拦才管用。
+                if ("/static/jquery.js".equals(request.getUrl().getPath())) {
+                    if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked qiyou static jquery url=" + request.getUrl(), false);
+                    return mEmpty;
+                }
+                // 底部广告轮询脚本（如 Mirages 主题 bottom_ad_poll.js）：只拉广告 feed，不承载正片，直接拦。
+                String path = request.getUrl().getPath();
+                if (path != null && path.toLowerCase(Locale.US).contains("ad_poll")) {
+                    if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked ad_poll script=" + request.getUrl(), false);
+                    return mEmpty;
+                }
+                // 骚火（v7 net）：/back_flow 是广告加载器劫持返回键的通道，按 path 子串拦，通用。
+                if (path != null && path.toLowerCase(Locale.US).contains("/back_flow")) {
+                    if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked back_flow url=" + request.getUrl(), false);
+                    return mEmpty;
+                }
+                // 批 A R1：主文档本身不按名单拦（跳转链进行中照旧拦）；子请求命中项与页面自身命中项同站不拦。
+                boolean adMainFrame = request.isForMainFrame();
+                boolean adBlock = !TextUtils.isEmpty(host) && isAdForPage(host, adMainFrame);
+                if (adMainFrame && !adBlock && !TextUtils.isEmpty(host)) {
+                    String ph = AdDomains.adHit(host);
+                    mAdPageHit = ph == null ? "" : ph;
+                }
+                if (adBlock) {
+                    // 视频流地址永不拦截：广告是图片/脚本/iframe，流本身不是广告。
+                    // 有的站视频走轮换域名，域名单误伤时播放器只剩 0:00 空壳。
+                    if (isMediaUrl(request.getUrl().getPath())) return super.shouldInterceptRequest(view, request);
+                    if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked host=" + host + " url=" + request.getUrl(), false);
+                    return mEmpty;
+                }
+                // push v1：嗅探 MacCMS 播放页媒体直链——只记录、不拦截（媒体地址永不拦）；嗅到新流后探一次多线表。
+                // push v8：放宽——流地址的 .m3u8/.mp4 后缀可能在问号后的参数里（麦田 NB 真流
+                // getM3u8?name=…&url=NBY-xxx.m3u8，路径是 /nby/m3u8/getM3u8）；见 isPushStreamUrl。
+                // push v8：探针黑名单里的广告流不记为候选（只不记、不拦截；浏览器里广告照常放）。
+                if (isPushStreamUrl(reqUrl) && !mPushAdSrcs.contains(reqUrl) && !reqUrl.equals(mPushLastSniff)) {
+                    mPushLastSniff = reqUrl;
+                    mPushSniffAt = System.currentTimeMillis();
+                    mPushSniffPageUrl = mPushPageUrl;
+                    capturePushSniffHeaders(request, reqUrl);
+                    if (reqUrl.toLowerCase(Locale.US).contains(".m3u8")) notePushManifest(reqUrl);
+                    probePageInfo();
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                // v72：记下用户是否已点按——mJumpHost 只在用户点按前跟进初始页跳转。
+                if (request.hasGesture()) mUserGestured = true;
+                String scheme = request.getUrl().getScheme();
+                // 只放行网页本身；intent://、market://、tel: 等外部唤起一律堵死
+                if (!"http".equals(scheme) && !"https".equals(scheme) && !"blob".equals(scheme)) return true;
+                // 挡广告跳转：整页跳到别的站，一律不放行——不管带不带手势。
+                // 广告常劫持点击（点播放也跳广告），带手势照样是广告；本片的选集/片名/站内导航
+                // 都在本站内，放行；站内跳转与子域也放行。
+                String targetHost = request.getUrl().getHost();
+                String currentHost = null;
+                try {
+                    String cur = view.getUrl();
+                    if (!TextUtils.isEmpty(cur)) currentHost = Uri.parse(cur).getHost();
+                } catch (Exception ignored) {
+                }
+                if (TextUtils.isEmpty(currentHost)) {
+                    try {
+                        if (!TextUtils.isEmpty(mAnchorUrl)) currentHost = Uri.parse(mAnchorUrl).getHost();
+                    } catch (Exception ignored) {
+                    }
+                }
+                // v107：拦弹窗广告路径——MissAV 点播调 window.open('/pop')，壳子关了多窗口，
+                // 弹窗地址被当成主框导航，同站放行后主框被空白 /pop 劫走（片页丢、全页按钮死）。
+                // /pop 本身空白且立即跳广告域名，不是正片/分类内容。
+                if (isPopunderPath(request.getUrl().getPath())) {
+                    return true;
+                }
+                // 2026-12-03 hsck：广告点击链接（/a?akey=&wkey=&aid=&wid=）主框跳转一律不放行。
+                if (isAdClickUrl(request.getUrl().toString())) {
+                    logAdJump("主框", request.getUrl().toString());
+                    return true;
+                }
+                // push v23 P2'：点按劫持守卫（放在 v61/v74 之前，只会多拦）——用户点的是本站 <a>，去向却是外站
+                // （广告脚本在同一次点击里改走 location.href）→ 拦；服务器 301/302（isRedirect）与 v92 中转豁免；
+                // 点外站链接/按钮/没点按一律不介入（发布页、防丢页自动跳不受影响）。拦下后打开用户实际点的本站链接。
+                String[] clickMark = mClickMark;
+                if (isClickHijack(clickMark, view.getUrl(), request.getUrl().toString(), request.isRedirect())) {
+                    mClickMark = null;
+                    DebugLogStore.add(LogCategory.AD, "WebPlay", "push v23 点按劫持拦截(主框) 点=" + clickMark[0] + " 去=" + request.getUrl(), false);
+                    restoreClickTarget(view, clickMark[0]);
+                    return true;
+                }
+                // push v30 R32-3：外站链接被改道——用户点（或按下）的是外站 <a>，带手势的主框导航去的却是第三个站
+                //（既不是所点链接的站、也不是本站；非 301/302、非 v92 中转、去向地址里不带所点域名）→ 广告脚本把这一下
+                // 送进了广告链：拦下，打开用户实际点的那个外站链接。只认带链接地址的点/按记录（javascript: 按钮如
+                // PLMM「无需等待」记录为空、不介入）；无手势的自动跳转（发布页、防丢页）不介入。
+                if (request.isForMainFrame() && request.hasGesture()) {
+                    String reqUrl3 = request.getUrl().toString();
+                    String[] fm = mClickMark;
+                    if (!isForeignClickDetour(fm, view.getUrl(), reqUrl3, request.isRedirect())) fm = null;
+                    if (fm == null && isForeignClickDetour(mPressMark, view.getUrl(), reqUrl3, request.isRedirect())) fm = mPressMark;
+                    if (fm != null) {
+                        mClickMark = null;
+                        mPressMark = null;
+                        DebugLogStore.add(LogCategory.AD, "WebPlay", "push v30 外站点击被改道 点=" + fm[0] + " 去=" + reqUrl3, false);
+                        restoreClickTarget(view, fm[0]);
+                        return true;
+                    }
+                }
+                if (!TextUtils.isEmpty(targetHost) && !TextUtils.isEmpty(currentHost)
+                        && !sameSite(targetHost, currentHost)) {
+                    // v92：页面自发的中转跳转放行（Liu 2026-11-14 定）——无手势（页面加载时程序自己点的，
+                    // 不是用户点按）且目标地址里带了当前页地址（中转站模式：?u=<当前页>&p=<路径>，拿当前地址去换最新域名）。
+                    // 用户点按触发的跨站跳转（广告劫持：透明层盖按钮，touchend 送走）照样拦；广告地址不带当前页地址，
+                    // 即使延迟出点按处理丢了手势，第二条也拦着。
+                    if (!request.hasGesture() && isJumpServiceUrl(request.getUrl().toString(), currentHost)) {
+                        // v93：记下这条跳转链（起跳站 + 中转站），302 跟进时认。
+                        mJumpAnchorHost = currentHost;
+                        mJumpRelayHost = targetHost;
+                        mJumpChainUntil = SystemClock.uptimeMillis() + 10000;
+                        // v76：记下这次跳转（起跳 host），真实站落地时清 mJumpHost。
+                        mJumpUsed = true;
+                        mJumpOriginHost = currentHost;
+                        return false;
+                    }
+                    // v93：已放行跳转的 302 跟进——无手势 + 10 秒内 + 起跳站/中转站仍是当前页
+                    //（跳转链里 view.getUrl() 仍是起跳站地址，页面未落地）。点按劫持带手势，第一条就拦；
+                    // 没放行过跳转时 mJumpAnchorHost 为空，这里不生效。
+                    if (!request.hasGesture() && mJumpAnchorHost != null
+                            && SystemClock.uptimeMillis() < mJumpChainUntil
+                            && (mJumpAnchorHost.equals(currentHost) || mJumpRelayHost.equals(currentHost))) {
+                        mJumpChainUntil = SystemClock.uptimeMillis() + 10000;
+                        return false;
+                    }
+                    // v61：发布站/跳转页上的人工点按放行——主页本身就是发布站/防丢url 或 [工具:重定向] 跳转页时，
+                    // 用户在该页上点按进真实站是正常操作（有些发布站不自动跳，必须人工点）。只放行「当前页就是跳转页」
+                    // 且带手势的点按；目标是已知广告域名时照样拦。一旦落到真实站，currentHost 变了，这里不再生效，
+                    // 防广告劫持的规矩照旧。
+                    if (request.hasGesture() && !TextUtils.isEmpty(mJumpHost) && jumpPageVerified(currentHost)
+                            && !TextUtils.isEmpty(currentHost) && mJumpHost.equalsIgnoreCase(currentHost)
+                            && (TextUtils.isEmpty(targetHost) || !isAd(targetHost))) {
+                        // v73:放行的点按到达新页后,让 mJumpHost 跟到新页一次(修 v72 mUserGestured 缺陷)。
+                        mFollowJumpHost = true;
+                        // v76：记下这次跳转（起跳 host），真实站落地时清 mJumpHost。
+                        mJumpUsed = true;
+                        mJumpOriginHost = currentHost;
+                        return false;
+                    }
+                    // v74：跳转页上的无手势跳转放行——发布站/中间页自动跳到最新真实域名时，
+                    // 目标域名根本不含当前页域名（shewo1.cc → shewo49.cc、vip1949.com → zzztool.com），
+                    // v92（目标含当前 host）永远对不上。当前页就是跳转页（mJumpHost==当前 host）
+                    // 且目标不是广告域名时，无手势也放行；广告域名照样拦。
+                    // 这条同时打通两处：中间页 location.href 自动跳转，与 onCreateWindow 放行后
+                    // loadUrl 的二次拦截（程序调 loadUrl 没有手势）。
+                    if (!request.hasGesture() && !TextUtils.isEmpty(mJumpHost)
+                            && !TextUtils.isEmpty(currentHost) && mJumpHost.equalsIgnoreCase(currentHost)
+                            && (TextUtils.isEmpty(targetHost) || !isAd(targetHost))) {
+                        // v76：记下这次跳转（起跳 host），真实站落地时清 mJumpHost。
+                        mJumpUsed = true;
+                        mJumpOriginHost = currentHost;
+                        return false;
+                    }
+                    // push v49/v33：带手势的外站主框跳转被拦，记广告拦截日志。
+                    if (request.hasGesture()) logAdJump("主框", request.getUrl().toString());
+                    // v106：只 return true，不 stopLoading()——v101 的 stopLoading() 会把当前片页也杀成空白
+                    //（23:34:06 点播后广告跳转被拦，紧随其后 page videos=0 titleLen=0；只拦跳转、页面留着）。
+                    return true;
+                }
+                return false;
+            }
+
+
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (url == null || url.equals("about:blank")) return;
+                mAdJumpLogN = 0;
+                // 批 A R1：记下新主文档主机的名单命中项（服务器重定向落地时主框拦截回调看不到最终主机，这里补记）。
+                try {
+                    String ph = AdDomains.adHit(Uri.parse(url).getHost());
+                    mAdPageHit = ph == null ? "" : ph;
+                } catch (Exception ignored) {
+                }
+                // v72：初始页跳转跟进——防丢url/发布站自动跳到真正的发布页时（如 n.plmmttv7y7m.com → vip1949.com），
+                // mJumpHost 还是起跳站 host，与当前页对不上，v61 例外不生效。用户点按前一次性跟进到新 host；
+                // 新 host 是广告域名时不跟进；用户一点按就不再跟进。
+                // v73:mFollowJumpHost——经放行的点按/新窗口到达新页时也跟一次(修 v72 mUserGestured 缺陷:
+                // mUserGestured 一旦置 true 永不复位,点按到达发布页后 mJumpHost 卡在旧 host,v61 永远对不上)。
+                boolean followJumpHost = !mUserGestured || mFollowJumpHost;
+                mFollowJumpHost = false;
+                // push v23 P2'：新页开始导航——清点按记录（新页的点按重新记），记下主框去向供还原判断。
+                mClickMark = null;
+                mPressMark = null;
+                mOwnOpen = null;
+                mClickLastStarted = url;
+                if (followJumpHost && !TextUtils.isEmpty(mJumpHost)) {
+                    try {
+                        String newHost = Uri.parse(url).getHost();
+                        if (!TextUtils.isEmpty(newHost) && !newHost.equalsIgnoreCase(mJumpHost) && !isAd(newHost)) {
+                            mJumpHost = newHost;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                // v76：跳转已用且新页 host 与起跳 host 不同 → 跳转完成（落到真实站），清 mJumpHost；
+                // 此后真实站上的跨站点击不再走 v61/v74 放行（假分类/假视频点按即拦），CLEAN_JS 的 __museJumpDone 也随之置真。
+                // 同 host 新页（shewo 中间页）不清除；用户点按前（mJumpUsed 假，如防丢 url 预跳）不清除。
+                if (mJumpUsed && mJumpOriginHost != null) {
+                    try {
+                        String landHost = Uri.parse(url).getHost();
+                        if (!TextUtils.isEmpty(landHost) && !landHost.equalsIgnoreCase(mJumpOriginHost)) {
+                            mJumpHost = "";
+                            mJumpUsed = false;
+                            mJumpOriginHost = null;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                // v96：先藏 webview，等 CLEAN_JS 首扫跑完再显示——hsck 首页顶部 58 条赌博横幅在首扫前会闪约 0.25 秒。
+                mBlankRecovered = false;
+                mViewportInjected = false;
+                hideWebForClean(view);
+                if (mForceShowWeb != null) view.removeCallbacks(mForceShowWeb);
+                mForceShowWeb = () -> showWebAfterClean(view);
+                view.postDelayed(mForceShowWeb, 5000);
+                // push v1：导航开始，清多线探针状态（海报 mPushPagePic 不清，活过详情→播放页一跳）；记当前页地址。
+                mPushPageUrl = url;
+                mPushProbeLines = "";
+                mPushPageContent = "";
+                mPushPageYear = "";
+                mPushPageArea = "";
+                mPushPageOgPic = "";
+                mPushMetaPageUrl = "";
+                // push v16：切页即清预加载单次标记（新页重探后可再预加载）并撤掉未跑完的预加载轮询。
+                mPushPreloadAttempted = false;
+                if (mPushPreloadPoll != null) {
+                    if (mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mPushPreloadPoll);
+                    mPushPreloadPoll = null;
+                }
+                // TV push v4：player.url 与 iframe 视频流也是本页的，切页同清，免得旧页流串到新页。
+                mPushProbePlayerUrl = "";
+                mPushIframeVideo = "";
+                mPushMainStream = "";
+                mPushKvsUrl = "";
+                mPushKvsAll = "";
+                mPushKvsDs = "";
+                mPushHlsDefs = "";
+                mPushDeclMaster = "";
+                mPushAdSrcs = java.util.Collections.emptySet();
+                mPushAdPlaying = false;
+                mPushHasMainPlayer = false;
+                mPushSubResolving = false;
+                mPushSubResolveUrl = "";
+                // push v10：嗅流与嗅流头是旧页的，切页同清——否则 120 秒内点推会拿旧页流顶上（占位）。
+                mPushLastSniff = null;
+                mPushSniffAt = 0;
+                mPushSniffPageUrl = "";
+                mPushSniffedHeaders = null;
+                mPushManifest = "";
+                mPushManifestAt = 0;
+                mPushManifestPage = "";
+                mPushManifestHeaders = null;
+                // 1.8.36：导航开始先藏推送钮（与手机 push v14 同款）——旧页亮起的钮不许带到新页，等新页探针跑完再由 updatePushButton 决定。
+                if (mBinding != null && mBinding.pushPlay != null) mBinding.pushPlay.setVisibility(View.GONE);
+                cancelPushProbeRetry();
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                super.onPageCommitVisible(view, url);
+                if (url == null || url.equals("about:blank")) return;
+                // 1080 视口：页面提交时定一次视口宽度（设置值）；onPageFinished 会因子 frame 多次触发，反复注会多次重排、肉眼可见多次缩放。
+                if (!mViewportInjected) {
+                    mViewportInjected = true;
+                    view.evaluateJavascript(viewportJs(view, getResources().getDisplayMetrics().density), v -> view.postDelayed(() -> ensureFitWidth(view), 300));
+                }
+                evalCleanJs(view);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url == null || url.equals("about:blank")) return;
+                // v93：页面落地，跳转链路结束（再有跨站跳转就是新的，不再跟进）。
+                mJumpAnchorHost = null;
+                mJumpRelayHost = null;
+                mJumpChainUntil = 0;
+                // push v25 (B)（电视 v19 适配）：兜底导航的目标页加载完成——之后才允许在无主片时交嗅流。
+                if (mBrowserClickPageResolve && mBrowserClickCallback != null && url.equals(mBrowserClickPage)) mBrowserClickPageDone = true;
+                evaluate(getScript(url), 0);
+                // 1.8.17：页面完成时再查一次是否铺满（首次开浏览器时注入可能晚于页面定缩放）。
+                ensureFitWidth(view);
+                // v97：不再立即显示——等 CLEAN_JS 回调再显示，否则分类页加载快会抢在首扫前闪出横幅墙（同 onPageCommitVisible）。
+                evalCleanJs(view);
+                // v77：直接进站也算“跳转完成”——入口页加载完，若是真实站（含 ≥2 站内正片链接），清 mJumpHost 激活 v76 规则；发布站页无站内正片链接，不触发。
+                // push v49/v33：不再只认苹果 CMS 路径——按结构核实入口页（站内深链多 = 真实站 → 清 mJumpHost；少 = 跳转页 → 才享有 v61 放行）。
+                checkJumpPage(view, url, false);
+                // v56：把 Cookie 落盘——cf_clearance 只留在内存里时进程一死验证就丢；flush 后重进、刷新仍有效。
+                CookieManager.getInstance().flush();
+                // v100：空白页回滚——被拦的广告跳转有时会把当前页卸成空文档（标题空、无视频、无图），
+                // 点什么都没反应。检出空白就回滚到入口地址一次（mAnchorUrl），避免死在空白页。
+                view.evaluateJavascript("(function(){try{return ((document.title||'').trim()===''&&(document.body?document.body.innerText.trim():'')===''&&document.images.length===0)?'1':'0';}catch(e){return '0';}})()", blankVal -> {
+                    if ("1".equals(blankVal) && !mBlankRecovered && !TextUtils.isEmpty(mAnchorUrl) && !mAnchorUrl.equals(url)) {
+                        mBlankRecovered = true;
+                        DebugLogStore.add("WebPlay", "blank page, reload anchor url=" + mAnchorUrl);
+                        applySiteUa(mAnchorUrl);
+                        view.loadUrl(mAnchorUrl);
+                    }
+                });
+                // push v1：页完探一次多线表（MacCMS 播放页才够格亮起播放按钮）。
+                mPushPageUrl = url;
+                probePageInfo();
+                // push v3：选集表可能是 JS 后渲染的，页完那一刻还没进 DOM——0.5/1.5/3 秒各补跑一次，探到可用线路就停。
+                schedulePushProbeRetry();
+                showBars();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                // v92 金牌诊断：主框错误记下来，看页面是不是加载失败变黑。
+                // v95：子资源错误也记（去重 + 上限 20 条）——JS 分块加载失败会让页面水合卡住变黑，之前只记主框看不到。
+                if (request == null) return;
+                String errUrl = String.valueOf(request.getUrl());
+                if (request.isForMainFrame()) {
+                    DebugLogStore.add(LogCategory.RUN, "WebPlay", "page error url=" + errUrl + " code=" + error.getErrorCode() + " desc=" + error.getDescription(), true);
+                } else if (mResErrUrls.size() < 20 && mResErrUrls.add(errUrl)) {
+                    DebugLogStore.add(LogCategory.RUN, "WebPlay", "res error url=" + errUrl + " code=" + error.getErrorCode(), true);
+                }
+            }
+
+            @Override
+            @SuppressLint("WebViewClientOnReceivedSslError")
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.proceed();
+            }
+        };
+    }
+
+    private WebChromeClient webChromeClient() {
+        return new WebChromeClient() {
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                // v73:拦截新窗口请求(target="_blank" / window.open),在当前 WebView 打开。
+                // 新窗口的 URL 不直接给出:建一个临时 WebView 接住它,在其 shouldOverrideUrlLoading 里
+                // 用 isAllowedNewWindowUrl 判断(与 shouldOverrideUrlLoading 同一套规则)。
+                // 注意:这里只处理新窗口请求;同标签的自动跨域跳转走 shouldOverrideUrlLoading
+                // (v74:跳转页到非广告域名放行,其余照旧拦截)。
+                // push v23 P2'：新窗口创建这一刻（站方 window.open 同步触发，必早于异步拿到的广告地址）快照点按记录
+                // 与所在页；真实地址到来时按快照判，不受主框之后跳走的影响（无竞态、不计时）。
+                final String[] clickSnap = mClickMark;
+                final String[] pressSnap = mPressMark;
+                final String clickPage = view.getUrl();
+                final String[] ownSnap = mOwnOpen;
+                mOwnOpen = null;
+                WebView tempWebView = new WebView(view.getContext());
+                tempWebView.setWebViewClient(new WebViewClient() {
+                    private boolean mHandled = false;
+
+                    private void handleNewWindowUrl(String url, boolean redirect) {
+                        if (mHandled) return;
+                        // v74：空白页不占标记、不销毁——新窗口先报 about:blank 时，等真正的 URL 再判断。
+                        if (TextUtils.isEmpty(url) || url.equals("about:blank")) return;
+                        mHandled = true;
+                        if (isOwnButtonOpen(ownSnap, clickPage, url, isUserGesture)) {
+                            // 2026-12-04 x99dh：新窗口是用户点的站方按钮在它自己的点击处理里打开的（不是 document/window 层劫持监听），
+                            // 不走点按劫持判定；放不放行照旧按 isAllowedNewWindowUrl（跳转页带手势放行、同站放行，真实站去外站照拦）。
+                            boolean ownOk = isAllowedNewWindowUrl(url, true);
+                            // 1.10.28/1.8.26：导航页经 301 落地（x99dh.pro → 99dh.art）后 mJumpHost 已被 v76 当「落到真实站」清掉，
+                            // isAllowedNewWindowUrl 对外站一律拦。补一条：开窗时页面结构是跳转页（与 JUMP_PAGE_JS 同口径：站内深链少、
+                            // 无苹果 CMS 正片路径）+ 站方按钮自己开窗 + 去向非广告名单、非 /pop、非广告点击链 → 按跳转页人工点按放行，
+                            // 并把跳转状态记上（v74 放行目标站的 301/302，落地后 v76 照常清）。真实站（站内链接多）不走这条。
+                            if (!ownOk && ownSnap.length > 3 && ownSnap[3] != null && ownSnap[3].startsWith("jump:") && ownNavTargetOk(url)) {
+                                String ch = clickHostOf(clickPage);
+                                if (!ch.isEmpty()) {
+                                    ownOk = true;
+                                    mJumpHost = ch;
+                                    mJumpPageHost = ch;
+                                    mJumpUsed = true;
+                                    mJumpOriginHost = ch;
+                                }
+                            }
+                            if (ownOk) {
+                                DebugLogStore.add(LogCategory.AD, "WebPlay", "站方按钮开窗 放行 目标=" + url, false);
+                                mFollowJumpHost = true;
+                                view.loadUrl(url);
+                            } else {
+                                logAdJump("新窗口(站方按钮)", url + " 手势=" + isUserGesture);
+                            }
+                            tempWebView.post(tempWebView::destroy);
+                            return;
+                        }
+                        if (isClickHijack(clickSnap, clickPage, url, redirect)) {
+                            // push v23 P2'：点的是本站链接、弹出的却是外站 → 劫持：丢弃该窗，不装进主页面；
+                            // 还原用户本意（打开所点的本站链接，主框已在去的路上则不重复）。
+                            DebugLogStore.add(LogCategory.AD, "WebPlay", "push v23 点按劫持拦截(弹窗) 点=" + clickSnap[0] + " 去=" + url, false);
+                            restoreClickTarget(view, clickSnap[0]);
+                        } else if (isTapHijack(clickSnap, clickPage, url, redirect, isUserGesture)
+                                || isTapHijack(pressSnap, clickPage, url, redirect, isUserGesture)) {
+                            // push v28 F2a：点/按的是本站任意元素（按钮、菜单等），弹出的却是外站，且外站地址不在
+                            // 被点元素及其祖先的 href/onclick/data-* 属性里 → 劫持：丢弃该窗（只在新窗口路径，主框不动）。
+                            // push v29 R31-1：判定不变，拦下后还原用户本意——广告脚本在 touchend 吞了 click（点=-），
+                            // 按下记录里若是本站链接就由壳子打开它；不是链接（按钮/菜单）则约 0.6 秒后对被按元素补一次点击
+                            //（只为避开广告脚本写死的 500ms 事件锁，不拿时长判广告；按下后已收到真实点击则不补）。
+                            String restoreHref = sameSiteMarkHref(clickSnap, clickPage);
+                            if (TextUtils.isEmpty(restoreHref)) restoreHref = sameSiteMarkHref(pressSnap, clickPage);
+                            DebugLogStore.add(LogCategory.AD, "WebPlay", "push v28 点按劫持拦截(弹窗·元素) 去=" + url + " 手势=" + isUserGesture
+                                    + " 点=" + (clickSnap == null ? "-" : (clickSnap[0].isEmpty() ? "元素" : clickSnap[0])), false);
+                            if (!TextUtils.isEmpty(restoreHref)) {
+                                DebugLogStore.add(LogCategory.AD, "WebPlay", "push v29 拦后打开所按链接 " + restoreHref, false);
+                                restoreClickTarget(view, restoreHref);
+                            } else {
+                                view.postDelayed(() -> {
+                                    if (!clickNoHash(clickPage).equals(clickNoHash(view.getUrl()))) return;
+                                    view.evaluateJavascript("window.__museReplayPress?window.__museReplayPress():'nofn'",
+                                            v -> DebugLogStore.add(LogCategory.AD, "WebPlay", "push v29 拦后补点 结果=" + v, false));
+                                }, 600);
+                            }
+                        } else if (isUserGesture && (isForeignClickDetour(clickSnap, clickPage, url, redirect)
+                                || isForeignClickDetour(pressSnap, clickPage, url, redirect))) {
+                            // push v30 R32-3：点/按的是外站 <a>，弹出的却是第三个站 → 丢弃该窗，打开用户点的那个外站链接。
+                            String[] fm = isForeignClickDetour(clickSnap, clickPage, url, redirect) ? clickSnap : pressSnap;
+                            DebugLogStore.add(LogCategory.AD, "WebPlay", "push v30 外站点击被改道(弹窗) 点=" + fm[0] + " 去=" + url, false);
+                            restoreClickTarget(view, fm[0]);
+                        } else if (isAllowedNewWindowUrl(url, isUserGesture)) {
+                            // 放行:在当前 WebView 打开;让 mJumpHost 跟到新页(修 v72 mUserGestured 缺陷)。
+                            DebugLogStore.add(LogCategory.AD, "WebPlay", "push v28 放行新窗口 目标=" + url + " 手势=" + isUserGesture
+                                    + " 点=" + (clickSnap == null ? "-" : (clickSnap[0].isEmpty() ? "元素" : clickSnap[0])), false);
+                            mFollowJumpHost = true;
+                            applySiteUa(url);
+                            view.loadUrl(url);
+                        } else {
+                            // push v49/v33：拦下的外站新窗口（window.open / target=_blank）记广告拦截日志。
+                            logAdJump("新窗口", url + " 手势=" + isUserGesture);
+                        }
+                        // 拦:什么都不做。销毁临时 WebView。
+                        tempWebView.post(tempWebView::destroy);
+                    }
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                        handleNewWindowUrl(request.getUrl().toString(), request.isRedirect());
+                        return true;
+                    }
+
+                    @Override
+                    public void onPageStarted(WebView v, String url, Bitmap favicon) {
+                        // 兜底:若 shouldOverrideUrlLoading 未被调用,在这里拦截。
+                        handleNewWindowUrl(url, false);
+                    }
+                });
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(tempWebView);
+                resultMsg.sendToTarget();
+                return true;
+            }
+
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                mBinding.progress.setProgress(newProgress);
+                mBinding.progress.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+            }
+
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                // v92 金牌诊断：只记页面报错，看 JS 是不是报错导致页面黑掉。
+                // v95：按文案去重（上限 20 条不同报错）——之前按条数截前 10 条，AudioContext 刷 10 次就把真正的报错盖住了。
+                if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    String msg = consoleMessage.message();
+                    if (msg != null && mConsoleErrSeen.size() < 20 && mConsoleErrSeen.add(msg)) {
+                        DebugLogStore.add(LogCategory.RUN, "WebPlay", "console error " + msg + " @" + consoleMessage.sourceId() + ":" + consoleMessage.lineNumber(), true);
+                    }
+                }
+                return super.onConsoleMessage(consoleMessage);
+            }
+
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (mCustomView != null) {
+                    onHideCustomView();
+                    return;
+                }
+                mCustomView = view;
+                mCustomCallback = callback;
+                mBinding.fullscreen.addView(view);
+                mBinding.fullscreen.setVisibility(View.VISIBLE);
+                mBinding.topBar.setVisibility(View.GONE);
+                // 网页全屏一律横屏，不看系统自动旋转开关；退出全屏再恢复
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                if (mCustomView == null) return;
+                mBinding.fullscreen.removeView(mCustomView);
+                mBinding.fullscreen.setVisibility(View.GONE);
+                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                if (mCustomCallback != null) mCustomCallback.onCustomViewHidden();
+                mCustomView = null;
+                mCustomCallback = null;
+                showBars();
+            }
+        };
+    }
+
+    /** 当前站是不是奇优：站 key 含 qiyou 或站名含「奇优」。 */
+    private boolean isQiyouSite() {
+        if (!TextUtils.isEmpty(mKey) && mKey.toLowerCase(Locale.US).contains("qiyou")) return true;
+        if (!TextUtils.isEmpty(mTitle) && mTitle.contains("奇优")) return true;
+        return false;
+    }
+
+    /** 奇优广告脚本：gdw.js（广告加载器）/ xs2.js（小说推荐卡注入器），只拦文件名，不带 query 串。 */
+    private boolean isQiyouAdScript(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        String u = url.toLowerCase(Locale.US);
+        return u.contains("gdw.js") || u.contains("xs2.js");
+    }
+
+    /** push v39：P站系（MGP 播放器）贴片广告请求——同站 /_xa/ads 带 preroll_type= 的贴片配置，或 evtubescms.phncdn.com/pre_videos/ 广告片。 */
+    private static boolean isPrerollAdRequest(Uri u) {
+        if (u == null) return false;
+        String path = u.getPath();
+        if (path == null) return false;
+        String p = path.toLowerCase(Locale.US);
+        if (p.equals("/_xa/ads")) {
+            String q = u.getEncodedQuery();
+            return q != null && q.toLowerCase(Locale.US).contains("preroll_type=");
+        }
+        String h = u.getHost();
+        return h != null && h.toLowerCase(Locale.US).equals("evtubescms.phncdn.com") && p.startsWith("/pre_videos/");
+    }
+
+    /** 广告加载器（混淆 js 拉的远程广告脚本，域名按日期轮换）：按子串拦，通用、不只麦田。 */
+    private boolean isAdLoaderUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        String u = url.toLowerCase(Locale.US);
+        // 2026-12-03 hsck 底部约炮大横幅/顶部横幅：站内混淆加载器（/nnn2/188.js 这类，window.idia）按「日期+时段」算 sha256 生成随机 .com 域名，
+        // 每 6 小时一换，名单永远追不上；但脚本地址的形态是加载器写死的骨架：/<13 位毫秒时间>.<活动 id>.<数字位>.<随机后缀>?rid=<同一个时间>。
+        // 按这个形态拦（与尺寸、屏幕、域名都无关）；rid 必须等于路径里的时间，正常站不会长这样。
+        if (DGA_AD_LOADER.matcher(url).matches()) return true;
+        if (isAdClickUrl(url)) return true;
+        if (u.contains("douytmvbf")) return true; // v3 PLMM 底飘：d.douytmvbf.site 是底条广告脚本加载器(见 jump1_reinvest/report.md §2.2)；域名固定、后缀随机，按子串拦。
+        // v94 按活动根除：域名/端口/活动编号全在轮换（8265→8210→1244），但路径模板 /cc|/d|/sc/<活动编号> 是活动的骨架——
+        // 换了它等于重写加载器和服务器。路径是 /cc|/d|/sc/<数字> 且端口不是 80/443 就拦，下个活动换什么域名、端口、编号都不用再出包；
+        // 视频后缀永不拦（金牌播片 host 119.8.55.111:81 的地址是媒体路径，不撞）。
+        if (isAdLoaderCampaignPath(u)) return true;
+        // v91 根上拦：域名会轮换，但端口 + 路径是广告网的基础设施——8004/8005（脚本/劫持）与 20094/20095（WS 远程代码），
+        // v93 再加 902（1244 活动脚本/劫持）与 992（1244 WS 远程代码）；路径固定 /cc|/d|/sc/数字 或 /数字；域名随便换都拦。
+        // 正常站不用这些端口拉资源。v94 起退成后备（只补裸 /数字 路径那一档）。
+        if (isAdLoaderPortPath(u)) return true;
+        // 麦田网（8265）：8265c.4gl3g / 8265t.1x4g6f2（8004 端口）+ aizhantj 统计 + WS 远程代码。
+        // 耐看网（8210，同套混淆加载器模板、另一套域名）：8210gc.mehqk5u.com（劫持 /cc/8210 + 远程脚本 /d/8210，8005 端口）、
+        // 8210g.smun7ro.com（备用 /sc/8210）、WS 远程代码 gw.67x8epk.com / gw.kvkluj8.com / gw.lw1su4n.com（20095 端口）、广告 id brlvflxk。
+        // 麦田网新活动（1244，2026-11-14 实测复现）：<日期>1244c.hcxftcl.com（劫持 /cc/1244 + 远程脚本 /d/1244，902 端口）、
+        // <日期>1244g.nf65hwr.com（备用 /sc/1244）、WS 远程代码 z.3dzmgtc.com / z.dkepyys.com / z.hv7hpkk.com（992 端口；wss 不进拦截器，
+        // 且只在百度/华为等浏览器 UA 下才开，壳子 WebView 不走这条）、广告 id rjhtcqjm。8265 已停，1244 接替。
+        return u.contains("8265c") || u.contains("8265t") || u.contains("4gl3g") || u.contains("1x4g6f2") || u.contains("aizhan") || u.contains("0cy5aps") || u.contains("ax8rylb") || u.contains("7xkpxuw")
+                || u.contains("8210gc") || u.contains("mehqk5u") || u.contains("smun7ro") || u.contains("67x8epk") || u.contains("kvkluj8") || u.contains("lw1su4n") || u.contains("brlvflxk")
+                || u.contains("1244c") || u.contains("1244g") || u.contains("hcxftcl") || u.contains("nf65hwr") || u.contains("3dzmgtc") || u.contains("dkepyys") || u.contains("hv7hpkk") || u.contains("rjhtcqjm");
+    }
+
+    /** v91：广告加载器的端口 + 路径指纹（与域名无关）。端口 8004/8005/20094/20095，路径 /cc|/d|/sc/数字 或 /数字。 */
+    private boolean isAdLoaderPortPath(String u) {
+        int schemeEnd = u.indexOf("://");
+        if (schemeEnd < 0) return false;
+        int hostStart = schemeEnd + 3;
+        int slash = u.indexOf('/', hostStart);
+        if (slash < 0) return false;
+        int colon = u.lastIndexOf(':', slash);
+        if (colon <= hostStart) return false;
+        int port;
+        try {
+            port = Integer.parseInt(u.substring(colon + 1, slash));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (port != 8004 && port != 8005 && port != 902 && port != 20094 && port != 20095 && port != 992) return false;
+        String path = u.substring(slash);
+        int q = path.indexOf('?');
+        if (q >= 0) path = path.substring(0, q);
+        int h = path.indexOf('#');
+        if (h >= 0) path = path.substring(0, h);
+        String[] parts = path.split("/");
+        // /cc/8210、/d/8210、/sc/8210 -> ["", "cc", "8210"]；/8210（WS） -> ["", "8210"]
+        if (parts.length == 3 && ("cc".equals(parts[1]) || "d".equals(parts[1]) || "sc".equals(parts[1])) && isDigits(parts[2])) return true;
+        if (parts.length == 2 && isDigits(parts[1])) return true;
+        return false;
+    }
+
+    /** v94：按活动根除的通用规则——路径 /cc|/d|/sc/<数字> + 显式非常用端口（非 80/443）。域名、端口、活动编号随便换都拦；
+     *  裸 /<数字> 路径不进这条（只在已知广告端口下才拦，见 isAdLoaderPortPath），免得误伤正经接口；视频后缀永不拦。 */
+    private boolean isAdLoaderCampaignPath(String u) {
+        int schemeEnd = u.indexOf("://");
+        if (schemeEnd < 0) return false;
+        int hostStart = schemeEnd + 3;
+        int slash = u.indexOf('/', hostStart);
+        if (slash < 0) return false;
+        int colon = u.lastIndexOf(':', slash);
+        if (colon <= hostStart) return false; // 没写端口 = 默认端口（80/443），不是加载器
+        int port;
+        try {
+            port = Integer.parseInt(u.substring(colon + 1, slash));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (port == 80 || port == 443) return false;
+        String path = u.substring(slash);
+        int q = path.indexOf('?');
+        if (q >= 0) path = path.substring(0, q);
+        int h = path.indexOf('#');
+        if (h >= 0) path = path.substring(0, h);
+        if (isMediaUrl(path)) return false;
+        String[] parts = path.split("/");
+        // /cc/1244、/d/1244、/sc/1244 -> ["", "cc", "1244"]
+        if (parts.length == 3 && ("cc".equals(parts[1]) || "d".equals(parts[1]) || "sc".equals(parts[1])) && isDigits(parts[2])) return true;
+        return false;
+    }
+
+    private boolean isDigits(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isDigit(s.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    private boolean isPopunderPath(String path) {
+        if (TextUtils.isEmpty(path)) return false;
+        String p = path.toLowerCase(Locale.US);
+        if (p.endsWith("/")) p = p.substring(0, p.length() - 1);
+        return p.equals("/pop") || p.equals("/popunder") || p.equals("/popup")
+                || p.endsWith("/pop") || p.endsWith("/popunder") || p.endsWith("/popup");
+    }
+
+    /** 同站：同域名，或互为子域名（如 mtyy2.cc 与 www.mtyy2.cc），
+     * 或兄弟子域（如 www.hkybqufgh.com 与 m.hkybqufgh.com——金牌首页 302 到 m 站，
+     * 旧判法当跨站拦掉，webview 一片白）。 */
+    private boolean sameSite(String a, String b) {
+        if (a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a)) return true;
+        String ra = registrableDomain(a), rb = registrableDomain(b);
+        return ra != null && ra.equals(rb);
+    }
+
+    /** v92：中转站跳转——目标地址里带了当前页地址（域名）。hsck 发布页拼的是
+     * https://32d233.com:8899/?u=http://hsck.net/&p=/ ，中转站拿 u= 去换最新域名，再 302 跟过去。
+     * URL 编码的 u=（u=http%3A%2F%2Fhsck.net%2F）里域名本身不编码，contains 照样命中。 */
+    private boolean isJumpServiceUrl(String targetUrl, String currentHost) {
+        if (targetUrl == null || targetUrl.isEmpty() || currentHost == null || currentHost.isEmpty()) return false;
+        return targetUrl.toLowerCase(Locale.US).contains(currentHost.toLowerCase(Locale.US));
+    }
+
+    /** 注册域（eTLD+1 的近似）：多级公共后缀取后三段，其余取后两段。 */
+    private static String registrableDomain(String host) {
+        if (host == null) return null;
+        String[] parts = host.toLowerCase(java.util.Locale.ROOT).split("\\.");
+        if (parts.length < 2) return host;
+        String last2 = parts[parts.length - 2] + "." + parts[parts.length - 1];
+        // 常见多级公共后缀（co.uk / com.cn 等），这些上面再取一段才是注册域。
+        if (parts.length >= 3 && ("co.uk,org.uk,ac.uk,com.cn,net.cn,org.cn,gov.cn,edu.cn,co.jp,com.au,net.au,org.au,com.hk,com.tw,co.kr,com.sg".contains(last2))) {
+            return parts[parts.length - 3] + "." + last2;
+        }
+        return last2;
+    }
+
+    /** v76：跑 CLEAN_JS 前先把跳转状态（真实站落地与否）告诉页面，供假链接/广告墙规则用。 */
+    private void evalCleanJs(WebView view) {
+        String flag = "window.__museJumpDone=" + (TextUtils.isEmpty(mJumpHost) ? "true" : "false") + ";";
+        view.evaluateJavascript(flag + CLICK_MARK_JS + CLEAN_JS, value -> showWebAfterClean(view));
+    }
+
+    /** 黑屏修复 F：首扫前藏页面——保持 VISIBLE，只调近透明并吞输入（替代原 INVISIBLE）。 */
+    private void hideWebForClean(WebView view) {
+        mWebHidden = true;
+        view.setAlpha(WEB_HIDE_ALPHA);
+    }
+
+    /** 黑屏修复 F：首扫回调 / 5 秒兜底——恢复不透明、放开输入（替代原 setVisibility(VISIBLE)）。 */
+    private void showWebAfterClean(WebView view) {
+        mWebHidden = false;
+        view.setAlpha(1f);
+    }
+
+    /** push v23 P2'：点按意图记录脚本——window 捕获阶段（早于站方在 document 上的捕获监听、早于广告脚本的 window.open）
+     * 记下真实点按（isTrusted）所点的本站 <a> 地址交给 Java；href 为空/# 锚点/javascript:/指向本页的，按「非链接点按」记空。
+     * 只读 DOM、不改页面、不阻止事件；每页只装一次。 */
+    private static final String CLICK_MARK_JS = "(function(){try{if(window.__museClickMark)return;window.__museClickMark=1;function at(t0){var o='';var t=t0;while(t&&t.nodeType===1&&o.length<4000){var as=t.attributes;if(as){for(var i=0;i<as.length;i++){var n=String(as[i].name||'').toLowerCase();if(n==='href'||n==='onclick'||n==='action'||n==='formaction'||n.indexOf('data-')===0)o+=String(as[i].value||'')+' ';}}t=t.parentNode;}return o.slice(0,4000).toLowerCase();}function rec(e,kind){try{if(!e.isTrusted)return;var b=window.museClickGuard;if(!b||!b.mark)return;var t=e.target,a=null;while(t&&t!==document){if(t.tagName&&String(t.tagName).toUpperCase()==='A'&&t.getAttribute&&t.getAttribute('href')!==null){a=t;break;}t=t.parentNode;}var h='';if(a){var raw=(a.getAttribute('href')||'').trim();if(raw&&raw.charAt(0)!=='#'&&!/^javascript:/i.test(raw)){var abs=a.href;if(typeof abs==='string'&&/^https?:/i.test(abs)&&abs.split('#')[0]!==location.href.split('#')[0])h=abs;}}b.mark(h,location.href,at(e.target),kind);}catch(x){}}function pel(e){try{if(!e.isTrusted)return;window.__musePressEl=e.target;window.__musePressClicked=false;}catch(x){}}window.__museReplayPress=function(){try{var el=window.__musePressEl;if(!el)return 'none';if(window.__musePressClicked)return 'clicked';if(!el.isConnected||el.ownerDocument!==document)return 'gone';window.__musePressClicked=true;el.click();return 'ok:'+String(el.tagName||'').toLowerCase();}catch(x){return 'err';}};window.addEventListener('click',function(e){try{if(e.isTrusted)window.__musePressClicked=true;}catch(x){}rec(e,'click');},true);window.addEventListener('mousedown',function(e){pel(e);rec(e,'press');},true);window.addEventListener('pointerdown',function(e){pel(e);rec(e,'press');},true);}catch(e){}})();"
+            // 2026-12-04 x99dh：站方按钮自己的点击处理里 window.open（事件 currentTarget 就是被点的按钮，不是 document/window 层的劫持监听）→ 记一笔 own，供新窗口路径免于「元素点按劫持」误拦。
+            + "(function(){try{if(window.__museOwnOpen)return;window.__museOwnOpen=1;var mo=window.open;if(typeof mo!=='function')return;function own(u){try{var b=window.museClickGuard;if(!b||!b.mark)return;var e=window.event;if(!e||!e.isTrusted||e.type!=='click')return;var ct=e.currentTarget;if(!ct||ct.nodeType!==1||ct===document.body||ct===document.documentElement)return;var tg=String(ct.tagName||'').toUpperCase();var role=String((ct.getAttribute&&ct.getAttribute('role'))||'').toLowerCase();if(tg!=='BUTTON'&&role!=='button'&&!(tg==='INPUT'&&/^(button|submit)$/i.test(ct.type||'')))return;if(!(e.target===ct||ct.contains(e.target)))return;var t=String(ct.innerText||ct.value||'').replace(/\\s+/g,' ').trim();if(!t)return;var de=document.documentElement;var W=(de&&de.clientWidth)||innerWidth,H=(de&&de.clientHeight)||innerHeight;var r=ct.getBoundingClientRect();if(r.width<=0||r.height<=0||(r.width>=W*0.9&&r.height>=H*0.5))return;var cs=getComputedStyle(ct);if(cs.visibility==='hidden'||parseFloat(cs.opacity)<0.1)return;var abs=new URL(String(u),location.href).href;if(!/^https?:/i.test(abs))return;var st='real';try{var hr=String(location.hostname||'').toLowerCase().split('.').slice(-2).join('.');var as=document.querySelectorAll('a[href]');var same=0,fo=0,np=0,cms=0,seen={};for(var i=0;i<as.length;i++){var h=(as[i].getAttribute('href')||'').trim();if(!h||h.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(h))continue;var x;try{x=new URL(h,location.href);}catch(y){continue;}if(x.protocol!=='http:'&&x.protocol!=='https:')continue;if(x.hostname.toLowerCase().split('.').slice(-2).join('.')!==hr){fo++;continue;}same++;var pp=x.pathname||'/';if(/^\\/vod(type|detail|play)\\//.test(pp))cms++;if(pp!=='/'&&!seen[pp]){seen[pp]=1;np++;}}st=(cms>=2||(np>=8&&same>=fo))?'real':'jump';}catch(y){}b.mark(abs,location.href,st+':'+t.slice(0,40),'own');}catch(x){}}window.open=function(u){own(u);return mo.apply(this,arguments);};}catch(e){}})();"
+            // 2026-12-04 push H：无后缀 HLS（如 /api/hls/<id>，302 后回 application/vnd.apple.mpegurl）后缀嗅不到——包一层 fetch/XHR（只看 GET），
+            // 响应头是 mpegurl（或 XHR 文本以 #EXTM3U 开头）且地址无 .m3u8/.mp4 后缀时，每页最多报 6 条给 Java 当嗅到的流；不读大响应体、不改请求。
+            + "(function(){try{if(window.__museHlsHook)return;window.__museHlsHook=1;var sent={},cnt=0;function rep(u){try{if(!u||cnt>=6)return;var a=new URL(String(u),location.href).href;if(!/^https?:/i.test(a))return;var p=a.split('#')[0].split('?')[0];if(/\\.(m3u8|mp4)$/i.test(p)||/\\.(m3u8|mp4)([&#]|$)/i.test(a))return;if(sent[a])return;sent[a]=1;cnt++;var b=window.museClickGuard;if(b&&b.mark)b.mark(a,location.href,String(navigator.userAgent||''),'hls');}catch(x){}}function isM(ct){return /mpegurl/i.test(String(ct||''));}var of=window.fetch;if(typeof of==='function'){window.fetch=function(i,o){var p=of.apply(window,arguments);try{var m=String((o&&o.method)||(i&&typeof i==='object'&&i.method)||'GET').toUpperCase();if(m==='GET'){var u=typeof i==='string'?i:(i&&i.url)?i.url:String(i);p.then(function(r){try{if(r&&r.headers&&isM(r.headers.get('content-type')))rep(u);}catch(x){}},function(){});}}catch(x){}return p;};}var XP=window.XMLHttpRequest&&XMLHttpRequest.prototype;if(XP){var xo=XP.open,xs=XP.send;XP.open=function(m,u){try{this.__museHm=String(m||'GET').toUpperCase();this.__museHu=u;}catch(x){}return xo.apply(this,arguments);};XP.send=function(){try{var x=this;if(x.__museHm==='GET'&&!x.__museHl){x.__museHl=1;x.addEventListener('readystatechange',function(){try{if(x.readyState===2){var ct=x.getResponseHeader('content-type')||'';if(isM(ct)){rep(x.__museHu);x.__museHd=1;}else if(/json|html|javascript|css|xml|image|video|audio|font/i.test(ct))x.__museHd=1;}else if(x.readyState===4&&!x.__museHd&&x.status>=200&&x.status<300&&(x.responseType===''||x.responseType==='text')){var t=x.responseText||'';if(t.length<2000000&&t.slice(0,7)==='#EXTM3U')rep(x.__museHu);}}catch(y){}});}}catch(y){}return xs.apply(this,arguments);};}}catch(e){}})();";
+
+    /** push v23 P2'：JS 桥——只写点按记录，永不放行（即便广告 iframe 伪造调用，最多让壳子多拦它自己的跳转）。 */
+    private final class ClickMarkBridge {
+        @android.webkit.JavascriptInterface
+        public void mark(String href, String docUrl, String attrs, String kind) {
+            // push v40 S1：页内无地址广告框（同源 iframe 装外站广告）整框移除——记一行广告拦截日志，不动点按记录。
+            if ("adslot".equals(kind)) {
+                DebugLogStore.add(LogCategory.AD, "WebPlay", "push v40 页内广告框整框移除 依据=" + attrs + " 指向=" + href + " 页=" + docUrl, false);
+                return;
+            }
+            // push v41 S2：站方自家 SSP 广告位 / 弹框广告整块拿掉——记一行广告拦截日志，不动点按记录。
+            if ("sspslot".equals(kind)) {
+                DebugLogStore.add(LogCategory.AD, "WebPlay", "push v41 站方广告位整块藏 类型=" + attrs + " 位=" + href + " 页=" + docUrl, false);
+                return;
+            }
+            // push v49/v33：全屏透明点击陷阱移除——记一行广告拦截日志，不动点按记录。
+            if ("trap".equals(kind)) {
+                DebugLogStore.add(LogCategory.AD, "WebPlay", "push v49 透明点击陷阱移除 依据=" + attrs + " 指向=" + href + " 页=" + docUrl, false);
+                return;
+            }
+            // 2026-11-29 D：贴片视频（跳过按钮可见、在播、非站方声明正片地址）静音并跳到结尾——记一行广告拦截日志，不动点按记录。
+            if ("preroll".equals(kind)) {
+                DebugLogStore.add(LogCategory.AD, "WebPlay", "贴片广告视频跳到结尾 依据=" + attrs + " 视频=" + href + " 页=" + docUrl, false);
+                return;
+            }
+            // 2026-12-04 push H：页面 fetch/XHR 拿到的无后缀 HLS 清单——按嗅流记（同 shouldInterceptRequest 嗅探分支），不动点按记录。
+            if ("hls".equals(kind)) {
+                onJsHlsSniff(href, docUrl, attrs);
+                return;
+            }
+            // 2026-12-04 x99dh：站方按钮自己的点击处理开窗——另存，不动点按记录。
+            if ("own".equals(kind)) {
+                mOwnOpen = new String[]{href == null ? "" : href, docUrl == null ? "" : docUrl, String.valueOf(SystemClock.uptimeMillis()), attrs == null ? "" : attrs};
+                return;
+            }
+            String[] m = new String[]{href == null ? "" : href, docUrl == null ? "" : docUrl, attrs == null ? "" : attrs};
+            // push v28 F2a：按下（mousedown/pointerdown）另存一份，只给新窗口路径用；点按（click）照 v23 写 mClickMark。
+            if ("press".equals(kind)) mPressMark = m;
+            else mClickMark = m;
+        }
+    }
+
+    private static String clickNoHash(String url) {
+        if (url == null) return "";
+        int i = url.indexOf('#');
+        return i >= 0 ? url.substring(0, i) : url;
+    }
+
+    private static String clickHostOf(String url) {
+        try {
+            String h = Uri.parse(url).getHost();
+            return h == null ? "" : h.toLowerCase(Locale.US);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** push v23 P2'：点按劫持判定（全满足才算）——①有点按记录且点的是 <a>；②记录属于当前页；③所点链接与该页同站；
+     * ④去向与所点链接不同站；⑤不是服务器重定向；⑥不是 v92 中转链接。不看页面是不是发布站、不数链接、不认尺寸/时长。 */
+    private boolean isClickHijack(String[] mark, String pageUrl, String target, boolean redirect) {
+        if (mark == null || mark.length < 2 || redirect) return false;
+        String href = mark[0];
+        String doc = mark[1];
+        if (TextUtils.isEmpty(href) || TextUtils.isEmpty(doc) || TextUtils.isEmpty(pageUrl) || TextUtils.isEmpty(target)) return false;
+        if (!clickNoHash(doc).equals(clickNoHash(pageUrl))) return false;
+        String docHost = clickHostOf(doc);
+        String hrefHost = clickHostOf(href);
+        String targetHost = clickHostOf(target);
+        if (docHost.isEmpty() || hrefHost.isEmpty() || targetHost.isEmpty()) return false;
+        if (!sameSite(hrefHost, docHost)) return false;
+        if (sameSite(targetHost, hrefHost)) return false;
+        if (isJumpServiceUrl(target, docHost)) return false;
+        return true;
+    }
+
+    /** push v28 F2a：新窗口路径的元素点按劫持判定（全满足才算）——①有手势；②有点/按记录且属于当前页；
+     * ③记录是本站链接时按 v23 原判；记录不是链接（按钮/菜单/div 等）时：去向与该页不同站，且去向域名
+     * 不出现在被点元素及其祖先的 href/onclick/action/data-* 属性里；④不是服务器重定向；⑤不是 v92 中转链接。
+     * 只在新窗口（onCreateWindow）路径调用，主框导航不走这里（PLMM 防丢页「无需等待」是主框 JS 跳转，不受影响）。 */
+    private boolean isTapHijack(String[] mark, String pageUrl, String target, boolean redirect, boolean gesture) {
+        if (!gesture || mark == null || mark.length < 3 || redirect) return false;
+        if (!TextUtils.isEmpty(mark[0])) return isClickHijack(mark, pageUrl, target, false);
+        String doc = mark[1];
+        if (TextUtils.isEmpty(doc) || TextUtils.isEmpty(pageUrl) || TextUtils.isEmpty(target)) return false;
+        if (!clickNoHash(doc).equals(clickNoHash(pageUrl))) return false;
+        String docHost = clickHostOf(doc);
+        String targetHost = clickHostOf(target);
+        if (docHost.isEmpty() || targetHost.isEmpty()) return false;
+        if (sameSite(targetHost, docHost)) return false;
+        if (isJumpServiceUrl(target, docHost)) return false;
+        String attrs = mark[2] == null ? "" : mark[2];
+        if (!attrs.isEmpty()) {
+            if (attrs.contains(targetHost)) return false;
+            String root = registrableDomain(targetHost);
+            if (root != null && attrs.contains(root)) return false;
+            try {
+                String uni = java.net.IDN.toUnicode(targetHost).toLowerCase(Locale.US);
+                if (!uni.equals(targetHost) && attrs.contains(uni)) return false;
+                String uroot = registrableDomain(uni);
+                if (uroot != null && !uni.equals(targetHost) && attrs.contains(uroot)) return false;
+            } catch (Exception ignored) {
+            }
+        }
+        return true;
+    }
+
+    /** push v30 R32-3：外站链接被改道判定（全满足才算）——①点/按记录带链接地址且属于当前页；②所点链接是外站
+     * （本站链接归 P2'）；③去向既不是所点链接的站、也不是本站；④不是服务器重定向；⑤去向不是 v92 中转（地址里
+     * 不带本站域名），也不带所点链接的域名（中转到所点站的不拦）。不看尺寸/时长、不数链接、不加全局状态。 */
+    private boolean isForeignClickDetour(String[] mark, String pageUrl, String target, boolean redirect) {
+        if (mark == null || mark.length < 2 || redirect) return false;
+        String href = mark[0];
+        String doc = mark[1];
+        if (TextUtils.isEmpty(href) || TextUtils.isEmpty(doc) || TextUtils.isEmpty(pageUrl) || TextUtils.isEmpty(target)) return false;
+        if (!clickNoHash(doc).equals(clickNoHash(pageUrl))) return false;
+        String docHost = clickHostOf(doc);
+        String hrefHost = clickHostOf(href);
+        String targetHost = clickHostOf(target);
+        if (docHost.isEmpty() || hrefHost.isEmpty() || targetHost.isEmpty()) return false;
+        if (sameSite(hrefHost, docHost)) return false;
+        if (sameSite(targetHost, hrefHost)) return false;
+        if (sameSite(targetHost, docHost)) return false;
+        if (isJumpServiceUrl(target, docHost) || isJumpServiceUrl(target, hrefHost)) return false;
+        String hrefRoot = registrableDomain(hrefHost);
+        if (hrefRoot != null && target.toLowerCase(Locale.US).contains(hrefRoot)) return false;
+        // 所点链接本身就带着去向域名（跟踪/统计链 ?url=去向）→ 是链接自己的去处，不拦。
+        String targetRoot = registrableDomain(targetHost);
+        if (targetRoot != null && href.toLowerCase(Locale.US).contains(targetRoot)) return false;
+        return true;
+    }
+
+    /** 2026-12-04 x99dh：站方按钮开窗判定（全满足才算）——①有手势；②有 own 记录（页内 window.open 被调用时，当前点击事件的
+     * currentTarget 是用户点中的按钮本身：button / role=button / input 按钮，有文字、可见、不盖满屏；document/window/body 层监听不算）；
+     * ③记录属于当前页；④记录在 5 秒内；⑤新窗口去向与 window.open 传入的地址同站。不看域名名单、不看尺寸像素。 */
+    private boolean isOwnButtonOpen(String[] own, String pageUrl, String target, boolean gesture) {
+        if (!gesture || own == null || own.length < 3 || TextUtils.isEmpty(own[0]) || TextUtils.isEmpty(pageUrl) || TextUtils.isEmpty(target)) return false;
+        if (!clickNoHash(own[1]).equals(clickNoHash(pageUrl))) return false;
+        try {
+            if (SystemClock.uptimeMillis() - Long.parseLong(own[2]) > 5000) return false;
+        } catch (Exception e) {
+            return false;
+        }
+        String oh = clickHostOf(own[0]);
+        String th = clickHostOf(target);
+        if (oh.isEmpty() || th.isEmpty()) return false;
+        return oh.equals(th) || sameSite(oh, th);
+    }
+
+    /** 1.10.28/1.8.26：站方按钮开窗在跳转页上的去向检查——http(s)、非 /pop、非广告点击链、非广告名单域名。 */
+    private boolean ownNavTargetOk(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String sc = u.getScheme();
+            if (!"http".equals(sc) && !"https".equals(sc)) return false;
+            if (isPopunderPath(u.getPath()) || isAdClickUrl(url)) return false;
+            String h = u.getHost();
+            return !TextUtils.isEmpty(h) && !isAd(h);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** push v29 R31-1：点/按记录里的本站链接（记录属于该页、链接与该页同站）；否则空。 */
+    private String sameSiteMarkHref(String[] mark, String pageUrl) {
+        if (mark == null || mark.length < 2 || TextUtils.isEmpty(mark[0]) || TextUtils.isEmpty(mark[1]) || TextUtils.isEmpty(pageUrl)) return "";
+        if (!clickNoHash(mark[1]).equals(clickNoHash(pageUrl))) return "";
+        String dh = clickHostOf(mark[1]);
+        String hh = clickHostOf(mark[0]);
+        if (dh.isEmpty() || hh.isEmpty() || !sameSite(hh, dh)) return "";
+        return mark[0];
+    }
+
+    /** push v23 P2'：拦下劫持后还原用户本意——主框打开所点的本站链接；主框已在该页或正去该页则不重复加载。 */
+    private void restoreClickTarget(WebView view, String href) {
+        if (view == null || TextUtils.isEmpty(href)) return;
+        // 2026-11-30 批3-1：拦下劫持后还原用户所点链接时，所点链接本身是名单域名的不打开。
+        String b3Host = clickHostOf(href);
+        if (!TextUtils.isEmpty(b3Host) && isAd(b3Host)) return;
+        String want = clickNoHash(href);
+        if (want.equals(clickNoHash(view.getUrl())) || want.equals(clickNoHash(mClickLastStarted))) return;
+        view.post(() -> {
+            applySiteUa(href);
+            view.loadUrl(href);
+        });
+    }
+
+    /** v73:新窗口请求(target="_blank" / window.open)放行判断,与 shouldOverrideUrlLoading 同一套规则。
+     * 只放行合法跳转:发布页人工点按到非广告域名、同站、中转站;其余一律拦(自动跨域跳转、/pop、广告域名)。
+     * 注意:自动跨域跳转(无手势、非中转、无线链)在这里也是拦——不要把它改成放行。 */
+    /** push v49/v33：跳转页结构判定脚本——数站内链接（同主域、去重的非根路径）与外站链接；苹果 CMS 正片路径 ≥2，
+     * 或站内深链 ≥8 且站内链接不少于外站链接 → 真实站（real）；否则跳转页（jump）。不看尺寸、不看时长。 */
+    private static final String JUMP_PAGE_JS = "(function(){try{var host=location.hostname||'';function reg(h){var p=String(h||'').toLowerCase().split('.');return p.length>=2?p.slice(-2).join('.'):String(h||'').toLowerCase();}var hr=reg(host);var as=document.querySelectorAll('a[href]');var same=0,foreign=0,cms=0,np=0,seen={};for(var i=0;i<as.length;i++){var h=(as[i].getAttribute('href')||'').trim();if(!h||h.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(h))continue;var u;try{u=new URL(h,location.href);}catch(e){continue;}if(u.protocol!=='http:'&&u.protocol!=='https:')continue;if(reg(u.hostname)!==hr){foreign++;continue;}same++;var p=u.pathname||'/';if(p.indexOf('/vodtype/')===0||p.indexOf('/voddetail/')===0||p.indexOf('/vodplay/')===0)cms++;if(p!=='/'&&!seen[p]){seen[p]=1;np++;}}var real=cms>=2||(np>=8&&same>=foreign);return (real?'real':'jump')+':'+same+'/'+foreign+'/'+np+'/'+cms;}catch(e){return 'err';}})()";
+
+    /** push v49/v33：v61 带手势放行的前提——当前页 host 已核实是跳转页。 */
+    private boolean jumpPageVerified(String currentHost) {
+        return mJumpPageHost != null && !TextUtils.isEmpty(currentHost) && mJumpPageHost.equalsIgnoreCase(currentHost);
+    }
+
+    /** push v49/v33：页面加载完核实入口页是不是跳转页（取代 v77 只认苹果 CMS 路径的判定）：真实站 → 清 mJumpHost（v61/v74 不再放行）；
+     * 跳转页 → 记 mJumpPageHost，3 秒后再核一次（SPA 页面渲染后链接才出来）。 */
+    private void checkJumpPage(WebView view, String url, boolean recheck) {
+        if (view == null || TextUtils.isEmpty(url) || TextUtils.isEmpty(mJumpHost)) return;
+        String curHost = null;
+        try {
+            curHost = Uri.parse(url).getHost();
+        } catch (Exception ignored) {
+        }
+        if (TextUtils.isEmpty(curHost) || !curHost.equalsIgnoreCase(mJumpHost)) return;
+        final String host = curHost;
+        view.evaluateJavascript(JUMP_PAGE_JS, value -> {
+            String v = value == null ? "" : value.replace("\"", "");
+            if (TextUtils.isEmpty(mJumpHost) || !host.equalsIgnoreCase(mJumpHost)) return;
+            if (!clickNoHash(url).equals(clickNoHash(view.getUrl()))) return;
+            if (v.startsWith("real")) {
+                mJumpHost = "";
+                mJumpUsed = false;
+                mJumpOriginHost = null;
+                mJumpPageHost = null;
+                DebugLogStore.add(LogCategory.AD, "WebPlay", "push v49 入口页判为真实站，关闭跳转页放行 统计=" + v + " 页=" + url, false);
+            } else if (v.startsWith("jump")) {
+                mJumpPageHost = host;
+                if (!recheck) view.postDelayed(() -> checkJumpPage(view, url, true), 3000);
+            }
+        });
+    }
+
+    /** push v49/v33：拦下外站跳转记一行「广告拦截」日志（每页上限 20 行）。 */
+    private void logAdJump(String where, String target) {
+        if (mAdJumpLogN >= 20) return;
+        mAdJumpLogN++;
+        DebugLogStore.add(LogCategory.AD, "WebPlay", "push v49 拦外站跳转(" + where + ") 去=" + target, false);
+    }
+
+    /** push v49/v33（123av Referer 修法 A）：把候选请求头登记给 PushMultiRes——①原样嗅到的头 ②Referer=当前页 ③不带 Referer，
+     * 相同的去重。交给播放器的初始头（validatedPushHeaders 的判定）不动；PushMultiRes 取清单时按序试，选中的那套再换给播放器。 */
+    private void offerPushHeaderSets(String stream) {
+        if (TextUtils.isEmpty(stream)) return;
+        // push v53：试头只认 #EXTM3U，mp4 直链（如 KVS 声明地址）试了也判不出、白取三次——mp4 且不含 m3u8 就不登记，播放器照原头原样播。
+        { String sl = stream.toLowerCase(Locale.US); if (sl.contains(".mp4") && !sl.contains(".m3u8")) return; }
+        try {
+            List<Map<String, String>> sets = new ArrayList<>();
+            Map<String, String> raw = mPushSniffedHeaders;
+            Map<String, String> base = new LinkedHashMap<>();
+            if (raw != null) base.putAll(raw);
+            if (raw != null && !raw.isEmpty()) sets.add(new LinkedHashMap<>(raw));
+            Map<String, String> page = new LinkedHashMap<>(base);
+            pushHdrRemove(page, "Referer");
+            if (!mPushPageUrl.isEmpty()) page.put("Referer", mPushPageUrl);
+            if (TextUtils.isEmpty(pushHdrGet(page, "User-Agent"))) {
+                String ua = Setting.getUa();
+                if (!TextUtils.isEmpty(ua)) page.put("User-Agent", ua);
+            }
+            pushHdrAddUnique(sets, page);
+            Map<String, String> none = new LinkedHashMap<>(page);
+            pushHdrRemove(none, "Referer");
+            pushHdrAddUnique(sets, none);
+            PushMultiRes.offerHeaders(stream, sets);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String pushHdrGet(Map<String, String> h, String name) {
+        for (Map.Entry<String, String> e : h.entrySet()) if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) return e.getValue();
+        return null;
+    }
+
+    private static void pushHdrRemove(Map<String, String> h, String name) {
+        java.util.Iterator<Map.Entry<String, String>> it = h.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, String> e = it.next();
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) it.remove();
+        }
+    }
+
+    private static void pushHdrAddUnique(List<Map<String, String>> sets, Map<String, String> h) {
+        for (Map<String, String> s : sets) if (s.equals(h)) return;
+        sets.add(h);
+    }
+
+    private boolean isAllowedNewWindowUrl(String url, boolean hasGesture) {
+        if (TextUtils.isEmpty(url)) return false;
+        Uri uri;
+        try {
+            uri = Uri.parse(url);
+        } catch (Exception e) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        if (!"http".equals(scheme) && !"https".equals(scheme) && !"blob".equals(scheme)) return false;
+        String targetHost = uri.getHost();
+        String currentHost = null;
+        try {
+            String cur = mBinding.web.getUrl();
+            if (!TextUtils.isEmpty(cur)) currentHost = Uri.parse(cur).getHost();
+        } catch (Exception ignored) {
+        }
+        if (TextUtils.isEmpty(currentHost)) {
+            try {
+                if (!TextUtils.isEmpty(mAnchorUrl)) currentHost = Uri.parse(mAnchorUrl).getHost();
+            } catch (Exception ignored) {
+            }
+        }
+        // /pop 弹窗路径一律拦(与 v107 同)。
+        if (isPopunderPath(uri.getPath())) return false;
+        // 2026-11-30 批3-1：名单域名的新窗口一律不开（同站除外；有无手势、跳转页、站方中转都一样）。无手势外站弹窗原本就不开（跳转页 v74、站方中转 v92 两条既有判定不变）；无手势同站新窗口不改——壳子自己的推送点集/补点是程序点击、不带手势。
+        boolean b3SameSite = !TextUtils.isEmpty(targetHost) && !TextUtils.isEmpty(currentHost) && sameSite(targetHost, currentHost);
+        if (!b3SameSite && !TextUtils.isEmpty(targetHost) && isAd(targetHost)) return false;
+        // v61:当前页是跳转页 + 带手势 + 目标非广告 → 放行(发布页人工点按到真实站)。
+        if (hasGesture && !TextUtils.isEmpty(mJumpHost) && jumpPageVerified(currentHost)
+                && !TextUtils.isEmpty(currentHost) && mJumpHost.equalsIgnoreCase(currentHost)
+                && (TextUtils.isEmpty(targetHost) || !isAd(targetHost))) {
+            // v76：记下这次跳转（起跳 host），真实站落地时清 mJumpHost。
+            mJumpUsed = true;
+            mJumpOriginHost = currentHost;
+            return true;
+        }
+        // v74:当前页是跳转页 + 无手势 + 目标非广告 → 放行(与 shouldOverrideUrlLoading 同口径；
+        // 跳转页 window.open 到最新真实域名时，setTimeout 丢了手势也要放行)。
+        if (!hasGesture && !TextUtils.isEmpty(mJumpHost)
+                && !TextUtils.isEmpty(currentHost) && mJumpHost.equalsIgnoreCase(currentHost)
+                && (TextUtils.isEmpty(targetHost) || !isAd(targetHost))) {
+            // v76：记下这次跳转（起跳 host），真实站落地时清 mJumpHost。
+            mJumpUsed = true;
+            mJumpOriginHost = currentHost;
+            return true;
+        }
+        // 同站放行。
+        if (!TextUtils.isEmpty(targetHost) && !TextUtils.isEmpty(currentHost) && sameSite(targetHost, currentHost)) {
+            return true;
+        }
+        // v92:无手势的中转跳转(目标地址里带当前页地址)放行,并记跳转链供 302 跟进。
+        if (!hasGesture && isJumpServiceUrl(url, currentHost)) {
+            mJumpAnchorHost = currentHost;
+            mJumpRelayHost = targetHost;
+            mJumpChainUntil = SystemClock.uptimeMillis() + 10000;
+            // v76：记下这次跳转（起跳 host），真实站落地时清 mJumpHost。
+            mJumpUsed = true;
+            mJumpOriginHost = currentHost;
+            return true;
+        }
+        return false;
+    }
+
+
+    /** 2026-12-03 hsck：随机域名广告加载器脚本地址形态 https://<9-10 位小写字母数字>.com/<时间>.<id>.<数字>.<后缀>?rid=<同一时间>。 */
+    private static final Pattern DGA_AD_LOADER = Pattern.compile("^https?://[a-z0-9]{8,12}\\.com/(\\d{12,14})\\.[A-Za-z0-9]{16,32}\\.\\d{1,6}\\.[a-z]{2,5}\\?rid=\\1$", Pattern.CASE_INSENSITIVE);
+    /** 2026-12-03 hsck：同一广告网络的点击链接 /a?akey=…&wkey=…&aid=…&wid=…（域名同样随机轮换），按路径+四个参数同时出现认，不看域名。 */
+    private static boolean isAdClickUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            if (!"/a".equals(uri.getPath())) return false;
+            return uri.getQueryParameter("akey") != null && uri.getQueryParameter("wkey") != null && uri.getQueryParameter("aid") != null && uri.getQueryParameter("wid") != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    // 骚火（v7 net）：广告加载器域名按日轮换 cdnjs.<数字>.xyz（如 cdnjs.086123.xyz），名单列不进；按形态认。
+    private static final Pattern CDNJS_ROTATING_AD = Pattern.compile("^cdnjs\\.\\d+\\.xyz$", Pattern.CASE_INSENSITIVE);
+
+    private boolean isAd(String host) {
+        if (AdDomains.isAdDomain(host)) return true;
+        if (!TextUtils.isEmpty(host) && CDNJS_ROTATING_AD.matcher(host).matches()) return true;
+        for (String ad : RuleConfig.get().getAds()) if (Util.containOrMatch(host, ad)) return true;
+        return false;
+    }
+
+    /** 批 A R1（2026-12-01）：网络层拦截专用——与 isAd 同口径，只多一条「页面自身」豁免：内置名单命中项与当前主文档的
+     * 命中项同站（或本次就是主文档请求且不在放行跳转链中）时，名单这一条不算广告；cdnjs 轮换广告与配置 ads 照旧拦。
+     * 导航类判定（主框跳转、新窗口、还原点击）仍用 isAd，不受影响。 */
+    private boolean isAdForPage(String host, boolean mainFrame) {
+        String hit = AdDomains.adHit(host);
+        if (hit != null) {
+            boolean jumpChain = mJumpAnchorHost != null && SystemClock.uptimeMillis() < mJumpChainUntil;
+            boolean self = AdDomains.samePageHit(hit, mAdPageHit) || (mainFrame && !jumpChain);
+            if (!self) return true;
+        }
+        if (!TextUtils.isEmpty(host) && CDNJS_ROTATING_AD.matcher(host).matches()) return true;
+        for (String ad : RuleConfig.get().getAds()) if (Util.containOrMatch(host, ad)) return true;
+        return false;
+    }
+
+    /** 推送 m3u8 页修法（2026-12-01，Liu 2026-11-30 批）：集地址本身就是直链流（吃瓜类多视频页推送时各集 pageUrl
+     * 记的就是 m3u8/mp4）——与 HttpEpisodeResolver.validStream 同款判据。是直链就不让后台浏览器 loadUrl 它
+     *（会把清单文本显示在浏览器里），直接交回播放器；真播放页照旧导航解流。 */
+    static boolean isDirectPageStream(String pageUrl) {
+        return BrowserMeta.isDirectStream(pageUrl) && Sniffer.isVideoFormat(pageUrl);
+    }
+
+    private boolean isMediaUrl(String path) {
+        if (TextUtils.isEmpty(path)) return false;
+        String p = path.toLowerCase(Locale.US);
+        // push v53：KVS get_file 路径以 .mp4/ 结尾，去掉末尾一个斜杠再认后缀。
+        if (p.length() > 1 && p.endsWith("/")) p = p.substring(0, p.length() - 1);
+        return p.endsWith(".m3u8") || p.endsWith(".mp4") || p.endsWith(".ts") || p.endsWith(".m4s") || p.endsWith(".mpd") || p.endsWith(".flv") || p.endsWith(".mov") || p.endsWith(".webm");
+    }
+
+    /** 规则脚本口径与嗅探一致：Sniffer 按网址匹配的脚本 + 本站 click 脚本置首。 */
+    private List<String> getScript(String url) {
+        List<String> script = new ArrayList<>(Sniffer.getScript(Uri.parse(url)));
+        if (TextUtils.isEmpty(mClick) || script.contains(mClick)) return script;
+        script.add(0, mClick);
+        return script;
+    }
+
+    private void evaluate(List<String> script, int index) {
+        if (index >= script.size()) return;
+        String js = script.get(index);
+        if (TextUtils.isEmpty(js)) evaluate(script, index + 1);
+        else mBinding.web.evaluateJavascript(js, value -> evaluate(script, index + 1));
+    }
+
+    // push TV 1.8.13（Liu 2026-12-03 报）：P站在电视上被识别成“智能电视”，服务端下发 TV 版页面（左侧图标栏 + ESC/S 按键提示，
+    // 为遥控方向键设计，鼠标点播放键没反应）。原因是电视 WebView 默认 UA 带电视型号（如 BRAVIA）且没有 "Mobile"。
+    // 只对 pornhub 域名把 UA 换成手机形态（型号换成通用 "K"、补 "Mobile"），拿到和手机一样的页面；其它站点 UA 不动。
+    private static final Pattern TV_UA_DEVICE = Pattern.compile("\\(Linux; Android ([0-9.]+);[^)]*\\)");
+    private String mSiteUaBase;
+
+    private static boolean wantsMobileUa(String url) {
+        try {
+            String host = Uri.parse(url).getHost();
+            if (host == null) return false;
+            host = host.toLowerCase(Locale.ROOT);
+            return host.equals("pornhub.com") || host.endsWith(".pornhub.com");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String toMobileUa(String ua) {
+        if (TextUtils.isEmpty(ua)) return ua;
+        // 1.8.19（Liu 2026-12-03 电视实测 1.8.17：P站又成了电视专版；1.8.18 电视专版确认键/点击都播不了，回手机版）：撤掉 1.8.17 的「原 UA 带 Mobile 就不改」——
+        // 电视 WebView 的 UA 同样带 Mobile，P站认的是 UA 里的设备型号，不是 Mobile；带不带 Mobile 都要换掉型号。
+        Matcher m = TV_UA_DEVICE.matcher(ua);
+        if (!m.find()) return ua; // 不是 Android 形态的 UA（如用户自设的桌面 UA）就不动
+        String out = ua.substring(0, m.start()) + "(Linux; Android " + m.group(1) + "; K; wv)" + ua.substring(m.end());
+        if (!out.contains(" Mobile ") && out.contains(" Safari/")) out = out.replace(" Safari/", " Mobile Safari/");
+        return out;
+    }
+
+    /** 按将要打开的地址切 UA：pornhub 用手机形态 UA，离开后恢复原 UA。必须在 loadUrl 之前调用。 */
+    private void applySiteUa(String url) {
+        if (mBinding == null || mBinding.web == null) return;
+        WebSettings s = mBinding.web.getSettings();
+        String cur = s.getUserAgentString();
+        if (wantsMobileUa(url)) {
+            if (mSiteUaBase == null) mSiteUaBase = cur;
+            setUaOnce(s, cur, toMobileUa(mSiteUaBase));
+        } else if (mSiteUaBase != null) {
+            setUaOnce(s, cur, mSiteUaBase);
+            mSiteUaBase = null;
+        }
+    }
+
+    // 1.8.17：UA 只在确实不同时才设，且先停掉正在进行的加载——内核在加载中途换 UA 会强制整页重载
+    // （Chromium WebContentsImpl::SetUserAgentOverride：load in progress → Reload BYPASSING_CACHE），
+    // 和随后的 loadUrl 抢同一个页面，视口注入可能落在被替换的文档上。
+    private void setUaOnce(WebSettings s, String cur, String want) {
+        if (TextUtils.isEmpty(want) || TextUtils.equals(want, cur)) return;
+        try {
+            if (mBinding.web.getProgress() < 100) mBinding.web.stopLoading();
+        } catch (Exception ignored) {
+        }
+        s.setUserAgentString(want);
+    }
+
+    private void loadPage(String url, Map<String, String> header) {
+        if (!UrlUtil.isWebUrl(url)) {
+            Notify.show(R.string.web_load_fail);
+            return;
+        }
+        // 先算出最终 UA（还原站点改写 → 片源 header 的 UA → 按站点换手机形态），最后只设一次，避免加载中来回切 UA。
+        WebSettings ws = mBinding.web.getSettings();
+        String cur = ws.getUserAgentString();
+        String base = mSiteUaBase != null ? mSiteUaBase : cur;
+        mSiteUaBase = null;
+        Map<String, String> extra = new HashMap<>();
+        if (header != null) {
+            for (Map.Entry<String, String> entry : header.entrySet()) {
+                if (HttpHeaders.USER_AGENT.equalsIgnoreCase(entry.getKey())) base = entry.getValue();
+                else if (HttpHeaders.COOKIE.equalsIgnoreCase(entry.getKey())) CookieManager.getInstance().setCookie(url, entry.getValue());
+                else extra.put(entry.getKey(), entry.getValue());
+            }
+        }
+        String want = base;
+        if (wantsMobileUa(url)) {
+            String m = toMobileUa(base);
+            if (!TextUtils.equals(m, base)) {
+                mSiteUaBase = base;
+                want = m;
+            }
+        }
+        setUaOnce(ws, cur, want);
+        mBinding.web.loadUrl(url, extra);
+    }
+
+    /** 浏览器式切集：不走壳子解析，直接让浏览器跳到该集的播放页；跳不过去才报错。 */
+    private void playEpisode(int position) {
+        if (position < 0 || position >= mIds.size() || mIds.isEmpty()) return;
+        if (position == mPosition && mBinding.web.getUrl() != null) return;
+        String page = episodePageUrl(position);
+        if (page != null) {
+            mPosition = position;
+            loadPage(page, null);
+            updateNav();
+        } else {
+            Notify.show(R.string.web_load_fail);
+        }
+    }
+
+    /** 该集的网页（播放页）：先用网页当前实际地址（进页后可能重定向到带集号的播放页），再退回初始锚点；两处都没有这段时返回 null。 */
+    private String episodePageUrl(int position) {
+        if (position < 0 || position >= mNames.size()) return null;
+        // 集 id 本身就是播放页路径时（如 CAT 站 /player/xxx.html、P站 /view_video.php），直接用它——
+        // 集号/线路都在 id 里，改段会改错（耐看点播是 {vod}-{线路}-{集}，改第一段会改成别的线路）。
+        if (position < mIds.size()) {
+            String page = resolveEpisodePage(mIds.get(position));
+            if (page != null) return page;
+        }
+        int ep = episodeNumber(position);
+        if (ep <= 0) return null;
+        String page = rewriteEpisodeSegment(mBinding.web.getUrl(), ep);
+        if (page != null) return page;
+        return rewriteEpisodeSegment(mAnchorUrl, ep);
+    }
+
+    /** 集 id 解析成播放页：绝对 http(s) 地址直接用；/ 开头的页面路径按当前页/锚点域名拼；其余（令牌、直链流）返回 null 走改段。 */
+    private String resolveEpisodePage(String id) {
+        if (TextUtils.isEmpty(id)) return null;
+        if (id.startsWith("http://") || id.startsWith("https://")) {
+            return UrlUtil.isWebUrl(id) && isPagePath(id) ? id : null;
+        }
+        if (id.startsWith("/") && isPagePath(id)) {
+            String base = mBinding.web.getUrl();
+            if (TextUtils.isEmpty(base)) base = mAnchorUrl;
+            if (TextUtils.isEmpty(base)) return null;
+            String url = UrlUtil.resolve(base, id);
+            return url != null && UrlUtil.isWebUrl(url) ? url : null;
+        }
+        return null;
+    }
+
+    private boolean isPagePath(String url) {
+        String path = url.split("[?#]", 2)[0].toLowerCase(Locale.US);
+        return path.endsWith(".html") || path.endsWith(".htm") || path.endsWith(".php");
+    }
+
+    /** 把地址里的 -{线路}-{集}.html 段换成目标集号（第二段才是集号，第一段是线路）；没有这段时返回 null。 */
+    private String rewriteEpisodeSegment(String base, int ep) {
+        if (TextUtils.isEmpty(base)) return null;
+        Matcher m = Pattern.compile("-(\\d+)-(\\d+)\\.html").matcher(base);
+        int start = -1, end = -1;
+        while (m.find()) {
+            start = m.start(2);
+            end = m.end(2);
+        }
+        if (start < 0) return null;
+        String url = base.substring(0, start) + ep + base.substring(end);
+        return UrlUtil.isWebUrl(url) ? url : null;
+    }
+
+    /** 集号：先从集名里取数字（第05集→5），没有取列表位置+1。 */
+    private int episodeNumber(int position) {
+        if (position >= 0 && position < mNames.size()) {
+            String name = mNames.get(position);
+            if (name != null) {
+                Matcher m = Pattern.compile("第(\\d+)集").matcher(name);
+                if (m.find()) {
+                    try {
+                        int n = Integer.parseInt(m.group(1));
+                        if (n > 0) return n;
+                    } catch (Exception ignored) {
+                    }
+                }
+                m = Pattern.compile("(\\d+)").matcher(name);
+                int last = -1;
+                while (m.find()) {
+                    try {
+                        last = Integer.parseInt(m.group(1));
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (last > 0) return last;
+            }
+        }
+        return position + 1;
+    }
+
+    private void showEpisodes() {
+        if (mNames.size() < 2) return;
+        ArrayList<Episode> episodes = new ArrayList<>();
+        for (int i = 0; i < mNames.size(); i++) {
+            Episode episode = Episode.create(mNames.get(i), mIds.get(i));
+            episode.setSelected(i == mPosition);
+            episodes.add(episode);
+        }
+        EpisodeDialog.create().episodes(episodes).position(mPosition).show(this);
+    }
+
+    @Override
+    public void onItemClick(Episode episode) {
+        if (episode == null) return;
+        int index = mIds.indexOf(episode.getUrl());
+        if (index >= 0) playEpisode(index);
+    }
+
+    /** 线路选择：只有多线路才亮；切线路后按同集位换该线路的集列表，重新跑一遍本集的播放请求。 */
+    private void showFlags() {
+        if (mWebFlags.size() < 2) return;
+        CharSequence[] items = new CharSequence[mWebFlags.size()];
+        int checked = 0;
+        for (int i = 0; i < mWebFlags.size(); i++) {
+            items[i] = mWebFlags.get(i).flag;
+            if (mWebFlags.get(i).flag.equals(mFlag)) checked = i;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    d.dismiss();
+                    switchFlag(which);
+                })
+                .create();
+        dialog.setOnDismissListener(d -> showBars());
+        dialog.show();
+    }
+
+    private void switchFlag(int index) {
+        if (index < 0 || index >= mWebFlags.size()) return;
+        WebFlag target = mWebFlags.get(index);
+        if (target.flag.equals(mFlag)) return;
+        mFlag = target.flag;
+        mNames = target.names;
+        mIds = target.ids;
+        int targetPosition = Math.clamp(mPosition, 0, Math.max(0, mNames.size() - 1));
+        mPosition = -1;
+        updateNav();
+        playEpisode(targetPosition);
+    }
+
+    private void updateNav() {
+        String episode = mPosition >= 0 && mPosition < mNames.size() ? mNames.get(mPosition) : "";
+        mBinding.title.setText(episode.isEmpty() ? mTitle : mTitle + " - " + episode);
+        mBinding.flag.setText(mFlag);
+        mBinding.flag.setVisibility(mWebFlags.size() > 1 ? View.VISIBLE : View.GONE);
+        boolean multi = mIds.size() > 1;
+        mBinding.episodes.setVisibility(multi ? View.VISIBLE : View.GONE);
+    }
+
+    // ===== push v1：MacCMS 浏览器转原生播放（嗅探 + 多线探针）=====
+    // 只认 MacCMS 播放页（vodplay/{vid}-{sid}-{ep}.html）；非 MacCMS 站不亮按钮、不转播。
+
+    /** push v1：当前页是否 MacCMS 播放页（-剧号-线路-集数.html），只有这种页才转播放。 */
+    private boolean isMacCmsPlayPage(String url) {
+        if (url == null) return false;
+        int q = url.indexOf('?');
+        int h = url.indexOf('#');
+        int cut = q >= 0 && h >= 0 ? Math.min(q, h) : Math.max(q, h);
+        String path = cut >= 0 ? url.substring(0, cut) : url;
+        if (!path.endsWith(".html")) return false;
+        int slash = path.lastIndexOf('/');
+        String last = slash >= 0 ? path.substring(slash + 1) : path;
+        String core = last.substring(0, last.length() - 5);
+        String[] parts = core.split("-");
+        if (parts.length != 3) return false;
+        for (String p : parts) if (p.isEmpty() || !TextUtils.isDigitsOnly(p)) return false;
+        return true;
+    }
+
+    /** push v1：多线探针——探当前播放页全部线路与选集表，存 mPushProbeLines；够格才亮播放按钮。后台线程进来时先 post 到主线程（evaluateJavascript 必须在主线程调）。 */
+    /** push v33 M1：读当前页简介/年份/地区/og:image（只读脚本，按页锚定，迟到的旧页回调丢弃）。 */
+    private void collectPushPageMeta() {
+        if (mBinding == null || mBinding.web == null) return;
+        final String page = mPushPageUrl;
+        try {
+            mBinding.web.evaluateJavascript(PUSH_META_JS, value -> {
+                if (!page.equals(mPushPageUrl) || value == null) return;
+                try {
+                    Object o = new JSONTokener(value).nextValue();
+                    if (!(o instanceof String) || ((String) o).isEmpty()) return;
+                    JSONObject m = new JSONObject((String) o);
+                    mPushPageContent = m.optString("c");
+                    mPushPageYear = m.optString("y");
+                    mPushPageArea = m.optString("a");
+                    mPushPageOgPic = m.optString("p");
+                    mPushMetaPageUrl = page;
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+
+    private void probePageInfo() {
+        if (mBinding.web == null) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            mBinding.web.post(this::probePageInfo);
+            return;
+        }
+        // push v2：记下本次探针跑在哪一页——回调时页面可能已切走，回调里再记就锚错页。
+        mPushProbePageUrl = mPushPageUrl;
+        // push v33 M1：顺带读一次本页简介/年份/地区/og:image（只读，按页锚定）。
+        collectPushPageMeta();
+        mBinding.web.evaluateJavascript(PROBE_JS, value -> {
+            // push v10：迟到回调（起飞后已切页）直接丢弃——旧页探针结果不许写回新页；pending 属于旧页，一并清掉。
+            if (!mPushProbePageUrl.equals(mPushPageUrl)) {
+                mPushPlayPending = false;
+                return;
+            }
+            if (value == null) {
+                if (mPushPlayPending) {
+                    mPushPlayPending = false;
+                    continuePushPlay();
+                }
+                return;
+            }
+            try {
+                String json = new JSONTokener(value).nextValue().toString();
+                JSONObject obj = new JSONObject(json);
+                JSONArray lines = obj.optJSONArray("lines");
+                String pic = obj.optString("pic");
+                storePushStreamFields(obj);
+                if (!pic.isEmpty()) mPushPagePic = pic;
+                // TV push v4 fix 1：探针已把 player_aaaa/player_data 整个 JSON 带回来（playerCfg），
+                // Java 侧此前从没读过 player 字段。取 url 存下来（相对地址按 origin 补全），
+                // 探针无 player 时清空；取流时过 isPushStreamUrl 门（NB 的令牌不是 URL，必被门拦住）。
+                String playerJson = obj.optString("player");
+                if (playerJson.isEmpty()) {
+                    mPushProbePlayerUrl = "";
+                } else {
+                    try {
+                        String pu = new JSONObject(playerJson).optString("url");
+                        if (!pu.isEmpty() && !pu.startsWith("http") && pu.startsWith("/")) {
+                            try {
+                                pu = new java.net.URL(new java.net.URL(obj.optString("origin")), pu).toString();
+                            } catch (Throwable ignored) {
+                                pu = "";
+                            }
+                        }
+                        mPushProbePlayerUrl = pu;
+                    } catch (Throwable ignored) {
+                        mPushProbePlayerUrl = "";
+                    }
+                }
+                // TV push v4 fix 3(b)：探针在同源 iframe 里见到的视频流（hsck/dplayer 类）。
+                // 只在探针给了过门地址时刷新时间戳；探针没见到时不清旧值（新鲜度只由 120 秒窗口管，
+                // 与 mPushLastSniff 同口径）；切页时清（见 onPageStarted）。
+                String iv = obj.optString("iframeVideo");
+                if (!iv.isEmpty() && isPushStreamUrl(iv)) {
+                    mPushIframeVideo = iv;
+                    mPushIframeVideoAt = System.currentTimeMillis();
+                }
+                JSONArray subEps = obj.optJSONArray("subEps");
+                boolean hasSub = subEps != null && subEps.length() > 0;
+                if (lines != null && lines.length() > 0) {
+                    boolean renamed = dedupePushLineNames(lines);
+                    mPushProbeLines = renamed ? obj.toString() : json;
+                    DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 多线探针 线路=" + lines.length(), false);
+                    String diag = obj.optString("diag");
+                    if (!diag.isEmpty()) DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 探针诊断 " + diag, false);
+                } else if (hasSub) {
+                    // push v9：无分集表但有子帖表时也存下来，供点推时走子页解析层。
+                    mPushProbeLines = json;
+                    DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 子页探针 子帖=" + subEps.length(), false);
+                } else if (obj.optInt("tabsPending", 0) == 1) {
+                    // push v12：tab 已现形、选集尚未渲染（如 gaze /play_source_group 待回）时也存下来，
+                    // 补跑据 tabsPending 续跑 5 秒档；无表无流，亮钮/放行门都不认它。
+                    mPushProbeLines = json;
+                } else if (mPushPlayPending) {
+                    // 重探回来是空表：旧表是上一页的，不能留给续跑用。
+                    mPushProbeLines = "";
+                }
+                updatePushButton();
+            } catch (Throwable ignored) {
+            }
+            if (mPushPlayPending) {
+                mPushPlayPending = false;
+                if (hasSubEps() && !probeLinesUsable()) resolveSubPagesAndPlay();
+                else continuePushPlay();
+            }
+        });
+    }
+
+    // push v3：探针补跑——选集表可能是 JS 后渲染的，页完那一刻还没进 DOM，探针跑空表按钮就不亮。
+    // 页完后 0.5/1.5/3 秒各补跑一次，只在还没探到可用线路时跑，探到就停，最多 3 次；页切走或 Activity 销毁时不跑。
+    // push v13 F3：停条件只看表（probeLinesUsable() || hasSubEps()），嗅流状态不再压制补跑。
+    // TV push v4 fix 3(b)：hsck 类播放器 iframe 在倒计时+点按后才挂载（页完 6 秒后），快补跑
+    // （0.5/1.5/3 秒）跑完时 iframe 还不存在。按钮未亮且是 MacCMS 播放页时，每 5 秒再补跑，
+    // 最多到第 14 次（约 60 秒），亮灯/切页/销毁即停——有界，绝不无界跑。
+    private void schedulePushProbeRetry() {
+        cancelPushProbeRetry();
+        // push v13 F3: retry stops on the table only (probeLinesUsable() || hasSubEps());
+        // a sniffed stream only says the player is playing, not that the table is in the
+        // DOM -- sniff state no longer suppresses the table retry.
+        if (probeLinesUsable() || hasSubEps()) return;
+        if (mBinding == null || mBinding.web == null) return;
+        mPushProbeRetryCount = 0;
+        mPushProbeRetryPageUrl = mPushPageUrl;
+        mPushProbeRetry = () -> {
+            if (mBinding == null || mBinding.web == null) return;
+            if (!mPushProbeRetryPageUrl.equals(mPushPageUrl)) return;
+            if (probeLinesUsable() || hasSubEps()) return;
+            probePageInfo();
+            mPushProbeRetryCount++;
+            if (mPushProbeRetryCount < 3) {
+                mBinding.web.postDelayed(mPushProbeRetry, mPushProbeRetryCount == 1 ? 1000 : 1500);
+            } else if (mPushProbeRetryCount < 14 && (isMacCmsPlayPage(mPushProbeRetryPageUrl) || hasProbeTabsPending())) {
+                mBinding.web.postDelayed(mPushProbeRetry, 5000);
+            }
+        };
+        mBinding.web.postDelayed(mPushProbeRetry, 500);
+    }
+
+    private void cancelPushProbeRetry() {
+        if (mPushProbeRetry != null && mBinding != null && mBinding.web != null) {
+            mBinding.web.removeCallbacks(mPushProbeRetry);
+        }
+        mPushProbeRetry = null;
+    }
+
+    /** push v1：线路名去重——重名续号（极速蓝光→极速蓝光2）。改名返回 true（调用方需重新序列化）。 */
+    private static boolean dedupePushLineNames(JSONArray lines) {
+        HashMap<String, Integer> seen = new HashMap<>();
+        HashSet<String> used = new HashSet<>();
+        boolean changed = false;
+        try {
+            for (int i = 0; i < lines.length(); i++) {
+                JSONObject line = lines.getJSONObject(i);
+                String name = line.optString("name");
+                if (name.isEmpty()) continue;
+                if (used.add(name)) {
+                    seen.put(name, 1);
+                    continue;
+                }
+                int n = seen.containsKey(name) ? seen.get(name) + 1 : 2;
+                String candidate = name + n;
+                while (!used.add(candidate)) {
+                    n++;
+                    candidate = name + n;
+                }
+                seen.put(name, n);
+                line.put("name", candidate);
+                changed = true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return changed;
+    }
+
+    /** push v1：mPushProbeLines 是否够格走多线落地（≥2 条线，或单线 ≥2 集）。 */
+    private boolean probeLinesUsable() {
+        try {
+            if (TextUtils.isEmpty(mPushProbeLines)) return false;
+            JSONArray lines = new JSONObject(mPushProbeLines).optJSONArray("lines");
+            if (lines == null || lines.length() == 0) return false;
+            if (lines.length() >= 2) return true;
+            JSONArray eps = lines.getJSONObject(0).optJSONArray("episodes");
+            return eps != null && eps.length() >= 2;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** push v12：探针是否带回了线路/选集表（不要求够 multi 格；枫叶 1 线 1 集也算有表）。 */
+    private boolean hasProbeTable() {
+        try {
+            if (TextUtils.isEmpty(mPushProbeLines)) return false;
+            JSONArray lines = new JSONObject(mPushProbeLines).optJSONArray("lines");
+            return lines != null && lines.length() > 0;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** push v12：探针是否见到了线路 tab、但选集尚未渲染（gaze /play_source_group 待回）——补跑续跑信号。 */
+    private boolean hasProbeTabsPending() {
+        try {
+            if (TextUtils.isEmpty(mPushProbeLines)) return false;
+            return new JSONObject(mPushProbeLines).optInt("tabsPending", 0) == 1;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** push v9/v6：探针带回的当前集真集名（curEpName），单片模式的集名首选。 */
+    private String probeCurEpName() {
+        try {
+            if (TextUtils.isEmpty(mPushProbeLines)) return "";
+            return new JSONObject(mPushProbeLines).optString("curEpName", "");
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** push v9：探针带回的子帖表（subEps）是否可用（无 .dplayer 的文章页才有）。 */
+    private boolean hasSubEps() {
+        try {
+            if (TextUtils.isEmpty(mPushProbeLines)) return false;
+            JSONArray sub = new JSONObject(mPushProbeLines).optJSONArray("subEps");
+            return sub != null && sub.length() > 0;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** push v9：探针带回的主片流（多视频单集 / 单片声明地址）是否可用。 */
+    private boolean hasPushMainStream() {
+        return !TextUtils.isEmpty(mPushMainStream);
+    }
+
+    /** push v9：探针带回的子帖表 JSON（供子页解析层用）。 */
+    private String probeSubEpsJson() {
+        try {
+            if (TextUtils.isEmpty(mPushProbeLines)) return "";
+            JSONArray sub = new JSONObject(mPushProbeLines).optJSONArray("subEps");
+            return sub == null ? "" : sub.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** push v9：子页解析后推——探针只有 subEps（无 lines/mainStream）时，并行取子页拼完整分集，
+     * 再按正常分集流程推（首集直达流 + 全部集进原生播放器）。子页全取不到就留在网页，不假装成功。
+     * 同页重复点推只解析一次（电视遥控连按守卫，手机无此守卫）。 */
+    private void resolveSubPagesAndPlay() {
+        if (mPushSubResolving && mPushPageUrl.equals(mPushSubResolveUrl)) {
+            Notify.show("正在解析子页视频…");
+            return;
+        }
+        String subJson = probeSubEpsJson();
+        if (subJson.isEmpty()) {
+            Notify.show("当前页面未识别到线路/集数");
+            return;
+        }
+        mPushSubResolving = true;
+        mPushSubResolveUrl = mPushPageUrl;
+        final String pageUrl = mPushPageUrl;
+        Notify.show("正在解析子页视频…");
+        HttpEpisodeResolver.resolveSubPages(pageUrl, subJson, new HttpEpisodeResolver.SubPagesCallback() {
+            @Override
+            public void onResolved(String episodesJson) {
+                mPushSubResolving = false;
+                if (!pageUrl.equals(mPushPageUrl)) return;
+                if (mBinding == null || mBinding.web == null) return;
+                try {
+                    JSONArray eps = new JSONArray(episodesJson);
+                    if (eps.length() == 0) {
+                        Notify.show("未检测到可提取的视频地址");
+                        return;
+                    }
+                    String rawTitle = mBinding.web.getTitle();
+                    if (rawTitle == null) rawTitle = "";
+                    String lineName = BrowserMeta.cleanTitle(rawTitle);
+                    if (lineName.isEmpty()) lineName = mTitle;
+                    if (lineName.isEmpty()) lineName = "视频";
+                    JSONArray lineEps = new JSONArray();
+                    String firstUrl = "";
+                    String firstName = "";
+                    for (int i = 0; i < eps.length(); i++) {
+                        JSONObject ep = eps.getJSONObject(i);
+                        JSONObject item = new JSONObject();
+                        item.put("name", ep.optString("name"));
+                        item.put("url", ep.optString("url"));
+                        item.put("cur", i == 0 ? 1 : 0);
+                        lineEps.put(item);
+                        if (i == 0) {
+                            firstUrl = ep.optString("url");
+                            firstName = ep.optString("name");
+                        }
+                    }
+                    JSONObject line = new JSONObject();
+                    line.put("sid", "dp");
+                    line.put("name", lineName);
+                    line.put("cur", 1);
+                    line.put("episodes", lineEps);
+                    JSONArray lines = new JSONArray();
+                    lines.put(line);
+                    JSONObject probe = new JSONObject(mPushProbeLines);
+                    probe.put("lines", lines);
+                    probe.put("curEpName", firstName);
+                    probe.put("mainStream", firstUrl);
+                    probe.put("subEps", new JSONArray());
+                    mPushProbeLines = probe.toString();
+                    mPushMainStream = firstUrl;
+                    startProbedPlay(firstUrl);
+                } catch (Throwable ignored) {
+                    Notify.show("未检测到可提取的视频地址");
+                }
+            }
+
+            @Override
+            public void onFailed() {
+                mPushSubResolving = false;
+                if (!pageUrl.equals(mPushPageUrl)) return;
+                Notify.show("未检测到可提取的视频地址");
+            }
+        });
+    }
+
+    /** push v8：120 秒内嗅到过流（单片模式的判定口径，与 continuePushPlay 取流窗口一致）。
+     * push v10：嗅流只在嗅到它的那一页有效——跨页不认，只看 120 秒会拿旧页流顶上。 */
+    private boolean hasFreshPushSniff() {
+        return !TextUtils.isEmpty(mPushLastSniff) && System.currentTimeMillis() - mPushSniffAt < 120000
+                && mPushSniffPageUrl.equals(mPushPageUrl);
+    }
+
+    /** push v11 B2：探针判定本页有主播放器（见 mPushHasMainPlayer 注释）。嗅流点亮按钮/放行续跑须同时满足此门——
+     * 列表页只有卡片预告/广告窗的嗅流、没有主播放器，钮不再亮。 */
+    private boolean hasMainPlayer() {
+        return mPushHasMainPlayer;
+    }
+
+    /** TV push v4 fix 3(b)：120 秒内探针在同源 iframe 里见过视频流（电视原生 HLS 下嗅探抓不到时，按钮亮灯的第三条路）。 */
+    private boolean hasFreshIframeVideo() {
+        return !TextUtils.isEmpty(mPushIframeVideo) && System.currentTimeMillis() - mPushIframeVideoAt < 120000;
+    }
+
+    /**
+     * push v8：嗅探放宽——流地址的 .m3u8/.mp4 后缀可能在问号后的参数里
+     * （麦田 NB 真流 getM3u8?name=…&url=NBY-xxx.m3u8，路径是 /nby/m3u8/getM3u8）。
+     * 口径：① 路径末尾是 .m3u8/.mp4（原口径）；② 参数里带 .m3u8/.mp4 文件名，
+     * 后跟串尾、& 或 #（通用，不认域名/站点）。只记录、不拦截；真假由播放前
+     * 探活 / 解析兜底（解析失败不放死链，见 v5 报错重取）。
+     */
+    private static boolean isPushStreamUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        String low = url.toLowerCase(Locale.US);
+        int q = low.indexOf('?');
+        String path = q > 0 ? low.substring(0, q) : low;
+        if (path.endsWith(".m3u8") || path.endsWith(".mp4")) return true;
+        return hasMediaSuffix(low, ".m3u8") || hasMediaSuffix(low, ".mp4") || hasSlashSuffix(low, ".m3u8/") || hasSlashSuffix(low, ".mp4/");
+    }
+
+    /** push v53：后缀后紧跟一个斜杠、再到串尾或 ? & # 也算文件名（KVS get_file 形如 …/10970.mp4/?v-acctoken=…）。 */
+    private static boolean hasSlashSuffix(String low, String suffix) {
+        int i = low.indexOf(suffix);
+        while (i >= 0) {
+            int after = i + suffix.length();
+            if (after >= low.length()) return true;
+            char c = low.charAt(after);
+            if (c == '?' || c == '&' || c == '#') return true;
+            i = low.indexOf(suffix, after);
+        }
+        return false;
+    }
+
+    /** 后缀后跟串尾、& 或 # 才算文件名（避免 art.php?url=<令牌> 这类无后缀地址误判）。 */
+    private static boolean hasMediaSuffix(String low, String suffix) {
+        int i = low.indexOf(suffix);
+        while (i >= 0) {
+            int after = i + suffix.length();
+            if (after >= low.length() || low.charAt(after) == '&' || low.charAt(after) == '#') return true;
+            i = low.indexOf(suffix, after);
+        }
+        return false;
+    }
+
+    /** push v1：MacCMS 播放页且探到可用线路表时亮起顶栏「推送」钮，否则隐藏。 */
+    private void updatePushButton() {
+        if (mBinding.pushPlay == null) return;
+        // push v8：按钮亮的条件放宽——(a) MacCMS 播放页且探针有多线表（原行为），或
+        // (b) 120 秒内嗅到过流（单片模式：hsck/MissAV 类单片，无线路表也推当前一部）。
+        // URL 门（isMacCmsPlayPage）不拦 (b)——MissAV 播放页 /cn/mxgs-1453 无 .html、无 3 段数字。
+        // TV push v4 fix 3(b)：(c) 120 秒内探针在同源 iframe 里见过视频流（hsck 类：无选集表、
+        // 电视原生 HLS 又嗅不到流，按钮否则永不亮）。
+        // push v9：(c) 探针主片流可用（多视频单集/单片声明地址）或 (d) 有子帖表可解析时也亮起——
+        // 51吃瓜类文章页不是 MacCMS 播放页、也不会嗅到流，旧条件永远不亮。
+        boolean show = (isMacCmsPlayPage(mPushPageUrl) && probeLinesUsable()) || (hasFreshPushSniff() && hasMainPlayer()) || hasFreshIframeVideo() || hasPushMainStream() || hasSubEps()
+                // push v12：探针认出线路/选集表且本页有主播放器时也亮钮（gaze 非 MacCMS 地址、枫叶单集 1 线 1 集
+                // 都不在原有亮灯条件里；列表页无表、无主播放器，仍不亮）。
+                || (hasProbeTable() && hasMainPlayer());
+        mBinding.pushPlay.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** push v1：顶栏「推送」钮点击——多线探针够格时取当前集直达流（页面 video src 优先，120 秒内嗅探次之），转原生播放器；无流则留在网页。 */
+    private void playNative() {
+        // push v8：单片模式（无线路表但 120 秒内嗅到过流）也放行，推当前一部；单片跳过重探针（无表可探）。
+        // TV push v4 fix 3(b)：单片模式第三条路——探针在同源 iframe 里见过视频流（hsck 类）。
+        // push v9：单片第四条路——探针主片流可用（多视频单集/单片声明地址）；子帖页走子页解析。
+        boolean multi = probeLinesUsable();
+        boolean single = !multi && ((hasFreshPushSniff() && hasMainPlayer()) || hasFreshIframeVideo() || hasPushMainStream());
+        boolean sub = !multi && !single && hasSubEps();
+        // push v12：探针认出线路 tab/选集按钮（有表但不够 multi 格，如枫叶单集、gaze 未嗅流时）
+        // 也不弹 toast，走单片续跑取当前集流；取不到流时续跑里报「未检测到可提取的视频地址」。
+        boolean tabbed = !multi && !single && !sub && hasProbeTable();
+        if (!multi && !single && !sub && !tabbed) {
+            Notify.show("当前页面未识别到线路/集数");
+            return;
+        }
+        if (sub) {
+            resolveSubPagesAndPlay();
+            return;
+        }
+        if (single || tabbed) {
+            continuePushPlay();
+            return;
+        }
+        // push v2：探针是旧页的（用户已切集/切页但重探还没跑），强制重探、探完再续跑。
+        if (!mPushProbePageUrl.equals(mPushPageUrl)) {
+            mPushPlayPending = true;
+            probePageInfo();
+            return;
+        }
+        continuePushPlay();
+    }
+
+    /** push v2：探针就绪后的续跑——取当前集直达流（页面 video src 优先，120 秒内嗅探次之），转原生播放器；无流则留在网页。 */
+    /** push v8：把 PROBE_JS 带回的主片流/广告黑名单/片头广告标志存下来（probePageInfo 与点推时现跑共用）。 */
+    private void storePushStreamFields(JSONObject obj) {
+        if (obj == null) return;
+        try {
+            String ms = obj.optString("mainStream", "");
+            mPushMainStream = ms == null ? "" : ms;
+            JSONArray hd = obj.optJSONArray("hlsDefs");
+            mPushHlsDefs = hd == null ? "" : hd.toString();
+            mPushDeclMaster = obj.optString("declMaster", "");
+            java.util.Set<String> ads = new java.util.HashSet<>();
+            JSONArray arr = obj.optJSONArray("adSrcs");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String u = arr.optString(i);
+                    if (u != null && !u.isEmpty()) ads.add(u);
+                }
+            }
+            // 2026-12-04 push rou：广告黑名单本页内累积（切页时清）——广告位轮换后旧广告 mp4 不在 DOM 里，单次快照会漏掉它；主片流永不入黑名单。
+            ads.addAll(mPushAdSrcs);
+            if (!TextUtils.isEmpty(mPushMainStream)) ads.remove(mPushMainStream);
+            mPushAdSrcs = java.util.Collections.unmodifiableSet(ads);
+            mPushAdPlaying = obj.optInt("adPlaying", 0) == 1;
+            mPushHasMainPlayer = obj.optInt("hasMainPlayer", 0) == 1;
+            // push v53：KVS 站方声明地址（flashvars video_url/video_alt_url*，按档名取最高档）当主片流时记下并记一行「播放」日志。
+            String kvsU = obj.optString("kvsU", "");
+            String kvsQ = obj.optString("kvsQ", "");
+            if (!TextUtils.isEmpty(kvsU) && kvsU.equals(mPushMainStream)) {
+                mPushKvsUrl = kvsU;
+                JSONArray kvsAll = obj.optJSONArray("kvsAll");
+                mPushKvsAll = kvsAll == null ? "" : kvsAll.toString();
+                mPushKvsDs = obj.optString("kvsDs", "");
+                String key = mPushPageUrl + "|" + kvsU;
+                if (!key.equals(mPushKvsLogged)) {
+                    mPushKvsLogged = key;
+                    String site = "";
+                    try {
+                        site = Uri.parse(mPushPageUrl).getHost();
+                    } catch (Exception ignored) {
+                    }
+                    DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push KVS 站方声明地址 档=" + kvsQ + " 站=" + site, false);
+                }
+            } else {
+                mPushKvsUrl = "";
+                mPushKvsAll = "";
+                mPushKvsDs = "";
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** push v8：解析 PROBE_JS 的 evaluateJavascript 回值（JSON 字符串外面包一层引号）。 */
+    private JSONObject parseProbeJson(String value) {
+        if (value == null) return null;
+        try {
+            String json = new JSONTokener(value).nextValue().toString();
+            return new JSONObject(json);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void continuePushPlay() {
+        continuePushPlay(true);
+    }
+
+    private void continuePushPlay(boolean allowPreload) {
+        // push v8：单片模式（无线路表但 120 秒内嗅到过流）也放行。
+        // TV push v4 fix 3(b)：单片模式第三条路——探针在同源 iframe 里见过视频流。
+        if (!probeLinesUsable() && !(hasFreshPushSniff() && hasMainPlayer()) && !hasFreshIframeVideo() && !hasPushMainStream() && !hasProbeTable()) {
+            Notify.show("当前页面未识别到线路/集数");
+            return;
+        }
+        if (mBinding == null || mBinding.web == null) return;
+        // push v8：点推那一刻现跑 PROBE_JS（主片声明地址 + 广告黑名单 + 片头广告标志现取现用），
+        // 再取 VIDEO_PROBE 的主元素直链。取流顺位（不用时长）：① 探针 mainStream →
+        // ② 主元素 http 直链（非 blob、非广告播放中、不在黑名单、过 isPushStreamUrl 门）→
+        // ③ 已过滤的 mPushLastSniff → ④ TV 旧兜底：现扫 iframe 视频 / 探针 iframeVideo / player.url。
+        // push v22/v18（hohoj）：探针 mainStream 末尾加 frameStream()——顶层取不到主片时，下钻播放器位置上、无广告标记、
+        // 同源可读的 iframe，取其主 video 直链或该帧唯一 .m3u8 作主片（跨域广告小窗读不到，天然排除），压过 ③ 嗅流。
+        // push v13 F2: point-push re-run also writes the fresh table back (the table is a
+        // page-load snapshot, the stream is a point-push live value; a late-rendered table
+        // can still make it in time). Only a non-empty lines array is stored; an empty
+        // table never overwrites the old one. Page-anchored like probePageInfo: a late
+        // callback from an old page must not write its table back to the new page.
+        final String probePage = mPushPageUrl;
+        mBinding.web.evaluateJavascript(PROBE_JS, pvalue -> {
+            JSONObject pobj = parseProbeJson(pvalue);
+            if (pobj != null) {
+                storePushStreamFields(pobj);
+                if (probePage.equals(mPushPageUrl)) {
+                    JSONArray probeLines = pobj.optJSONArray("lines");
+                    if (probeLines != null && probeLines.length() > 0) {
+                        dedupePushLineNames(probeLines);
+                        mPushProbeLines = pobj.toString();
+                        DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 点推重探 线路=" + probeLines.length(), false);
+                    }
+                }
+                // push v16：gaze 懒加载面板预加载——探针发现 tab+按钮式线路有未加载面板时
+                // 先逐个点开 tab 等面板出集、点回原 tab，再重探收全表；预加载跑起来即 return，
+                // 续跑由预加载完成时重进 continuePushPlay(false) 接手（不再二次预加载）。
+                if (allowPreload && startPushPreloadIfNeeded(pobj, probePage)) return;
+            }
+            else {
+                mPushMainStream = "";
+                mPushKvsUrl = "";
+                mPushKvsAll = "";
+                mPushKvsDs = "";
+                mPushHlsDefs = "";
+                mPushDeclMaster = "";
+                mPushAdSrcs = java.util.Collections.emptySet();
+                mPushAdPlaying = false;
+                mPushHasMainPlayer = false;
+            }
+            mBinding.web.evaluateJavascript(VIDEO_PROBE, value -> {
+                String src = value == null ? "" : value.replace("\"", "").trim();
+                String stream = "";
+                if (!TextUtils.isEmpty(mPushMainStream) && isPushStreamUrl(mPushMainStream)) stream = mPushMainStream;
+                else if (!TextUtils.isEmpty(src) && !"null".equals(src) && src.startsWith("http") && isPushStreamUrl(src) && !mPushAdPlaying && !mPushAdSrcs.contains(src)) stream = src;
+                else if (!TextUtils.isEmpty(mPushLastSniff) && System.currentTimeMillis() - mPushSniffAt < 120000 && !mPushAdSrcs.contains(mPushLastSniff) && mPushSniffPageUrl.equals(mPushPageUrl)) stream = pushPreferManifest(mPushLastSniff, src, 0);
+                else stream = pushPreferManifest("", src, 0);
+                if (!stream.isEmpty()) {
+                    startProbedPlay(stream);
+                    return;
+                }
+                // TV push v4 fix 3(a)：顶层无 video 时，点推那一刻现扫同源 iframe 里的 video
+                // （播放器挂载晚，探针跑时可能还没进 DOM；电视原生 HLS 下 .m3u8 不走嗅探）。
+                mBinding.web.evaluateJavascript(IFRAME_VIDEO_PROBE, ivalue -> {
+                    String isrc = ivalue == null ? "" : ivalue.replace("\"", "").trim();
+                    String stream2 = "";
+                    if (!TextUtils.isEmpty(isrc) && !"null".equals(isrc) && isPushStreamUrl(isrc)) stream2 = isrc;
+                    else if (!TextUtils.isEmpty(mPushIframeVideo) && System.currentTimeMillis() - mPushIframeVideoAt < 120000 && isPushStreamUrl(mPushIframeVideo)) stream2 = mPushIframeVideo;
+                    // TV push v4 fix 1：探针 player.url 兜底（player_aaaa 直链；NB 的令牌不是 URL，过不了 isPushStreamUrl 门）。
+                    else if (!TextUtils.isEmpty(mPushProbePlayerUrl) && isPushStreamUrl(mPushProbePlayerUrl)) stream2 = mPushProbePlayerUrl;
+                    if (!stream2.isEmpty()) {
+                        startProbedPlay(stream2);
+                        return;
+                    }
+                    Notify.show("未检测到可提取的视频地址");
+                });
+            });
+        });
+    }
+
+    // ===== push v14 (c)：浏览器内点集解流（原型）=====
+    // 播放器点 gaze 式按钮集（有 data-id、无 url）时，不走 HTTP 解析器：让留在后台栈里
+    // 的现有浏览器点一下该集按钮，站方自己的 JS 解出流，现有嗅探（mPushLastSniff）抓到
+    // 后交回播放器。不新建任何 WebView（不用用户自己打开的可见浏览器之外的 WebView），
+    // 但会切掉浏览器自己的当前播放（Liu 已知情并点头）。生死点：后台 WebView 的媒体加载
+    // 可能被节流，点按钮后嗅探器未必抓得到流——本次只做原型，交 Liu 真机验证。
+    /** push v14 (c)：浏览器内点集解流的回交（与 HttpEpisodeResolver.Callback 同形）。 */
+    public interface BrowserEpisodeCallback {
+        void onResolved(String url, Map<String, String> headers);
+        void onFailed();
+    }
+
+    // ===== push v16：gaze 懒加载面板预加载（点推时驱动，复用 (c) 同款 300ms 轮询写法）=====
+    // 探针是同步 IIFE，等不了站方异步加载（/play_source_group 回包），故点 tab 与轮询
+    // 必须走 Java 侧：点开 tab → 轮询 __musePreloadReady → 出集或单 tab 4 秒超时即下一
+    // tab；总上限 10 秒；收完点回原 tab（恢复用户视角）再重探收全表。MacCMS/dplayer 页
+    // tabLines==0 不进；面板已全加载时 preloadTabs 为空，不点任何 tab。
+    private boolean startPushPreloadIfNeeded(JSONObject pobj, String probePage) {
+        if (mPushPreloadAttempted) return false;
+        if (pobj == null || pobj.optInt("tabLines", 0) != 1) return false;
+        JSONArray tabs = pobj.optJSONArray("preloadTabs");
+        if (tabs == null || tabs.length() == 0) return false;
+        if (!probePage.equals(mPushPageUrl)) return false;
+        if (mBinding == null || mBinding.web == null) return false;
+        int[] idx = new int[tabs.length()];
+        for (int i = 0; i < tabs.length(); i++) idx[i] = tabs.optInt(i, -1);
+        if (idx.length == 0 || idx[0] < 0) return false;
+        mPushPreloadAttempted = true;
+        mPushPreloadTabs = idx;
+        mPushPreloadPos = 0;
+        mPushPreloadActive = pobj.optInt("preloadActive", -1);
+        mPushPreloadPage = probePage;
+        mPushPreloadDeadline = SystemClock.uptimeMillis() + 10000;
+        clickPreloadTab(0);
+        return true;
+    }
+
+    private void clickPreloadTab(int pos) {
+        if (mBinding == null || mBinding.web == null || !mPushPreloadPage.equals(mPushPageUrl)) {
+            finishPushPreload();
+            return;
+        }
+        mPushPreloadTabDeadline = SystemClock.uptimeMillis() + 4000;
+        mBinding.web.evaluateJavascript(String.format(PRELOAD_CLICK_JS, mPushPreloadTabs[pos]), v -> schedulePushPreloadPoll());
+    }
+
+    private void schedulePushPreloadPoll() {
+        if (mPushPreloadPoll != null && mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mPushPreloadPoll);
+        mPushPreloadPoll = this::pollPushPreload;
+        if (mBinding != null && mBinding.web != null) mBinding.web.postDelayed(mPushPreloadPoll, 300);
+    }
+
+    private void pollPushPreload() {
+        if (mBinding == null || mBinding.web == null || !mPushPreloadPage.equals(mPushPageUrl)) {
+            finishPushPreload();
+            return;
+        }
+        if (SystemClock.uptimeMillis() > mPushPreloadDeadline) {
+            finishPushPreload();
+            return;
+        }
+        mBinding.web.evaluateJavascript(String.format(PRELOAD_READY_JS, mPushPreloadTabs[mPushPreloadPos]), v -> {
+            boolean ready = "1".equals(v == null ? "" : v.replace("\"", "").trim());
+            if (ready || SystemClock.uptimeMillis() > mPushPreloadTabDeadline) {
+                mPushPreloadPos++;
+                if (mPushPreloadPos >= mPushPreloadTabs.length) finishPushPreload();
+                else clickPreloadTab(mPushPreloadPos);
+                return;
+            }
+            schedulePushPreloadPoll();
+        });
+    }
+
+    private void finishPushPreload() {
+        if (mPushPreloadPoll != null && mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mPushPreloadPoll);
+        mPushPreloadPoll = null;
+        // 点回原来选中的 tab（恢复用户视角；无原 tab 或页已切走时跳过）。
+        if (mPushPreloadActive >= 0 && mBinding != null && mBinding.web != null && mPushPreloadPage.equals(mPushPageUrl)) {
+            mBinding.web.evaluateJavascript(String.format(PRELOAD_CLICK_JS, mPushPreloadActive), v -> {
+            });
+        }
+        // 重探一次收全表，再走正常点推续跑（allowPreload=false，防循环）；页已切走/
+        // 浏览器已关时不续跑。
+        if (mBinding != null && mBinding.web != null && mPushPreloadPage.equals(mPushPageUrl)) {
+            continuePushPlay(false);
+        }
+    }
+
+    // push v14 (c)：后台栈里现存浏览器的弱引用（onCreate 登记、onDestroy 注销；用户关掉
+    // 浏览器后引用失效，点集直接回落 toast，不重建浏览器）。
+    private static volatile WeakReference<WebPlayActivity> sLiveBrowser;
+
+    // push v14 (c)：一次点集请求的进行中状态（同一时刻只许一单；新单静默丢弃旧单——
+    // 旧单的播放器回调有 isSelected 守卫，绝不回调旧单，免得旧集 toast/进度乱冒）。
+    private BrowserEpisodeCallback mBrowserClickCallback;
+    private int mBrowserClickSeq;
+    private Runnable mBrowserClickPoll;
+    private long mBrowserClickDeadline;
+    private String mBrowserClickBaselineSniff = "";
+    private long mBrowserClickBaselineAt;
+    private String mBrowserClickBaselineMain = "";
+    private String mBrowserClickCandidate = "";
+    private long mBrowserClickCandidateAt;
+    private String mBrowserClickPage = "";
+    private String mBrowserClickLine = "";
+    // push v15 (e1)：兜底导航模式标记——true 表示本次待解单是“导航到播放页”而不是
+    // “点按钮”；mBrowserClickLanded 表示导航已落到目标页（mPushPageUrl == mBrowserClickPage）。
+    private boolean mBrowserClickPageResolve;
+    private boolean mBrowserClickLanded;
+    // push v25 (B)（电视 v19 适配）：兜底导航的目标页已 onPageFinished——落页后探针主片优先，
+    // 嗅流只在无主片时用：须目标页已完成加载，或嗅流候选已等满 BROWSER_CLICK_SNIFF_WAIT_MS 仍无主片。
+    private boolean mBrowserClickPageDone;
+    private long mBrowserClickSniffSince;
+    private static final long BROWSER_CLICK_SNIFF_WAIT_MS = 3000;
+    // push v16：gaze 懒加载面板预加载——只在点推那一刻跑（后台探针不跑，不扰用户浏览）：
+    // 探针报 preloadTabs（tab+按钮式线路里面板未加载的 tab 下标，见 PROBE_JS 的
+    // __musePreloadTabs）时逐个点开 tab 等面板出选集按钮，收完点回原 tab 再重探；
+    // mPushPreloadAttempted 是单次标记（一次点推最多预加载一轮，防重探循环），切页复位。
+    private Runnable mPushPreloadPoll;
+    private long mPushPreloadDeadline;
+    private long mPushPreloadTabDeadline;
+    private int[] mPushPreloadTabs;
+    private int mPushPreloadPos;
+    private int mPushPreloadActive = -1;
+    private String mPushPreloadPage = "";
+    private boolean mPushPreloadAttempted;
+
+    /**
+     * push v14 (c)：播放器请求后台浏览器点一集（data-id）。浏览器已关/已销毁时返回 false，
+     * 调用方直接回落现有 toast；返回 true 表示请求已接下（等待态由调用方显示）。
+     */
+    public static boolean requestBrowserEpisodeClick(String episodeId, String lineName, String episodeName, BrowserEpisodeCallback callback) {
+        if (episodeId == null || episodeId.isEmpty() || callback == null) return false;
+        WebPlayActivity act = sLiveBrowser == null ? null : sLiveBrowser.get();
+        if (act == null) return false;
+        return act.startBrowserEpisodeClick(episodeId, lineName, episodeName, callback);
+    }
+
+    /**
+     * push v15 (e1)：解析失败兜底——播放器请求后台浏览器直接导航到某集播放页。
+     * 复用 v14 (c) 的同一套机器（seq、15 秒 deadline、500ms 轮询、首见候选多等一轮、
+     * 页切守卫、单 pending、回调），区别只有三处：① 不点按钮，改为 loadUrl(pageUrl)
+     * 直接导航到该集播放页；② 不做线 tab 预点（直接导航已进正确线路）；③ 页切守卫
+     * 的 mBrowserClickPage 置为目标 pageUrl（不是当前 mPushPageUrl）。浏览器已关/
+     * 已销毁时返回 false，调用方直接回落现有 toast；返回 true 表示请求已接下。
+     * 静音与 (c) 一致：电视 (c) 路无静音代码（仅探针 JS 把 v.loop&&v.muted 当广告
+     * 信号），故 (e1) 不另加；后台浏览器在兜底全程与 (c) 同样处于 paused 状态。
+     */
+    public static boolean requestBrowserPageResolve(String pageUrl, String episodeName, BrowserEpisodeCallback callback) {
+        if (pageUrl == null || !(pageUrl.startsWith("http://") || pageUrl.startsWith("https://")) || callback == null) return false;
+        WebPlayActivity act = sLiveBrowser == null ? null : sLiveBrowser.get();
+        if (act == null) return false;
+        // 推送 m3u8 页修法：直链不导航浏览器（当前页不动），走同一套 seq/回调机器直接回交，头与嗅流回交同款（validatedPushHeaders）。
+        if (isDirectPageStream(pageUrl)) return act.deliverDirectPageStream(pageUrl, callback);
+        return act.startBrowserPageResolve(pageUrl, episodeName, callback);
+    }
+
+    /** 推送 m3u8 页修法：直链集地址不 loadUrl，占一个 seq（后来的请求可照常顶掉它），下一帧经 finishBrowserEpisodeClick 回交。 */
+    private boolean deliverDirectPageStream(String pageUrl, BrowserEpisodeCallback callback) {
+        if (mBinding == null || mBinding.web == null) return false;
+        cancelBrowserEpisodeClick();
+        mBrowserClickSeq++;
+        final int seq = mBrowserClickSeq;
+        mBrowserClickCallback = callback;
+        mBinding.web.post(() -> {
+            if (seq != mBrowserClickSeq || mBrowserClickCallback == null) return;
+            DebugLogStore.add("WebPlay", "page-resolve direct stream, no navigate url=" + pageUrl);
+            offerPushHeaderSets(pageUrl);
+            finishBrowserEpisodeClick(seq, true, pageUrl, validatedPushHeaders());
+        });
+        return true;
+    }
+
+    private boolean startBrowserPageResolve(String pageUrl, String episodeName, BrowserEpisodeCallback callback) {
+        if (mBinding == null || mBinding.web == null) return false;
+        cancelBrowserEpisodeClick();
+        mBrowserClickSeq++;
+        final int seq = mBrowserClickSeq;
+        mBrowserClickCallback = callback;
+        mBrowserClickPage = pageUrl;
+        mBrowserClickLine = "";
+        mBrowserClickPageResolve = true;
+        mBrowserClickLanded = false;
+        mBrowserClickPageDone = false;
+        mBrowserClickSniffSince = 0;
+        mBrowserClickBaselineSniff = mPushLastSniff == null ? "" : mPushLastSniff;
+        mBrowserClickBaselineAt = mPushSniffAt;
+        mBrowserClickBaselineMain = mPushMainStream == null ? "" : mPushMainStream;
+        mBrowserClickCandidate = "";
+        // push v15 (e1)：与 (c) 同款超时 15 秒（report18 建议值），到时无流即回落 toast。
+        mBrowserClickDeadline = SystemClock.uptimeMillis() + 15000;
+        mBinding.web.post(() -> {
+            if (seq != mBrowserClickSeq || mBrowserClickCallback == null) return;
+            if (mBinding == null || mBinding.web == null) {
+                finishBrowserEpisodeClick(seq, false, null, null);
+                return;
+            }
+            applySiteUa(pageUrl);
+            mBinding.web.loadUrl(pageUrl);
+            scheduleBrowserClickPoll(seq);
+        });
+        return true;
+    }
+
+    private boolean startBrowserEpisodeClick(String episodeId, String lineName, String episodeName, BrowserEpisodeCallback callback) {
+        if (mBinding == null || mBinding.web == null) return false;
+        cancelBrowserEpisodeClick();
+        mBrowserClickSeq++;
+        final int seq = mBrowserClickSeq;
+        mBrowserClickCallback = callback;
+        mBrowserClickPage = mPushPageUrl;
+        mBrowserClickLine = lineName == null ? "" : lineName;
+        mBrowserClickBaselineSniff = mPushLastSniff == null ? "" : mPushLastSniff;
+        mBrowserClickBaselineAt = mPushSniffAt;
+        mBrowserClickBaselineMain = mPushMainStream == null ? "" : mPushMainStream;
+        mBrowserClickCandidate = "";
+        // push v14 (c)：超时 15 秒（report16 建议值），到时无流即回落 toast。
+        mBrowserClickDeadline = SystemClock.uptimeMillis() + 15000;
+        mBinding.web.post(() -> runBrowserEpisodeClickJs(episodeId, seq, false));
+        return true;
+    }
+
+    private static String escapeBrowserClickId(String id) {
+        if (id == null) return "";
+        return id.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private void runBrowserEpisodeClickJs(String episodeId, int seq, boolean tabTried) {
+        if (seq != mBrowserClickSeq || mBrowserClickCallback == null) return;
+        if (mBinding == null || mBinding.web == null) {
+            finishBrowserEpisodeClick(seq, false, null, null);
+            return;
+        }
+        String js = "(function(){try{var b=document.querySelector('button[data-id=\""
+                + escapeBrowserClickId(episodeId) + "\"]');if(!b)return 'missing';b.click();return 'ok';}catch(e){return 'err';}})()";
+        mBinding.web.evaluateJavascript(js, value -> {
+            if (seq != mBrowserClickSeq || mBrowserClickCallback == null) return;
+            String r = value == null ? "" : value.replace("\"", "").trim();
+            if ("ok".equals(r)) {
+                scheduleBrowserClickPoll(seq);
+                return;
+            }
+            // 按钮不在 DOM 里：目标集可能在未加载的线面板里（站方懒加载）——先点对应线
+            // tab，等面板加载后再点一次；tab 也找不到时直接失败。
+            if (!tabTried && !mBrowserClickLine.isEmpty()) {
+                tryBrowserClickLineTab(episodeId, seq);
+                return;
+            }
+            finishBrowserEpisodeClick(seq, false, null, null);
+        });
+    }
+
+    private void tryBrowserClickLineTab(String episodeId, int seq) {
+        if (mBinding == null || mBinding.web == null) {
+            finishBrowserEpisodeClick(seq, false, null, null);
+            return;
+        }
+        String line = mBrowserClickLine.replace("\\", "\\\\").replace("'", "\\'");
+        String js = "(function(){try{var ts=document.querySelectorAll('[role=\"tab\"],[data-toggle=\"tab\"]');"
+                + "for(var i=0;i<ts.length;i++){var t=(ts[i].innerText||ts[i].textContent||'').trim();"
+                + "if(t==='" + line + "'){ts[i].click();return 'ok';}}return 'missing';}catch(e){return 'err';}})()";
+        mBinding.web.evaluateJavascript(js, value -> {
+            if (seq != mBrowserClickSeq || mBrowserClickCallback == null) return;
+            String r = value == null ? "" : value.replace("\"", "").trim();
+            if (!"ok".equals(r)) {
+                finishBrowserEpisodeClick(seq, false, null, null);
+                return;
+            }
+            // 站方切线后懒加载面板（loadSourceGroup），等 1.5 秒再点该集按钮。
+            mBinding.web.postDelayed(() -> runBrowserEpisodeClickJs(episodeId, seq, true), 1500);
+        });
+    }
+
+    private void scheduleBrowserClickPoll(int seq) {
+        if (mBrowserClickPoll != null && mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mBrowserClickPoll);
+        mBrowserClickPoll = () -> pollBrowserEpisodeClick(seq);
+        if (mBinding != null && mBinding.web != null) mBinding.web.postDelayed(mBrowserClickPoll, 500);
+    }
+
+    private void pollBrowserEpisodeClick(int seq) {
+        if (seq != mBrowserClickSeq || mBrowserClickCallback == null) return;
+        if (mBinding == null || mBinding.web == null) {
+            finishBrowserEpisodeClick(seq, false, null, null);
+            return;
+        }
+        if (mBrowserClickPageResolve) {
+            // push v15 (e1)：兜底是导航不是点按钮——页切守卫只在落到目标页之后才生效。
+            // 导航发出后、onPageStarted 更新 mPushPageUrl 之前仍是旧页，直接判失败会误杀；
+            // 落到目标页后用户/站方再切页才作废；一直落不到目标页则等到 15 秒超时。
+            if (mPushPageUrl.equals(mBrowserClickPage)) {
+                mBrowserClickLanded = true;
+            } else if (mBrowserClickLanded) {
+                finishBrowserEpisodeClick(seq, false, null, null);
+                return;
+            }
+        } else if (!mBrowserClickPage.equals(mPushPageUrl)) {
+            // 点集后用户在浏览器里切了页：本次请求作废。
+            finishBrowserEpisodeClick(seq, false, null, null);
+            return;
+        }
+        String sniff = mPushLastSniff == null ? "" : mPushLastSniff;
+        boolean freshSniff = !sniff.isEmpty() && !sniff.equals(mBrowserClickBaselineSniff)
+                && mPushSniffAt > mBrowserClickBaselineAt && isPushStreamUrl(sniff)
+                // push v15 (e1)：嗅流须是目标页嗅到的——导航前旧页刚嗅到的新分段不是目标集的流。
+                && (!mBrowserClickPageResolve || mPushSniffPageUrl.equals(mBrowserClickPage));
+        String main = mPushMainStream == null ? "" : mPushMainStream;
+        boolean freshMain = !main.isEmpty() && !main.equals(mBrowserClickBaselineMain) && isPushStreamUrl(main);
+        // push v15 (e1)：导航落到目标页之前不认任何候选——旧页残留的流（导航前刚嗅到的
+        // 新分段）不是目标集的流，认了会播错集；落页后再走与 (c) 同款的首见多等一轮。
+        // push v25 (B)（电视 v19 适配）：兜底导航模式（mBrowserClickPageResolve）落页后主片优先——探针主片
+        //（主播放器声明地址，按结构认、不按时长）可用且不在广告黑名单就交主片；没有主片时，嗅流须等目标页
+        // 加载完成（onPageFinished）或嗅流已等满 3 秒才交（同站广告帧的流可能抢在主片前嗅到）。
+        // (c) 点按钮模式照旧嗅流优先（点集瞬间探针可能还读到旧集主片，会播错集）。
+        boolean pageMainOk = mBrowserClickPageResolve && freshMain && !mPushAdSrcs.contains(main);
+        if (mBrowserClickPageResolve && mBrowserClickLanded && !pageMainOk && freshSniff) {
+            if (mBrowserClickSniffSince == 0) mBrowserClickSniffSince = SystemClock.uptimeMillis();
+        }
+        boolean pageSniffOk = freshSniff && (mBrowserClickPageDone
+                || (mBrowserClickSniffSince > 0 && SystemClock.uptimeMillis() - mBrowserClickSniffSince >= BROWSER_CLICK_SNIFF_WAIT_MS));
+        boolean haveCand = mBrowserClickPageResolve ? (mBrowserClickLanded && (pageMainOk || pageSniffOk)) : (freshSniff || freshMain);
+        if (haveCand) {
+            String cand = mBrowserClickPageResolve ? (pageMainOk ? main : sniff) : (freshSniff ? sniff : main);
+            // 首见先记下候选、再等一轮（500ms）：嗅到流会触发 probePageInfo 刷新广告
+            // 黑名单/片头广告标志，拿刷新后的状态再判，免得把片头广告流交回去。
+            if (!cand.equals(mBrowserClickCandidate)) {
+                mBrowserClickCandidate = cand;
+                mBrowserClickCandidateAt = SystemClock.uptimeMillis();
+            } else if (SystemClock.uptimeMillis() - mBrowserClickCandidateAt >= 500) {
+                if (!mPushAdSrcs.contains(cand) && !mPushAdPlaying) {
+                    offerPushHeaderSets(cand);
+                    finishBrowserEpisodeClick(seq, true, cand, validatedPushHeaders());
+                    return;
+                }
+                // 候选是广告（或正放片头广告）：丢弃它、继续等别的流；把当前值记为新
+                // 基线，同一条地址不再二次候选。
+                mBrowserClickBaselineSniff = sniff;
+                mBrowserClickBaselineMain = main;
+                mBrowserClickCandidate = "";
+                mBrowserClickSniffSince = 0;
+            }
+        }
+        if (SystemClock.uptimeMillis() > mBrowserClickDeadline) {
+            finishBrowserEpisodeClick(seq, false, null, null);
+            return;
+        }
+        if (mBinding != null && mBinding.web != null) mBinding.web.postDelayed(mBrowserClickPoll, 500);
+    }
+
+    private void finishBrowserEpisodeClick(int seq, boolean ok, String url, Map<String, String> headers) {
+        if (seq != mBrowserClickSeq) return;
+        BrowserEpisodeCallback cb = mBrowserClickCallback;
+        cancelBrowserEpisodeClick();
+        if (cb == null) return;
+        if (ok) cb.onResolved(url, headers);
+        else cb.onFailed();
+    }
+
+    private void cancelBrowserEpisodeClick() {
+        if (mBrowserClickPoll != null && mBinding != null && mBinding.web != null) {
+            mBinding.web.removeCallbacks(mBrowserClickPoll);
+        }
+        mBrowserClickPoll = null;
+        mBrowserClickCallback = null;
+        mBrowserClickCandidate = "";
+        // push v15 (e1)：清掉兜底模式标记，下一单 (c)/(e1) 各自重设，不带旧模式。
+        mBrowserClickPageResolve = false;
+        mBrowserClickLanded = false;
+        mBrowserClickPageDone = false;
+        mBrowserClickSniffSince = 0;
+    }
+
+    // push v16：电视站名回落（线路名）——与 BrowserMeta.siteName 同款逻辑，但 '-' 后跟数字时
+    // 不断段（FWAY-104、SNOS-334 是编号的一部分，不切成 104/334；口径与
+    // BrowserMeta.cutSuffix 的 A3 规则一致）。共用 BrowserMeta.siteName 是手机电视共用代码
+    // （手机 WebPlayActivity 同款调用），改它会连手机一起改，故电视侧本地复刻一份，
+    // 手机行为零变化。BOILERPLATE 与 BrowserMeta 的同名常量同值。
+    private static final String SITE_NAME_BOILERPLATE = "(高清完整版|完整版|高清版|免费在线观看|在线观看|在线播放|高清在线|免费观看|全集观看|免费在线|在线免费)";
+    private static String siteNameKeepNumber(String rawTitle, String fallback) {
+        if (rawTitle != null) {
+            String best = "";
+            for (String segment : rawTitle.split("-(?!\\d)|[_｜|—–]")) {
+                String s = segment.replaceAll(SITE_NAME_BOILERPLATE, "").trim();
+                if (s.length() < 2) continue;
+                if (s.contains("影院") || s.contains("影视") || s.contains("影城") || s.contains("剧场") || s.contains("视频")) return s;
+                if (s.length() <= 8) best = s;
+            }
+            if (!best.isEmpty()) return best;
+        }
+        return fallback == null ? "" : fallback.trim();
+    }
+
+    /** push v1：MacCMS 播放页转播放——当前集直达流 + 全部线路表进原生播放器。 */
+    /**
+     * v54 KVS 档位线路（Liu 2026-11-26 批）：站方 kt_player 声明了 ≥2 档地址、且本次推的就是站方声明地址时，
+     * 每档一条线路（线路名=档名，如 1080p/720p/480p/2160p），每条一个「正片」、地址直接是该档 mp4。
+     * 默认档=设备硬解撑得住的最高档：不知道片子编码，按 H.264 硬解器对该分辨率的支持判；判不出（取不到硬解器信息）
+     * 时退到站方默认档（default_slot）。默认档排第一，其余按档位从高到低。别的站（没读到站方声明档位）返回 null、不改任何东西。
+     */
+    private String buildKvsLines(String stream) {
+        try {
+            if (TextUtils.isEmpty(mPushKvsAll) || TextUtils.isEmpty(mPushKvsUrl) || !mPushKvsUrl.equals(stream)) return null;
+            JSONArray all = new JSONArray(mPushKvsAll);
+            java.util.List<JSONObject> tiers = new java.util.ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject t = all.optJSONObject(i);
+                if (t == null) continue;
+                String u = t.optString("u", "");
+                if (u.isEmpty() || !seen.add(u)) continue;
+                tiers.add(t);
+            }
+            if (tiers.size() < 2) return null;
+            tiers.sort((a, b) -> a.optInt("h", 0) != b.optInt("h", 0) ? b.optInt("h", 0) - a.optInt("h", 0) : b.optInt("o", 0) - a.optInt("o", 0));
+            int def = -1;
+            String why = "站方默认档";
+            boolean unknown = false;
+            for (int i = 0; i < tiers.size(); i++) {
+                int r = kvsHwSupport(tiers.get(i).optInt("w", 0), tiers.get(i).optInt("h", 0));
+                if (r < 0) {
+                    unknown = true;
+                    break;
+                }
+                if (r == 1) {
+                    def = i;
+                    why = "硬解撑得住的最高档";
+                    break;
+                }
+            }
+            if (def < 0) {
+                if (!unknown) why = "硬解都不支持，用站方默认档";
+                int slot = -1;
+                try {
+                    slot = Integer.parseInt(mPushKvsDs.trim()) - 1;
+                } catch (Throwable ignored) {
+                }
+                for (int i = 0; i < tiers.size() && slot >= 0; i++) {
+                    if (tiers.get(i).optInt("o", -1) == slot) {
+                        def = i;
+                        break;
+                    }
+                }
+                if (def < 0) {
+                    def = 0;
+                    why = "站方无默认档，用最高档";
+                }
+            }
+            java.util.List<JSONObject> order = new java.util.ArrayList<>();
+            order.add(tiers.get(def));
+            for (int i = 0; i < tiers.size(); i++) if (i != def) order.add(tiers.get(i));
+            JSONArray out = new JSONArray();
+            java.util.Set<String> names = new java.util.HashSet<>();
+            StringBuilder desc = new StringBuilder();
+            for (JSONObject t : order) {
+                int h = t.optInt("h", 0);
+                String name = h > 0 ? h + "p" : t.optString("t", "").trim();
+                if (name.isEmpty()) name = "档" + (out.length() + 1);
+                String base = name;
+                for (int k = 2; !names.add(name); k++) name = base + "-" + k;
+                JSONObject line = new JSONObject();
+                line.put("name", name);
+                line.put("url", t.optString("u"));
+                out.put(line);
+                if (desc.length() > 0) desc.append(",");
+                desc.append(name);
+            }
+            String site = "";
+            try {
+                site = Uri.parse(mPushPageUrl).getHost();
+            } catch (Exception ignored) {
+            }
+            DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push KVS 档位线路 默认=" + out.getJSONObject(0).optString("name") + " 依据=" + why + " 档=" + desc + " 站=" + site, false);
+            return out.toString();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** v54：H.264 硬解器是否支持该分辨率——1 支持、0 不支持、-1 判不出（取不到硬解器信息）。宽未知按 16:9 推。 */
+    private static int kvsHwSupport(int w, int h) {
+        if (h <= 0) return -1;
+        if (w <= 0) w = (h * 16 + 8) / 9;
+        try {
+            android.media.MediaCodecInfo[] infos = new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos();
+            boolean any = false;
+            for (android.media.MediaCodecInfo info : infos) {
+                if (info.isEncoder() || !kvsIsHardware(info)) continue;
+                for (String type : info.getSupportedTypes()) {
+                    if (!"video/avc".equalsIgnoreCase(type)) continue;
+                    android.media.MediaCodecInfo.VideoCapabilities vc = info.getCapabilitiesForType(type).getVideoCapabilities();
+                    if (vc == null) continue;
+                    any = true;
+                    if (vc.isSizeSupported(w, h) || vc.isSizeSupported(h, w)) return 1;
+                }
+            }
+            return any ? 0 : -1;
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    private static boolean kvsIsHardware(android.media.MediaCodecInfo info) {
+        if (android.os.Build.VERSION.SDK_INT >= 29) return info.isHardwareAccelerated();
+        String n = info.getName().toLowerCase(java.util.Locale.ROOT);
+        return !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.startsWith("omx.ffmpeg.") || n.contains(".sw.") || n.endsWith(".sw"));
+    }
+
+    private void startProbedPlay(String stream) {
+        String rawTitle = mBinding.web.getTitle();
+        if (rawTitle == null) rawTitle = "";
+        String title = BrowserMeta.cleanTitle(rawTitle);
+        if (title.isEmpty()) title = mTitle;
+        String flag = "";
+        try {
+            JSONArray lines = new JSONObject(mPushProbeLines).optJSONArray("lines");
+            if (lines != null && lines.length() > 0) {
+                flag = lines.getJSONObject(0).optString("name");
+                for (int i = 0; i < lines.length(); i++) {
+                    if (lines.getJSONObject(i).optInt("cur", 0) == 1) {
+                        flag = lines.getJSONObject(i).optString("name");
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (flag.isEmpty()) flag = siteNameKeepNumber(rawTitle, mTitle);
+        String episode = BrowserMeta.episodeName(mPushPageUrl, rawTitle);
+        // push v12：真标签优先——探针带回 curEpName（HD中字/第33集）时一律用它，盖掉标题/网址序号；
+        // 单片模式去掉标题取集（report11 §5 补丁）：标题里的「第X集」是假集名（如枫叶播放页标题
+        // 含第1集而真标签是 HD中字），无真标签显示「正片」，永不显示「第0集」/「第1集」。
+        String probeEp = probeCurEpName();
+        if (!probeEp.isEmpty()) episode = probeEp;
+        else if (!probeLinesUsable()) episode = "正片";
+        Map<String, String> headers = validatedPushHeaders();
+        // push v2：探针带的 origin/vid/sid/ep（当前线路 sid + 当前集号），供 HttpEpisodeResolver 回落用；缺失时从页 URL 解析。
+        String origin = "";
+        String vid = "";
+        String sid = "";
+        String nid = "";
+        try {
+            JSONObject probe = new JSONObject(mPushProbeLines);
+            origin = probe.optString("origin");
+            vid = probe.optString("vid");
+            sid = probe.optString("sid");
+            int ep = probe.optInt("ep", -1);
+            if (ep >= 0) nid = String.valueOf(ep);
+        } catch (Throwable ignored) {
+        }
+        if (origin.isEmpty() || vid.isEmpty() || sid.isEmpty() || nid.isEmpty()) {
+            try {
+                Matcher pm = Pattern.compile("(\\d+)-(\\d+)-(\\d+)\\.html").matcher(mPushPageUrl);
+                if (pm.find()) {
+                    if (vid.isEmpty()) vid = pm.group(1);
+                    if (sid.isEmpty()) sid = pm.group(2);
+                    if (nid.isEmpty()) nid = pm.group(3);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (origin.isEmpty() && !mPushPageUrl.isEmpty()) {
+                try {
+                    Uri pageUri = Uri.parse(mPushPageUrl);
+                    if (pageUri.getScheme() != null && pageUri.getHost() != null) origin = pageUri.getScheme() + "://" + pageUri.getHost();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        // push v33 M1：简介/年份/地区随推送带过去（本页读到的才带）；简介去掉片名后不足 10 字（只是标题+站名）就不带。
+        String metaContent = "";
+        String metaYear = "";
+        String metaArea = "";
+        String pushPic = mPushPagePic;
+        if (mPushMetaPageUrl.equals(mPushPageUrl)) {
+            metaContent = mPushPageContent;
+            String rest = metaContent;
+            if (!TextUtils.isEmpty(title)) rest = rest.replace(title, "");
+            if (rest.replaceAll("[\\s\\p{Punct}，。、：；！？…\\-|_]+", "").length() < 10) metaContent = "";
+            metaYear = mPushPageYear;
+            metaArea = mPushPageArea;
+            if (TextUtils.isEmpty(pushPic)) pushPic = mPushPageOgPic;
+        }
+        // push v43/v25：登记本页站方各档/声明主清单，播放器落地前 PushMultiRes 升级为多画质（不成照原地址）。
+        // v54 KVS 档位线路：读到站方声明 ≥2 档时，线路表换成档位线、起播地址换成默认档；别的站 browserLines 原样。
+        String browserLines = mPushProbeLines;
+        String kvsLines = buildKvsLines(stream);
+        if (kvsLines != null) {
+            try {
+                JSONObject merged = TextUtils.isEmpty(mPushProbeLines) ? new JSONObject() : new JSONObject(mPushProbeLines);
+                JSONArray kvsArr = new JSONArray(kvsLines);
+                merged.put("kvsLines", kvsArr);
+                String defUrl = kvsArr.getJSONObject(0).optString("url", "");
+                if (!defUrl.isEmpty()) {
+                    stream = defUrl;
+                    browserLines = merged.toString();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        PushMultiRes.offer(stream, mPushHlsDefs, mPushDeclMaster);
+        // push v49/v33：登记候选请求头（原样嗅到 → Referer=当前页 → 不带 Referer），PushMultiRes 取清单时按序试。
+        offerPushHeaderSets(stream);
+        VideoActivity.startWithHeaders(this, stream, headers, title, flag, episode, null, mPushPageUrl, browserLines, pushPic, origin, vid, sid, nid, metaContent, metaYear, metaArea);
+    }
+
+    /** push v11 A1：嗅头里的 Referer 若是别的域（正片没点播过时最后嗅到的只能是预告/广告窗的流，
+     * 广告在跨域 iframe 内，Referer 是广告域），整份嗅头不可信，丢弃重建——MissAV 媒体 CDN
+     * 空 Referer 放行、错 Referer 403。Referer 为空不算错，保持原样。 */
+    private Map<String, String> validatedPushHeaders() {
+        Map<String, String> headers = mPushSniffedHeaders;
+        String ref = headers == null ? null : getPushHeader(headers, "Referer");
+        if (!TextUtils.isEmpty(ref)) {
+            String refHost = hostOfUrl(ref);
+            String pageHost = hostOfUrl(mPushPageUrl);
+            if (refHost != null && pageHost != null && !refHost.equalsIgnoreCase(pageHost)) {
+                headers = null;
+            }
+        }
+        if (headers == null) {
+            headers = new LinkedHashMap<>();
+            if (!mPushPageUrl.isEmpty()) headers.put("Referer", mPushPageUrl);
+            String ua = Setting.getUa();
+            if (!TextUtils.isEmpty(ua)) headers.put("User-Agent", ua);
+            // push v53：KVS 声明地址未经嗅探、没有嗅头——补上该地址的 Cookie（浏览器请求它时也会带）。
+            String kvs = mPushKvsUrl;
+            if (!TextUtils.isEmpty(kvs)) {
+                try {
+                    String ck = CookieManager.getInstance().getCookie(kvs);
+                    if (!TextUtils.isEmpty(ck)) headers.put("Cookie", ck);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return headers;
+    }
+
+    private static String getPushHeader(Map<String, String> headers, String name) {
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) return entry.getValue();
+        }
+        return null;
+    }
+
+    private static String hostOfUrl(String url) {
+        if (TextUtils.isEmpty(url)) return null;
+        try {
+            return Uri.parse(url).getHost();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** push v1：嗅探时把该请求的 Referer/UA + 页面 Cookie 记下来，供转播放时带头。后台线程调用，只读请求对象与 Cookie，不碰 WebView 方法。 */
+    private void capturePushSniffHeaders(WebResourceRequest request, String url) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        Map<String, String> reqHeaders = request.getRequestHeaders();
+        if (reqHeaders != null) {
+            for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                if (entry.getKey().equalsIgnoreCase("Referer") || entry.getKey().equalsIgnoreCase("User-Agent"))
+                    headers.put(entry.getKey(), entry.getValue());
+            }
+        }
+        if (!hasPushHeader(headers, "Referer") && !mPushPageUrl.isEmpty()) headers.put("Referer", mPushPageUrl);
+        if (!hasPushHeader(headers, "User-Agent")) {
+            String ua = Setting.getUa();
+            if (!TextUtils.isEmpty(ua)) headers.put("User-Agent", ua);
+        }
+        try {
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookie)) headers.put("Cookie", cookie);
+        } catch (Throwable ignored) {
+        }
+        mPushSniffedHeaders = headers;
+    }
+
+    /** 2026-12-04 push rou：嗅流里的清单（.m3u8 后缀或 H 报的无后缀 HLS）另记一份，不被之后的渐进式 .mp4（广告位小视频循环请求）覆盖；切页清。 */
+    private void notePushManifest(String url) {
+        mPushManifest = url;
+        mPushManifestAt = mPushSniffAt;
+        mPushManifestPage = mPushSniffPageUrl;
+        mPushManifestHeaders = mPushSniffedHeaders;
+    }
+
+    /** 2026-12-04 push rou：主播放器是 MSE（src 为 blob:）时，它吃的是清单/分片，渐进式 .mp4 嗅流不可能是它的流（是旁边广告位 video 的）；
+     * 本页 since 之后嗅到过清单就改用清单，并把它的嗅头设为当前嗅头。sniff 本身是清单、或主播放器不是 MSE 时原样返回。按结构判，不看域名/尺寸。 */
+    private String pushPreferManifest(String sniff, String mainSrc, long since) {
+        String m = mPushManifest;
+        if (TextUtils.isEmpty(m) || mainSrc == null || !mainSrc.startsWith("blob:")) return sniff;
+        if (!mPushPageUrl.equals(mPushManifestPage) || mPushManifestAt < since || System.currentTimeMillis() - mPushManifestAt >= 120000) return sniff;
+        if (mPushAdSrcs.contains(m) || m.equals(sniff)) return sniff;
+        if (!TextUtils.isEmpty(sniff) && sniff.toLowerCase(Locale.US).contains(".m3u8")) return sniff;
+        mPushLastSniff = m;
+        mPushSniffAt = mPushManifestAt;
+        mPushSniffPageUrl = mPushManifestPage;
+        mPushSniffedHeaders = mPushManifestHeaders;
+        DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push rou MSE 主播放器取清单 " + m + "（弃 " + sniff + "）", false);
+        return m;
+    }
+
+    /** 2026-12-04 push H：JS 报来的无后缀 HLS 清单地址当嗅到的流记下（只认当前页、同站文档报的；广告黑名单照滤）。JS 桥线程调用，不碰 WebView。
+     * 头：Referer=报告页、UA=页面 navigator.userAgent（无则 Setting.getUa()）、Cookie=该地址的 Cookie。原生播放器对无后缀地址先按渐进式试，
+     * 容器解析失败时 ExoPlayerEngine.retryFormat 自动改按 M3U8 重来（既有机制）。 */
+    private void onJsHlsSniff(String url, String docUrl, String ua) {
+        if (TextUtils.isEmpty(url) || TextUtils.isEmpty(docUrl) || TextUtils.isEmpty(mPushPageUrl)) return;
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+        String docHost = clickHostOf(docUrl);
+        String pageHost = clickHostOf(mPushPageUrl);
+        if (docHost.isEmpty() || !sameSite(docHost, pageHost)) return;
+        if (mPushAdSrcs.contains(url) || url.equals(mPushLastSniff)) return;
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Referer", docUrl);
+        String u = TextUtils.isEmpty(ua) ? Setting.getUa() : ua;
+        if (!TextUtils.isEmpty(u)) headers.put("User-Agent", u);
+        try {
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookie)) headers.put("Cookie", cookie);
+        } catch (Throwable ignored) {
+        }
+        mPushLastSniff = url;
+        mPushSniffAt = System.currentTimeMillis();
+        mPushSniffPageUrl = mPushPageUrl;
+        mPushSniffedHeaders = headers;
+        notePushManifest(url);
+        DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push H 无后缀 HLS 嗅到 " + url + " 页=" + docUrl, false);
+        probePageInfo();
+    }
+
+    private static boolean hasPushHeader(Map<String, String> headers, String name) {
+        for (String key : headers.keySet()) if (key.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    @Override
+    protected void onBackInvoked() {
+        if (mCustomView != null) mChromeClient.onHideCustomView();
+        else if (!mBarsVisible) showBars();
+        else if (mBinding.web.canGoBack()) mBinding.web.goBack();
+        else finish();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        mBinding.web.onResume();
+    }
+
+    // 2026-11-30 批3-2：页面不可见（onStop）时暂停页内正在播的 video/audio（主框 + 可访问的同源子框）。
+    // 画中画期间不暂停；只在离开那一刻暂停一次、不挂监听，后台解流/点集时站方或壳子再起播不受影响；不改 DOM。
+    private static final String PAUSE_MEDIA_JS = "(function(){var n=0;function p(d){try{var ms=d.querySelectorAll('video,audio');for(var i=0;i<ms.length;i++){var m=ms[i];if(!m.paused){try{m.pause();n++;}catch(e){}}}var fs=d.querySelectorAll('iframe,frame');for(var j=0;j<fs.length;j++){var cd=null;try{cd=fs[j].contentDocument;}catch(e){}if(cd)p(cd);}}catch(e){}}p(document);return n;})()";
+
+    private void pauseWebMediaOnHide() {
+        if (mBinding == null || mBinding.web == null) return;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode()) return;
+        try {
+            mBinding.web.evaluateJavascript(PAUSE_MEDIA_JS, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        pauseWebMediaOnHide();
+        super.onStop();
+    }
+
+    @Override
+    protected void onPause() {
+        mBinding.web.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // push v14 (c)：销毁时取消进行中的点集请求、注销现存浏览器（回调不再回交）。
+        cancelBrowserEpisodeClick();
+        // push v16：销毁时撤掉未跑完的预加载轮询（回调不再续跑）。
+        if (mPushPreloadPoll != null && mBinding != null && mBinding.web != null) mBinding.web.removeCallbacks(mPushPreloadPoll);
+        mPushPreloadPoll = null;
+        if (sLiveBrowser != null && sLiveBrowser.get() == this) sLiveBrowser = null;
+        cancelPushProbeRetry();
+        if (mBinding != null) {
+            mBinding.web.loadUrl("about:blank");
+            mBinding.web.destroy();
+        }
+        super.onDestroy();
+    }
+}
+
+
+

@@ -1,0 +1,76 @@
+diff --git a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+index 08bbed0..c504a74 100644
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+@@ -1583,9 +1583,50 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+         "(function(){try{if(window.__museTrapOn)return;var __t0=(document.title||'').toLowerCase();if(__t0.indexOf('请稍候')>=0||__t0.indexOf('just a moment')>=0)return;window.__museTrapOn=1;function reg(h){var p=String(h||'').toLowerCase().split('.');return p.length>=2?p.slice(-2).join('.'):String(h||'').toLowerCase();}function foreignHref(h){try{var u=new URL(h,location.href);if(u.protocol!=='http:'&&u.protocol!=='https:')return false;return reg(u.hostname)!==reg(location.hostname);}catch(e){return false;}}function placeholder(h){h=String(h||'').trim().toLowerCase();return h===''||h.charAt(0)==='#'||h.indexOf('javascript:')===0;}function opensWindow(a){if(String(a.getAttribute('target')||'').toLowerCase()==='_blank')return true;if(typeof a.onclick==='function')return true;if(a.getAttribute('onclick'))return true;return false;}function guarded(el){var n=el,d=0;while(n&&n.nodeType===1&&d<8){var c=(typeof n.className==='string')?n.className:((n.className&&n.className.baseVal)||'');var id=((n.id||'')+' '+c).toLowerCase();if(/agedisclaimer|age[-_]?verif|age[-_]?gate|age[-_]?check|over18|under18|age[-_]?confirm|challenge|captcha|turnstile|cf-/.test(id))return true;if(n!==document.body&&n!==document.documentElement&&n.querySelector&&n.querySelector('video,iframe'))return true;n=n.parentElement;d++;}return false;}function blankEl(el){if((el.textContent||'').trim()!=='')return false;if(el.querySelector('img,video,iframe,svg,canvas,picture,object,embed,form,input,button,select,textarea,label'))return false;var cs=getComputedStyle(el);if(cs.backgroundImage&&cs.backgroundImage!=='none')return false;return true;}function coversViewport(el){var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute')return false;if(cs.display==='none'||cs.visibility==='hidden'||cs.pointerEvents==='none')return false;var r=el.getBoundingClientRect();var de=document.documentElement;var W=(de&&de.clientWidth)||window.innerWidth;var H=(de&&de.clientHeight)||window.innerHeight;if(!(W>0&&H>0))return false;return r.left<=1&&r.top<=1&&r.right>=W-1&&r.bottom>=H-1;}function trapWhy(a){if(!a||a.tagName!=='A'||!a.isConnected)return '';if(guarded(a))return '';if(!coversViewport(a))return '';if(!blankEl(a))return '';var h=a.getAttribute('href')||'';if(foreignHref(h))return '全屏透明外站链接';if(placeholder(h)&&opensWindow(a))return '全屏透明开窗链接';return '';}function note(a,why){try{window.__museTrapN=(window.__museTrapN||0)+1;if(window.__museTrapN>20)return;if(window.museClickGuard&&window.museClickGuard.mark)window.museClickGuard.mark(String(a.getAttribute('href')||''),String(location.href||''),why,'trap');}catch(e){}}function zap(a){var why=trapWhy(a);if(!why)return false;var p=a.parentElement;note(a,why);if(a.parentNode)a.parentNode.removeChild(a);try{if(p&&p!==document.body&&p!==document.documentElement&&p.children.length===0&&blankEl(p)&&coversViewport(p)&&!guarded(p))p.parentNode.removeChild(p);}catch(e){}return true;}function sweep(root){try{var l=(root&&root.tagName==='A')?[root]:((root||document).querySelectorAll?(root||document).querySelectorAll('a'):[]);for(var i=0;i<l.length;i++){try{zap(l[i]);}catch(e){}}}catch(e){}}sweep(document);setTimeout(function(){sweep(document);},1000);setTimeout(function(){sweep(document);},3000);if(window.MutationObserver&&document.documentElement){var ob=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='attributes'){if(m.target&&m.target.tagName==='A')sweep(m.target);continue;}var ns=m.addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(n&&n.nodeType===1)sweep(n);}}});ob.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','href','target','class']});setTimeout(function(){try{ob.disconnect();}catch(e){}},600000);}}catch(e){}})();"
+     };
+     // 1080 视口：电视浏览器按固定宽度布局，桌面站导航不再裹成多行（吃瓜/黑料/大赛上框占比大）。
+-    // push tv v32：宽度改读设置「浏览器缩放」（1920/1600/1280，默认 1600），页面提交时现读。
+-    private static String viewportJs() {
+-        return VIEWPORT_JS_TPL.replace("__W__", String.valueOf(Setting.getWebViewport()));
++    // push tv v32：宽度改读设置「浏览器缩放」（1920/1600/1280，1.8.16 起默认 1920），页面提交时现读。
++    // push tv 1.8.17（Liu 2026-12-03 P站首次进浏览器只显示半截、带横向滚动条）：P站手机页自带 initial-scale=1.0，
++    // （推断，未在真机抓到内核日志）首次开浏览器内核慢，页面先按 1.0 定了缩放，之后才注入 width=1920；只改宽度不带 initial-scale 时内核不重置缩放，
++    // 于是 1920 宽的页面按 1.0 显示、只看到左半截还能横向拖。这里把“铺满 WebView 宽度”的缩放一起写进 initial-scale，
++    // 内核见到新的 initial-scale 会重置缩放；注入后与页面完成时再查一次是否铺满（ensureFitWidth 兜底）。
++    // 规则（Liu）：电视浏览器永远不横向滚动，左右固定、只上下滑。
++    private static String viewportJs(View view, float density) {
++        int w = Setting.getWebViewport();
++        String content = String.valueOf(w);
++        int vw = view == null ? 0 : view.getWidth();
++        if (vw > 0 && density > 0) {
++            float s = (vw / density) / w;
++            if (s > 0.05f && s < 10f) content += ", initial-scale=" + String.format(Locale.US, "%.4f", s);
++        }
++        return VIEWPORT_JS_TPL.replace("__W__", content);
++    }
++
++    // 1.8.17：查当前是否铺满（可视宽度 < 布局宽度 = 没缩到铺满，会出现横向滚动）；返回 "可视宽,布局宽"。
++    private static final String FIT_CHECK_JS = "(function(){try{var vv=window.visualViewport;var cw=document.documentElement.clientWidth;var vw=vv?vv.width:window.innerWidth;return vw+','+cw;}catch(e){return '';}})()";
++
++    /** 1.8.17：没铺满就按比例缩到铺满，并把横向位置归零（只纵向滚动）。已铺满时什么都不做。 */
++    private void ensureFitWidth(WebView view) {
++        if (view == null || isFinishing() || mCustomView != null) return;
++        try {
++            view.evaluateJavascript(FIT_CHECK_JS, value -> {
++                try {
++                    if (value == null || isFinishing() || mCustomView != null) return;
++                    String[] a = value.replace("\"", "").split(",");
++                    if (a.length < 2) return;
++                    float vw = Float.parseFloat(a[0]);
++                    float cw = Float.parseFloat(a[1]);
++                    if (vw > 0 && cw > 0 && vw < cw - 2) {
++                        float f = vw / cw;
++                        if (f >= 0.05f && f < 1f) {
++                            view.zoomBy(f);
++                            DebugLogStore.add("WebPlay", "fit width zoomBy " + f + " vw=" + vw + " cw=" + cw);
++                        }
++                    }
++                    if (view.getScrollX() != 0) view.scrollTo(0, view.getScrollY());
++                } catch (Exception ignored) {
++                }
++            });
++        } catch (Exception ignored) {
++        }
+     }
+ 
+     private static final String VIEWPORT_JS_TPL = "(function(){try{var ms=document.getElementsByTagName('meta');var m=null;for(var i=0;i<ms.length;i++){if(ms[i].getAttribute('name')==='viewport'){m=ms[i];break;}}if(!m){m=document.createElement('meta');m.setAttribute('name','viewport');document.head.appendChild(m);}m.setAttribute('content','width=__W__');}catch(e){}})();";
+@@ -2534,7 +2575,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+                 // 1080 视口：页面提交时定一次视口宽度（设置值）；onPageFinished 会因子 frame 多次触发，反复注会多次重排、肉眼可见多次缩放。
+                 if (!mViewportInjected) {
+                     mViewportInjected = true;
+-                    view.evaluateJavascript(viewportJs(), null);
++                    view.evaluateJavascript(viewportJs(view, getResources().getDisplayMetrics().density), v -> view.postDelayed(() -> ensureFitWidth(view), 300));
+                 }
+                 evalCleanJs(view);
+             }
+@@ -2550,6 +2591,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
+                 // push v25 (B)（电视 v19 适配）：兜底导航的目标页加载完成——之后才允许在无主片时交嗅流。
+                 if (mBrowserClickPageResolve && mBrowserClickCallback != null && url.equals(mBrowserClickPage)) mBrowserClickPageDone = true;
+                 evaluate(getScript(url), 0);
++                // 1.8.17：页面完成时再查一次是否铺满（首次开浏览器时注入可能晚于页面定缩放）。
++                ensureFitWidth(view);
+                 // v97：不再立即显示——等 CLEAN_JS 回调再显示，否则分类页加载快会抢在首扫前闪出横幅墙（同 onPageCommitVisible）。
+                 evalCleanJs(view);
+                 // v77：直接进站也算“跳转完成”——入口页加载完，若是真实站（含 ≥2 站内正片链接），清 mJumpHost 激活 v76 规则；发布站页无站内正片链接，不触发。

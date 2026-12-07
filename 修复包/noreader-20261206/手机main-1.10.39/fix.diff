@@ -1,0 +1,434 @@
+diff -ruN a/app/build.gradle b/app/build.gradle
+--- a/app/build.gradle	2026-12-06 08:54:48.245290232 +0000
++++ b/app/build.gradle	2026-12-06 08:54:48.259821458 +0000
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.10.38"
++        versionName "1.10.39"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+diff -ruN a/app/src/main/java/com/muse/android/tv/ui/comic/StripUnscramble.java b/app/src/main/java/com/muse/android/tv/ui/comic/StripUnscramble.java
+--- a/app/src/main/java/com/muse/android/tv/ui/comic/StripUnscramble.java	2026-12-06 08:54:48.244454377 +0000
++++ b/app/src/main/java/com/muse/android/tv/ui/comic/StripUnscramble.java	1970-01-01 00:00:00.000000000 +0000
+@@ -1,99 +0,0 @@
+-package com.muse.android.tv.ui.comic;
+-
+-import android.graphics.Bitmap;
+-import android.graphics.Canvas;
+-import android.graphics.Rect;
+-
+-import androidx.annotation.NonNull;
+-
+-import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
+-import com.bumptech.glide.load.resource.bitmap.BitmapTransformation;
+-
+-import java.nio.charset.StandardCharsets;
+-import java.security.MessageDigest;
+-import java.util.regex.Matcher;
+-import java.util.regex.Pattern;
+-
+-/**
+- * 推送漫画（2026-12-04 原型）：切条打乱图的还原变换（禁漫类）。探针从页面脚本变量 scramble_id 读到阈值后，
+- * 在图地址尾部加标记 "|jmsc=<scramble_id>"；阅读器加载前用 {@link #clean} 去掉标记、{@link #strips} 算条数，
+- * 条数 > 0 才挂本变换。没有标记的图完全不受影响。
+- * 条数算法（站方 JS 同款，已用 1175335/00002.webp 实测验证）：aid < scramble_id 不切；aid < 268850 固定 10 条；
+- * 否则 md5(aid + 文件名不含后缀) 末字符 ASCII % (aid < 421926 ? 10 : 8) × 2 + 2。还原：自底向上按条倒序拼回。
+- */
+-public final class StripUnscramble extends BitmapTransformation {
+-
+-    public static final String MARK = "|jmsc=";
+-    private static final String ID = "com.muse.android.tv.ui.comic.StripUnscramble.";
+-    private static final Pattern PATH = Pattern.compile("/(\\d+)/([^/?#]+?)\\.[A-Za-z0-9]+(?:[?#].*)?$");
+-
+-    private final int strips;
+-
+-    public StripUnscramble(int strips) {
+-        this.strips = strips;
+-    }
+-
+-    /** 去掉标记后的真实图地址（无标记原样返回）。 */
+-    public static String clean(String url) {
+-        if (url == null) return null;
+-        int i = url.lastIndexOf(MARK);
+-        return i < 0 ? url : url.substring(0, i);
+-    }
+-
+-    /** 带标记的图算条数；无标记/算不出返回 0（不挂变换）。 */
+-    public static int strips(String url) {
+-        if (url == null) return 0;
+-        int i = url.lastIndexOf(MARK);
+-        if (i < 0) return 0;
+-        try {
+-            long scramble = Long.parseLong(url.substring(i + MARK.length()).trim());
+-            Matcher m = PATH.matcher(url.substring(0, i));
+-            if (!m.find()) return 0;
+-            long aid = Long.parseLong(m.group(1));
+-            String name = m.group(2);
+-            if (aid < scramble) return 0;
+-            if (aid < 268850) return 10;
+-            int x = aid < 421926 ? 10 : 8;
+-            byte[] d = MessageDigest.getInstance("MD5").digest((aid + name).getBytes(StandardCharsets.UTF_8));
+-            char last = Character.forDigit(d[d.length - 1] & 0x0f, 16);
+-            return (last % x) * 2 + 2;
+-        } catch (Throwable e) {
+-            return 0;
+-        }
+-    }
+-
+-    @Override
+-    protected Bitmap transform(@NonNull BitmapPool pool, @NonNull Bitmap src, int outWidth, int outHeight) {
+-        int n = strips;
+-        int w = src.getWidth();
+-        int h = src.getHeight();
+-        if (n <= 1 || h < n) return src;
+-        Bitmap out = pool.get(w, h, src.getConfig() == null ? Bitmap.Config.ARGB_8888 : src.getConfig());
+-        Canvas canvas = new Canvas(out);
+-        int rem = h % n;
+-        for (int i = 0; i < n; i++) {
+-            int move = h / n;
+-            int ys = h - move * (i + 1) - rem;
+-            int yd = move * i;
+-            if (i == 0) move += rem;
+-            else yd += rem;
+-            canvas.drawBitmap(src, new Rect(0, ys, w, ys + move), new Rect(0, yd, w, yd + move), null);
+-        }
+-        return out;
+-    }
+-
+-    @Override
+-    public boolean equals(Object o) {
+-        return o instanceof StripUnscramble && ((StripUnscramble) o).strips == strips;
+-    }
+-
+-    @Override
+-    public int hashCode() {
+-        return ID.hashCode() * 31 + strips;
+-    }
+-
+-    @Override
+-    public void updateDiskCacheKey(@NonNull MessageDigest messageDigest) {
+-        messageDigest.update((ID + strips).getBytes(StandardCharsets.UTF_8));
+-    }
+-}
+diff -ruN a/app/src/mobile/java/com/muse/android/tv/ui/activity/ImageActivity.java b/app/src/mobile/java/com/muse/android/tv/ui/activity/ImageActivity.java
+--- a/app/src/mobile/java/com/muse/android/tv/ui/activity/ImageActivity.java	2026-12-06 08:54:48.219290231 +0000
++++ b/app/src/mobile/java/com/muse/android/tv/ui/activity/ImageActivity.java	2026-12-06 08:54:48.253493921 +0000
+@@ -30,10 +30,8 @@
+ import com.bumptech.glide.Glide;
+ import com.bumptech.glide.load.model.GlideUrl;
+ import com.muse.android.tv.App;
+-import com.muse.android.tv.api.SiteApi;
+ import com.muse.android.tv.ui.comic.ComicImageLoader;
+ import com.muse.android.tv.ui.comic.LocalComics;
+-import com.muse.android.tv.ui.comic.StripUnscramble;
+ import com.muse.android.tv.utils.Notify;
+ import com.muse.android.tv.utils.Task;
+ import com.bumptech.glide.load.model.LazyHeaders;
+@@ -631,14 +629,7 @@
+         // 目标话是视频直链且带作品上下文（详情页入口）：直接强播该话（序号定位），一跳到位；
+         // 否则照旧回传序号给调用页（阅读器入口、纯漫画源）续行分发
+         String target = position < mEpisodeIds.size() ? mEpisodeIds.get(position) : "";
+-        if (target == null) target = "";
+-        // 目标话本身就是图集（pics://，推送图文/漫画章已带全图）：页内换图续看（与电视版 showPicsEpisode 同构），不回传
+-        if (target.startsWith("pics://")) {
+-            showPicsEpisode(position, target);
+-            return;
+-        }
+-        // 推送：没有可回源的站点，视频话不按推送 id 强播（会丢线路表），回传序号由详情页分发
+-        if (!SiteApi.PUSH.equals(mVodKey) && !mVodKey.isEmpty() && !mVodId.isEmpty() && isDirectMedia(target)) {
++        if (!mVodKey.isEmpty() && !mVodId.isEmpty() && isDirectMedia(target)) {
+             VideoActivity.startForcePlay(this, mVodKey, mVodId, mVodTitle, mVodPic, mEpisodeNames.get(position), position);
+             finish();
+             return;
+@@ -649,23 +640,6 @@
+         finish();
+     }
+ 
+-    /** 图集话页内换图续看（电视版同名方法的手机移植）：换图源、回第 1 页、刷新标题/切话钮/页码条。 */
+-    private void showPicsEpisode(int position, String picsUrl) {
+-        mEpisodePosition = position;
+-        mImages.clear();
+-        mImages.addAll(Arrays.asList(picsUrl.substring("pics://".length()).split("&&")));
+-        mPageZooms.clear();
+-        mZoom = 1.0f;
+-        mAdapter.notifyDataSetChanged();
+-        mBinding.list.scrollToPosition(0);
+-        mBinding.pager.setCurrentItem(0, false);
+-        mBinding.pageSeek.setMax(Math.max(0, mImages.size() - 1));
+-        updateTitle();
+-        updateNavButtons();
+-        updatePageInfo(0);
+-        resetPan();
+-    }
+-
+     /** 目标标识是一整条无空白的 http(s) 直链即视频话（与阅读器 isMediaUrl 同口径）。 */
+     private boolean isDirectMedia(String value) {
+         if (value == null) return false;
+@@ -686,11 +660,7 @@
+         LazyHeaders.Builder builder = new LazyHeaders.Builder();
+         if (!mUserAgent.isEmpty()) builder.addHeader("User-Agent", mUserAgent);
+         if (!mReferer.isEmpty()) builder.addHeader("Referer", mReferer);
+-        // 推送漫画：带切条标记（|jmsc=）的图先去标记、按条数挂还原变换；无标记的图原路不变。
+-        int strips = StripUnscramble.strips(url);
+-        GlideUrl glideUrl = new GlideUrl(StripUnscramble.clean(url), builder.build());
+-        if (strips > 0) Glide.with(this).load(glideUrl).transform(new StripUnscramble(strips)).into(view);
+-        else Glide.with(this).load(glideUrl).into(view);
++        Glide.with(this).load(new GlideUrl(url, builder.build())).into(view);
+         view.setOnClickListener(v -> toggleControls());
+         applyZoom(view, pageZoom(position));
+     }
+diff -ruN a/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java
+--- a/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-06 08:54:48.231290232 +0000
++++ b/app/src/mobile/java/com/muse/android/tv/ui/activity/VideoActivity.java	2026-12-06 08:54:48.255976233 +0000
+@@ -174,11 +174,6 @@
+     private WebPlayActivity.BrowserResolveCallback mBrowserResolveCallback;
+     /** push v32（方案 R）：网页源本集正交 WebView 嗅探时的播放页地址；嗅探失败（error_play_parse）按 Liu 选的回落 b 用浏览器打开它。 */
+     private String mWebSniffPage;
+-    // 1.10.32/1.8.30 推送图文：阅读器（正文/图集）回传选中的集。回到本页时 onActivityResult 先于 onResume，
+-    // 而本页从未交给播放器视频时 isOwner()=false、onResume 必走 onReclaim→mVod.refresh()——refresh 按「上次在播请求」
+-    // （正文/图集）恢复选中并重发，把阅读器又拉起来；正片走探活/现解是异步的，回调见正片已不是选中集就丢弃。
+-    // 记下这次阅读器选中的集，本轮 onReclaim 见它仍是选中集就不 refresh（它已在 selectEpisode 里起播）；onResume 结束即清。
+-    private Episode mReaderPick;
+     /** push v32：网页源 parse=1 先走 HttpEpisodeResolver 的轮次号；换集/重播后旧回调作废。 */
+     private int mWebResolveSeq;
+     private long mInfoTxBytes;
+@@ -925,29 +920,10 @@
+                 cursor++;
+             }
+         }
++        if (chapters.isEmpty()) chapters.add("$" + url);
+         Flag selected = mFlagAdapter == null || mFlagAdapter.isEmpty() ? null : mFlagAdapter.get(mFlagAdapter.getPosition());
+         String flag = selected == null ? "" : selected.getFlag();
+         Site site = getSite();
+-        // 推送图文（1.10.31）：与详情页同样带全集进阅读器（目录列全部集、可互切），但推送没有可回源的站点——
+-        // 阅读器内正文集就地渲染，切到图集/视频集时回传集位，由本页 selectEpisode 分发（线路表在本页）；
+-        // 阅读器直接返回 → onActivityResult 关本页 → 回浏览器（与详情页“阅读器返回即离开详情页”一致）。
+-        // 章节串按集位一一对应（空地址集用占位，不让阅读器跳过而错位）。
+-        if (SiteApi.PUSH.equals(getKey()) && mEpisodeAdapter != null && !mEpisodeAdapter.getItems().isEmpty()) {
+-            ArrayList<String> items = new ArrayList<>();
+-            List<Episode> all = mEpisodeAdapter.getItems();
+-            for (int i = 0; i < all.size(); i++) {
+-                Episode item = all.get(i);
+-                String name = item == null ? "" : item.getName();
+-                String body = item == null ? "" : item.getUrl();
+-                if (body == null || body.isEmpty()) body = NovelReaderActivity.PUSH_PLACEHOLDER + i;
+-                items.add((name == null ? "" : name) + "$" + body);
+-            }
+-            player().stop();  // 本页留在阅读器下面：先停视频，免得阅读时后台还在出声（详情页路径是直接关本页）
+-            NovelReaderActivity.startForPush(this, getName(), flag, items, mEpisodeAdapter.getPosition(),
+-                    getHistoryKey(), getName(), getPic(), site == null ? "" : site.getName());
+-            return;
+-        }
+-        if (chapters.isEmpty()) chapters.add("$" + url);
+         NovelReaderActivity.start(this, getName(), getKey(), flag, chapters, position,
+                 getHistoryKey(), getName(), getPic(), site == null ? "" : site.getName());
+         finish();
+@@ -970,11 +946,7 @@
+                 ids.add(item == null ? "" : item.getUrl());
+             }
+         }
+-        // 推送图文：结果头为空时用推送带来的 playHeaders（UA/Referer=原网页），图床防盗链要用。
+-        Map<String, String> header = result.getHeader();
+-        if (SiteApi.PUSH.equals(getKey()) && (header == null || header.isEmpty())) header = headersFromJson(getIntent().getStringExtra("playHeaders"));
+-        if (SiteApi.PUSH.equals(getKey())) player().stop();  // 同上：图片阅读器盖在本页上，先停视频
+-        ImageActivity.startForResult(this, title, picsUrl, header, names, ids, position, getKey(), getId(), getName(), getPic());
++        ImageActivity.startForResult(this, title, picsUrl, result.getHeader(), names, ids, position, getKey(), getId(), getName(), getPic());
+     }
+ 
+     /**
+@@ -2165,15 +2137,6 @@
+         return 0;
+     }
+ 
+-    /** 推送图文：嗅流挂首集时跳过前置的正文/图集集（它们自带内容地址），全是图文集时退回首集。 */
+-    private static int firstVideoIndex(List<Episode> list) {
+-        for (int i = 0; i < list.size(); i++) {
+-            String u = list.get(i).getUrl();
+-            if (u == null || (!u.startsWith("pics://") && !u.startsWith("novel://"))) return i;
+-        }
+-        return 0;
+-    }
+-
+     private int applyBrowserLines(Vod vod, String episodeName) {
+         mBrowserLinesApplied = false;
+         String json = browserLinesJson();
+@@ -2231,17 +2194,6 @@
+                     String name = ep.optString("name");
+                     String url = ep.optString("url");
+                     if (name.isEmpty() || url.isEmpty()) continue;
+-                    // 推送图文（漫画/吃瓜三态）：正文/图集集自带内容地址（novel:// / pics://），原样当集地址，
+-                    // 不记 pageUrl、不走 HTTP/浏览器解析；cur 标的图文集（纯图文推送）即当前集。
+-                    String feedUrl = ep.optInt("feed", 0) == 1 ? url : "";
+-                    if (feedUrl.startsWith("pics://") || feedUrl.startsWith("novel://")) {
+-                        if (oi == 0 && !streamPlaced && ep.optInt("cur", 0) == 1) {
+-                            lineCurrentIndex = list.size();
+-                            streamPlaced = true;
+-                        }
+-                        list.add(Episode.create(name, feedUrl));
+-                        continue;
+-                    }
+                     boolean isCurrent = oi == 0 && !streamPlaced && (ep.optInt("cur", 0) == 1
+                             || (episodeName != null && !episodeName.isEmpty() && episodeNumber(episodeName) >= 0 && episodeNumber(episodeName) == episodeNumber(name)));
+                     if (isCurrent) {
+@@ -2270,7 +2222,7 @@
+                 // 注：isCurrent 只在 oi==0 置位，lineCurrentIndex<0 且 streamPlaced 为假时，
+                 // 此处恰好只触发一次（oi==0 无当前集时落在当前线首集；oi==0 的表为空时落在下一条有集的线首集）。
+                 if (lineCurrentIndex < 0 && !streamPlaced) {
+-                    list.get(firstVideoIndex(list)).setUrl(stream);
++                    list.get(0).setUrl(stream);
+                     streamPlaced = true;
+                 }
+                 flagObj.getEpisodes().clear();
+@@ -3284,19 +3236,10 @@
+ 
+     @Override
+     protected void onReclaim() {
+-        Episode pick = mReaderPick;
+-        mReaderPick = null;
+-        if (pick != null && pick.isSelected()) return;
+         mVod.refresh();
+     }
+ 
+     @Override
+-    protected void onResume() {
+-        super.onResume();
+-        mReaderPick = null;
+-    }
+-
+-    @Override
+     protected void onStateChanged(int state) {
+         switch (state) {
+             case Player.STATE_BUFFERING:
+@@ -3547,17 +3490,14 @@
+     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);
+         if (resultCode == RESULT_OK && requestCode == 1001) PlaybackIntent.onExternalResult(data, service()::dispatchNext, controller()::seekTo);
+-        if (requestCode == ImageActivity.REQUEST_IMAGE || requestCode == NovelReaderActivity.REQUEST_PUSH_NOVEL) {
++        if (requestCode == ImageActivity.REQUEST_IMAGE) {
+             int position = data == null ? -1 : data.getIntExtra("episode_position", -1);
+             if (resultCode == RESULT_OK && position >= 0 && mEpisodeAdapter != null && position < mEpisodeAdapter.getItemCount()) {
+-                Episode pick = mEpisodeAdapter.getItems().get(position);
+-                mReaderPick = pick;
+-                mVod.selectEpisode(pick);
++                mVod.selectEpisode(mEpisodeAdapter.getItems().get(position));
+             } else {
+                 // 与 VesperTV 源码同构（#63 恢复原设计，REQUEST_IMAGE 即源码的 1001）：
+                 // 图片页未选话返回即结束本页——详情页对图片集是自动播放的，
+                 // 保留详情页会让返回落到自动起播状态、退不回详情页浏览。
+-                // 推送图文同样关本页（1.10.31）：阅读器返回 → 回浏览器；留在本页会被当前图文集再次拉起阅读器。
+                 finish();
+             }
+         }
+diff -ruN a/app/src/mobile/java/com/muse/android/tv/ui/novel/NovelReaderActivity.java b/app/src/mobile/java/com/muse/android/tv/ui/novel/NovelReaderActivity.java
+--- a/app/src/mobile/java/com/muse/android/tv/ui/novel/NovelReaderActivity.java	2026-12-06 08:54:48.243290232 +0000
++++ b/app/src/mobile/java/com/muse/android/tv/ui/novel/NovelReaderActivity.java	2026-12-06 08:54:48.258093056 +0000
+@@ -121,11 +121,6 @@
+     private static final String BOOKMARK_PREFS = "novel_bookmarks";
+     private static final String EXTRA_LOCAL_PATH = "novel_local_path";
+     private static final String LOCAL = "local://";
+-    /** 推送图文（1.10.31）：推送详情页以 startForResult 拉起，阅读器内切到非正文集时回传集位给推送详情页分发。 */
+-    public static final int REQUEST_PUSH_NOVEL = 1101;
+-    /** 推送集无地址（未解析的视频集）时的占位标识，只为章节与集位一一对应，不会被当正文打开。 */
+-    public static final String PUSH_PLACEHOLDER = "pushep://";
+-    private static final String EXTRA_PUSH_RETURN = "novel_push_return";
+     /** 目录网格最小列数（列数按面板可用宽度自适应后 clamp 的下限；窄面板只剩 1 列时整列居中）。 */
+     private static final int CATALOG_MIN_COLUMNS = 1;
+     /** 目录网格最大列数（clamp 的上限，避免宽屏上窄条目挤成一排）。 */
+@@ -155,7 +150,6 @@
+     private String siteName = "";
+     private String localPath = "";
+     private boolean openedOnce;
+-    private boolean pushReturn;
+     private int pendingPercent = -1;
+     private boolean loading;
+     private boolean seeking;
+@@ -460,7 +454,6 @@
+         vodPic = safe(intent.getStringExtra(EXTRA_VOD_PIC));
+         siteName = safe(intent.getStringExtra(EXTRA_SITE_NAME));
+         localPath = safe(intent.getStringExtra(EXTRA_LOCAL_PATH));
+-        pushReturn = intent.getBooleanExtra(EXTRA_PUSH_RETURN, false);
+         ArrayList<String> items = intent.getStringArrayListExtra(EXTRA_ITEMS);
+         if (items == null) items = new ArrayList<>();
+         for (String item : items) {
+@@ -482,16 +475,6 @@
+ 
+     /** 打开指定章节：正文已在内存则直接渲染，否则回源拉取。 */
+     private void open(int position) {
+-        // 推送图文：切到图集/视频集（非 novel://）→ 回传集位，由推送详情页按集类型分发（图集进图片阅读器、视频就地播放）
+-        if (pushReturn && openedOnce && position != index && position >= 0 && position < targets.size()
+-                && !targets.get(position).startsWith(NOVEL)) {
+-            saveProgress();
+-            Intent back = new Intent();
+-            back.putExtra("episode_position", position);
+-            setResult(RESULT_OK, back);
+-            finish();
+-            return;
+-        }
+         if (openedOnce && position != index) saveProgress();
+         openedOnce = true;
+         index = position;
+@@ -934,11 +917,6 @@
+     private void turnPageSmart(boolean forward) {
+         if (loading) return;
+         setAutoScroll(false);
+-        // 推送图文（1.10.31）：本章已翻到底/顶时，「下一页/上一页」直接进下一集/上一集（可跨到图集、正片）
+-        if (pushReturn && atChapterEdge(forward)) {
+-            step(forward ? 1 : -1);
+-            return;
+-        }
+         if (isPaged()) {
+             if (flipMode == FLIP_CURL) {
+                 if (forward) mBinding.curlView.turnNextAnimated();
+@@ -1160,21 +1138,6 @@
+     }
+ 
+     /** 整屏翻页：按可视高度前进/后退一屏，保留少量重叠避免断句（仅供「上一页/下一页」功能键）。 */
+-    /** 当前章是否已在末页（forward）/首页：分页模式看页码，上下模式看滚动位置。 */
+-    private boolean atChapterEdge(boolean forward) {
+-        if (isPaged()) {
+-            int cur = flipMode == FLIP_CURL ? mBinding.curlView.getCurrentPage() : mBinding.slideView.getCurrentPage();
+-            int count = flipMode == FLIP_CURL ? mBinding.curlView.getPageCount() : mBinding.slideView.getPageCount();
+-            return forward ? cur >= count - 1 : cur <= 0;
+-        }
+-        View child = mBinding.scrollView.getChildAt(0);
+-        if (child == null) return false;
+-        int max = Math.max(0, child.getHeight() - mBinding.scrollView.getHeight());
+-        int y = mBinding.scrollView.getScrollY();
+-        int slack = (int) (4 * getResources().getDisplayMetrics().density);
+-        return forward ? y >= max - slack : y <= slack;
+-    }
+-
+     private void turnPage(boolean forward) {
+         View child = mBinding.scrollView.getChildAt(0);
+         if (child == null) return;
+@@ -1990,27 +1953,6 @@
+         activity.startActivity(intent);
+     }
+ 
+-    /**
+-     * 推送图文启动（1.10.31）：items 与推送详情页集表一一对应（空地址集用 PUSH_PLACEHOLDER 占位），
+-     * 站点键置空（推送无可回源站点），以 REQUEST_PUSH_NOVEL 拉起；直接返回 = RESULT_CANCELED，推送详情页随之关闭回浏览器。
+-     */
+-    public static void startForPush(Activity activity, String title, String flag, @Nullable ArrayList<String> items, int position,
+-                                    String keepKey, String vodName, String vodPic, String siteName) {
+-        if (activity == null || items == null || items.isEmpty()) return;
+-        Intent intent = new Intent(activity, NovelReaderActivity.class);
+-        intent.putExtra(EXTRA_TITLE, string(title));
+-        intent.putExtra(EXTRA_KEY, "");
+-        intent.putExtra(EXTRA_FLAG, string(flag));
+-        intent.putExtra(EXTRA_KEEP_KEY, string(keepKey));
+-        intent.putExtra(EXTRA_VOD_NAME, string(vodName));
+-        intent.putExtra(EXTRA_VOD_PIC, string(vodPic));
+-        intent.putExtra(EXTRA_SITE_NAME, string(siteName));
+-        intent.putExtra(EXTRA_PUSH_RETURN, true);
+-        intent.putStringArrayListExtra(EXTRA_ITEMS, items);
+-        intent.putExtra(EXTRA_INDEX, Math.max(0, Math.min(position, items.size() - 1)));
+-        activity.startActivityForResult(intent, REQUEST_PUSH_NOVEL);
+-    }
+-
+     /** 本地书启动：items 为 LocalBooks.chapterItems 生成的 章名$local://偏移:长度 列表。 */
+     public static void startLocal(Activity activity, String path, String title, @Nullable ArrayList<String> items, int position) {
+         if (activity == null || items == null || items.isEmpty()) return;

@@ -1,0 +1,96 @@
+diff -ruN a/app/build.gradle b/app/build.gradle
+--- a/app/build.gradle	2026-12-05 12:03:30.434024663 +0000
++++ b/app/build.gradle	2026-12-05 12:03:30.436120638 +0000
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.32"
++        versionName "1.8.33"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+diff -ruN a/app/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsAdsParser.java b/app/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsAdsParser.java
+--- a/app/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsAdsParser.java	2026-12-05 12:03:30.432622164 +0000
++++ b/app/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsAdsParser.java	2026-12-05 12:03:30.435665575 +0000
+@@ -92,6 +92,13 @@
+       strategy[0] = anchored.isEmpty() ? "錨點（結構不乾淨，不動）" : "錨點";
+       return anchored;
+     }
++    // 2026-12-05 plmm：认不出锚点时，先看「重复插片」——点播正片分片不会在同一清单里重复出现，
++    // 缝进来的广告块常是同一组分片插好几次。逐片判重，整块都是重复片才剔；任何闸不过就交回原逻辑。
++    Set<Integer> repeated = findAdsByRepeat(allSegments, lines);
++    if (repeated != null) {
++      strategy[0] = "重複插片";
++      return repeated;
++    }
+     Set<Integer> adsFromFilename = findAdsByFilename(allSegments);
+     if (!adsFromFilename.isEmpty()) {
+       Log.d(TAG, "主要策略命中，使用檔名與路徑分析結果。");
+@@ -388,7 +395,10 @@
+         g = new ArrayList<>();
+         groups.put(key, g);
+         boolean sameHost = u.getHost() == null || u.getHost().equalsIgnoreCase(base.getHost());
+-        scores.put(key, sameHost ? sharedLeading(baseDir, dirParts(u.getRawPath())) : 0);
++        int shared = sharedLeading(baseDir, dirParts(u.getRawPath()));
++        // 2026-12-05 plmm：正片放在另一台主机（CDN 拆分）但路径与清单相同的也算正片家族。
++        // 异主机要求更严：清单自己的整条目录都是分片目录的前缀（且 ≥2 级），同主机仍按原规则 ≥2 级。
++        scores.put(key, sameHost ? shared : (shared >= 2 && shared == baseDir.length ? shared : 0));
+       }
+       g.add(i);
+     }
+@@ -432,6 +442,54 @@
+     return ads;
+   }
+ 
++  /**
++   * 2026-12-05 plmm：重复插片。返回 null = 不适用（交回原逻辑）；非空 = 要剔的分片。
++   * 只认结构：一个块（不连续标签之间）里的每个分片，都在清单里出现于 ≥2 个不同的块，这块就是插片。
++   * 闸：块数 ≥2；有块既含重复片又含独有片 → 不适用；全部块都重复 → 不适用；剩下的块必须有分片。
++   */
++  private static Set<Integer> findAdsByRepeat(List<String> segments, String[] lines) {
++    List<List<Integer>> blocks = getDiscontinuityBlocks(lines);
++    if (blocks.size() < 2 || segments.isEmpty()) {
++      return null;
++    }
++    Map<String, Set<Integer>> seenIn = new HashMap<>();
++    for (int b = 0; b < blocks.size(); b++) {
++      for (int idx : blocks.get(b)) {
++        String seg = segments.get(idx);
++        Set<Integer> in = seenIn.get(seg);
++        if (in == null) {
++          in = new HashSet<>();
++          seenIn.put(seg, in);
++        }
++        in.add(b);
++      }
++    }
++    Set<Integer> ads = new HashSet<>();
++    int repeatedBlocks = 0;
++    for (List<Integer> block : blocks) {
++      int dup = 0;
++      for (int idx : block) {
++        if (seenIn.get(segments.get(idx)).size() >= 2) dup++;
++      }
++      if (dup == 0) continue;
++      if (dup != block.size()) {
++        Log.d(TAG, "重複插片分析：重複片與獨有片混在同一區塊，交回原策略。");
++        return null;
++      }
++      repeatedBlocks++;
++      ads.addAll(block);
++    }
++    if (repeatedBlocks == 0) {
++      return null;
++    }
++    if (repeatedBlocks == blocks.size() || ads.size() >= segments.size()) {
++      Log.d(TAG, "重複插片分析：所有區塊都是重複片，不像插片，交回原策略。");
++      return null;
++    }
++    Log.d(TAG, "重複插片分析：剔除重複插片 " + ads.size() + " 個（" + repeatedBlocks + " 塊）。");
++    return ads;
++  }
++
+   private static String dirOf(String path) {
+     if (path == null) return "";
+     int i = path.lastIndexOf('/');

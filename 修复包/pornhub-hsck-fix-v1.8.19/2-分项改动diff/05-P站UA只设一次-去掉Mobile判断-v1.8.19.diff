@@ -1,0 +1,74 @@
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+@@ -3342,6 +3342,8 @@
+ 
+     private static String toMobileUa(String ua) {
+         if (TextUtils.isEmpty(ua)) return ua;
++        // 1.8.19（Liu 2026-12-03 电视实测 1.8.17：P站又成了电视专版；1.8.18 电视专版确认键/点击都播不了，回手机版）：撤掉 1.8.17 的「原 UA 带 Mobile 就不改」——
++        // 电视 WebView 的 UA 同样带 Mobile，P站认的是 UA 里的设备型号，不是 Mobile；带不带 Mobile 都要换掉型号。
+         Matcher m = TV_UA_DEVICE.matcher(ua);
+         if (!m.find()) return ua; // 不是 Android 形态的 UA（如用户自设的桌面 UA）就不动
+         String out = ua.substring(0, m.start()) + "(Linux; Android " + m.group(1) + "; K; wv)" + ua.substring(m.end());
+@@ -3356,33 +3358,52 @@
+         String cur = s.getUserAgentString();
+         if (wantsMobileUa(url)) {
+             if (mSiteUaBase == null) mSiteUaBase = cur;
+-            String want = toMobileUa(mSiteUaBase);
+-            if (!TextUtils.equals(want, cur)) s.setUserAgentString(want);
++            setUaOnce(s, cur, toMobileUa(mSiteUaBase));
+         } else if (mSiteUaBase != null) {
+-            s.setUserAgentString(mSiteUaBase);
++            setUaOnce(s, cur, mSiteUaBase);
+             mSiteUaBase = null;
+         }
+     }
+ 
++    // 1.8.17：UA 只在确实不同时才设，且先停掉正在进行的加载——内核在加载中途换 UA 会强制整页重载
++    // （Chromium WebContentsImpl::SetUserAgentOverride：load in progress → Reload BYPASSING_CACHE），
++    // 和随后的 loadUrl 抢同一个页面，视口注入可能落在被替换的文档上。
++    private void setUaOnce(WebSettings s, String cur, String want) {
++        if (TextUtils.isEmpty(want) || TextUtils.equals(want, cur)) return;
++        try {
++            if (mBinding.web.getProgress() < 100) mBinding.web.stopLoading();
++        } catch (Exception ignored) {
++        }
++        s.setUserAgentString(want);
++    }
++
+     private void loadPage(String url, Map<String, String> header) {
+         if (!UrlUtil.isWebUrl(url)) {
+             Notify.show(R.string.web_load_fail);
+             return;
+         }
+-        // 先还原上一次按站点改过的 UA，再套用片源 header 里的 UA，最后按站点决定是否换手机形态。
+-        if (mSiteUaBase != null) {
+-            mBinding.web.getSettings().setUserAgentString(mSiteUaBase);
+-            mSiteUaBase = null;
+-        }
++        // 先算出最终 UA（还原站点改写 → 片源 header 的 UA → 按站点换手机形态），最后只设一次，避免加载中来回切 UA。
++        WebSettings ws = mBinding.web.getSettings();
++        String cur = ws.getUserAgentString();
++        String base = mSiteUaBase != null ? mSiteUaBase : cur;
++        mSiteUaBase = null;
+         Map<String, String> extra = new HashMap<>();
+         if (header != null) {
+             for (Map.Entry<String, String> entry : header.entrySet()) {
+-                if (HttpHeaders.USER_AGENT.equalsIgnoreCase(entry.getKey())) mBinding.web.getSettings().setUserAgentString(entry.getValue());
++                if (HttpHeaders.USER_AGENT.equalsIgnoreCase(entry.getKey())) base = entry.getValue();
+                 else if (HttpHeaders.COOKIE.equalsIgnoreCase(entry.getKey())) CookieManager.getInstance().setCookie(url, entry.getValue());
+                 else extra.put(entry.getKey(), entry.getValue());
+             }
+         }
+-        applySiteUa(url);
++        String want = base;
++        if (wantsMobileUa(url)) {
++            String m = toMobileUa(base);
++            if (!TextUtils.equals(m, base)) {
++                mSiteUaBase = base;
++                want = m;
++            }
++        }
++        setUaOnce(ws, cur, want);
+         mBinding.web.loadUrl(url, extra);
+     }
+ 
