@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -130,7 +131,9 @@ public class ImageActivity extends BaseActivity {
      *
      * <p>横翻在此基础上加双指捏合缩放与放大后单指平移（条漫不加）：第二指落下即接管
      * （不要求已放大），指距变化按比例写同一份 mZoom/mPageZooms 并以捏合中心为锚调整
-     * translation；放大（mZoom&gt;1）时单指移动过阈值接管平移，且 ViewPager2 输入被锁
+     * translation，双指同向拖动（指距不变）则纯平移跟手（Liu 2026-12-07 报告
+     * 缩放后双指无法移动：旧锚点公式用当前中心算新旧两边，中心位移被抵消）；
+     * 放大（mZoom&gt;1）时单指移动过阈值接管平移，且 ViewPager2 输入被锁
      * （{@link #syncPagerInput}），到边钳制、不误翻页；未放大时单指一律不拦截，左右滑
      * 翻页与点按显隐不变。捏合松开一指后剩余单指可继续平移（仍放大时），整段手势
      * 结束才按最终倍数决定是否解锁横翻，避免手势中途解锁跳页。</p>
@@ -211,7 +214,7 @@ public class ImageActivity extends BaseActivity {
                     if (pinching && panTarget != null && e.getPointerCount() >= 2) {
                         float fx = (e.getX(0) + e.getX(1)) / 2f;
                         float fy = (e.getY(0) + e.getY(1)) / 2f;
-                        if (startSpan > 0f) applyPinchZoom(rv, panTarget, startZoom * span(e) / startSpan, fx, fy);
+                        if (startSpan > 0f) applyPinchZoom(rv, panTarget, startZoom * span(e) / startSpan, fx, fy, lastFocusX, lastFocusY);
                         lastFocusX = fx;
                         lastFocusY = fy;
                     } else if (singlePanning && panTarget != null && e.getPointerCount() >= 1) {
@@ -264,9 +267,23 @@ public class ImageActivity extends BaseActivity {
     private boolean mPagerDragging;
     private int mScrollAccum;
 
-    /** 某一轴可平移的最大偏移：max(0, (缩放后尺寸 − 容器尺寸) / 2)，容器即手势所在的 RecyclerView。 */
+    /**
+     * 某一轴可平移的最大偏移：max(0, (图实际显示尺寸 × 缩放 − 容器尺寸) / 2)，
+     * 容器即手势所在的 RecyclerView。图是 fitCenter，实际显示尺寸按 drawable
+     * 固有尺寸算（与电视版钳制同口径）：不满屏的方向缩放后仍比容器小则
+     * max=0 不平移、保持居中，不把图推出去留空边。无 drawable 时退回视图尺寸。
+     */
     private float maxPanOffset(View view, RecyclerView host, boolean x) {
         float size = x ? view.getWidth() : view.getHeight();
+        if (view instanceof ImageView) {
+            Drawable drawable = ((ImageView) view).getDrawable();
+            if (drawable != null && drawable.getIntrinsicWidth() > 0 && drawable.getIntrinsicHeight() > 0
+                    && view.getWidth() > 0 && view.getHeight() > 0) {
+                float fit = Math.min((float) view.getWidth() / drawable.getIntrinsicWidth(),
+                        (float) view.getHeight() / drawable.getIntrinsicHeight());
+                size = (x ? drawable.getIntrinsicWidth() : drawable.getIntrinsicHeight()) * fit;
+            }
+        }
         float scale = x ? view.getScaleX() : view.getScaleY();
         float viewport = x ? host.getWidth() : host.getHeight();
         return Math.max(0f, (size * scale - viewport) / 2f);
@@ -290,18 +307,21 @@ public class ImageActivity extends BaseActivity {
 
     /**
      * 捏合缩放写回与按钮缩放同一份状态（mZoom/mPageZooms/百分比，范围同 0.5–3.0），
-     * 并以捏合中心为锚调整 translation 使锚点下画面不跳，随后按既有钳制收边。
+     * 并以捏合中心为锚调整 translation：上一帧中心（lastFocusX/Y）下的画面点
+     * 跟随到当前中心，边捏边移、双指同向拖动（ratio=1）纯平移跟手，随后按
+     * 既有钳制收边。旧公式新旧都用当前中心，中心位移被抵消，双指移不动。
      * 不走 setZoom：那条路径按当前页取图且会在手势中途同步横翻锁，这里目标图与锚点
      * 都在手势里，写完由手势结束统一 syncPagerInput。
      */
-    private void applyPinchZoom(RecyclerView rv, ImageView target, float zoom, float focusX, float focusY) {
+    private void applyPinchZoom(RecyclerView rv, ImageView target, float zoom,
+                                float focusX, float focusY, float lastFocusX, float lastFocusY) {
         if (target == null) return;
         float clamped = Math.max(0.5f, Math.min(3.0f, zoom));
         float ratio = mZoom > 0f ? clamped / mZoom : 1f;
         float centerX = target.getLeft() + target.getWidth() / 2f;
         float centerY = target.getTop() + target.getHeight() / 2f;
-        float tx = (focusX - centerX) - ratio * ((focusX - centerX) - target.getTranslationX());
-        float ty = (focusY - centerY) - ratio * ((focusY - centerY) - target.getTranslationY());
+        float tx = (focusX - centerX) - ratio * ((lastFocusX - centerX) - target.getTranslationX());
+        float ty = (focusY - centerY) - ratio * ((lastFocusY - centerY) - target.getTranslationY());
         mZoom = clamped;
         mPageZooms.put(mCurrentPosition, mZoom);
         mBinding.zoomText.setText(Math.round(mZoom * 100.0f) + "%");
