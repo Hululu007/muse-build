@@ -77,6 +77,12 @@ public class ImageActivity extends BaseActivity {
     // true = 控件模式（方向键在上一话/目录/下一话间移动、OK 点按）。
     // 不能只看标题栏显隐——标题栏初始就是可见的，那时仍是翻图模式。
     private boolean mControlsMode = false;
+    // 横翻单张缩放（Liu 2026-12-07，照手机版）：按钮 ±0.25 与双指捏合共用同一份
+    // 状态，范围 0.5–3.0，每页独立保存；条漫模式无缩放行、不缩放。
+    private float mZoom = 1.0f;
+    private final Map<Integer, Float> mPageZooms = new HashMap<>();
+    private float mPanX = 0f;
+    private float mPanY = 0f;
 
     private class ImageListAdapter extends RecyclerView.Adapter<ImageListAdapter.Holder> {
 
@@ -261,7 +267,12 @@ public class ImageActivity extends BaseActivity {
         mBinding.getRoot().setFocusableInTouchMode(true);
         mBinding.getRoot().requestFocus();
         installTapToggle(mBinding.recyclerView);
-        installTapToggle(mBinding.imageView);
+        installSingleTouch(mBinding.imageView);
+        // 缩放按钮触摸/鼠标可点，也进遥控焦点链（Liu 2026-12-07 补充：电视机上
+        // 遥控聚焦 −/+/重置按确定缩放；缩放后不给遥控加平移，方向键行为原样）。
+        mBinding.zoomOut.setOnClickListener(view -> setZoom(mZoom - 0.25f));
+        mBinding.zoomIn.setOnClickListener(view -> setZoom(mZoom + 0.25f));
+        mBinding.zoomReset.setOnClickListener(view -> setZoom(1.0f));
         mBinding.prevEpisode.setOnClickListener(view -> {
             if (hasEpisodes() && mEpisodePosition > 0) gotoEpisode(mEpisodePosition - 1);
         });
@@ -309,6 +320,10 @@ public class ImageActivity extends BaseActivity {
         mEpisodePosition = position;
         mImages.clear();
         mStripRatios.clear();
+        mPageZooms.clear();
+        mZoom = 1.0f;
+        mPanX = 0f;
+        mPanY = 0f;
         mImages.addAll(Arrays.asList(picsUrl.substring("pics://".length()).split("&&")));
         mPosition = 0;
         mBinding.titleText.setText(mEpisodeNames.get(position));
@@ -475,7 +490,64 @@ public class ImageActivity extends BaseActivity {
     private void showImage() {
         if (mImages.isEmpty()) return;
         loadImage(mBinding.imageView, mImages.get(mPosition));
+        // 切页恢复该页保存的缩放，平移归零（与手机版每页保存同口径）。
+        Float saved = mPageZooms.get(mPosition);
+        mZoom = saved == null ? 1.0f : saved;
+        mPanX = 0f;
+        mPanY = 0f;
+        applyZoom();
         updatePageInfo();
+    }
+
+    private void setZoom(float zoom) {
+        mZoom = Math.max(0.5f, Math.min(3.0f, zoom));
+        if (mZoom <= 1.0f) {
+            mPanX = 0f;
+            mPanY = 0f;
+        }
+        applyZoom();
+    }
+
+    private void applyZoom() {
+        clampPan();
+        mPageZooms.put(mPosition, mZoom);
+        mBinding.zoomText.setText(Math.round(mZoom * 100.0f) + "%");
+        mBinding.imageView.setScaleX(mZoom);
+        mBinding.imageView.setScaleY(mZoom);
+        mBinding.imageView.setTranslationX(mPanX);
+        mBinding.imageView.setTranslationY(mPanY);
+    }
+
+    // 平移钳制按图实际显示尺寸算（照手机版口径，Liu 2026-12-07 审包指出）：
+    // imageView 是全屏 fitCenter，竖长图在横屏电视上左右不满屏，若按视图
+    // 尺寸算可平移范围，放大后横推会把图推出去留空边。先由 drawable 固有
+    // 尺寸算 fitCenter 实际显示宽高，再按「显示尺寸 × 缩放 − 视图尺寸」/2
+    // 钳制；缩放后仍比视图小的方向 max=0，不平移、保持居中。捏合锚点、
+    // 双指移动、单指平移、按钮缩放都经 applyZoom 走这一套钳制。
+    private void clampPan() {
+        if (mZoom <= 1.0f) {
+            mPanX = 0f;
+            mPanY = 0f;
+            return;
+        }
+        ImageView view = mBinding.imageView;
+        int viewW = view.getWidth() - view.getPaddingLeft() - view.getPaddingRight();
+        int viewH = view.getHeight() - view.getPaddingTop() - view.getPaddingBottom();
+        Drawable drawable = view.getDrawable();
+        if (viewW <= 0 || viewH <= 0 || drawable == null
+                || drawable.getIntrinsicWidth() <= 0 || drawable.getIntrinsicHeight() <= 0) {
+            mPanX = 0f;
+            mPanY = 0f;
+            return;
+        }
+        float fit = Math.min((float) viewW / drawable.getIntrinsicWidth(),
+                (float) viewH / drawable.getIntrinsicHeight());
+        float shownW = drawable.getIntrinsicWidth() * fit;
+        float shownH = drawable.getIntrinsicHeight() * fit;
+        float maxX = Math.max(0f, (shownW * mZoom - viewW) / 2.0f);
+        float maxY = Math.max(0f, (shownH * mZoom - viewH) / 2.0f);
+        mPanX = Math.max(-maxX, Math.min(maxX, mPanX));
+        mPanY = Math.max(-maxY, Math.min(maxY, mPanY));
     }
 
     private void nextImage() {
@@ -505,6 +577,9 @@ public class ImageActivity extends BaseActivity {
         mVertical = !mVertical;
         mBinding.imageView.setVisibility(mVertical ? View.GONE : View.VISIBLE);
         mBinding.recyclerView.setVisibility(mVertical ? View.VISIBLE : View.GONE);
+        // 缩放行只在横翻单张显示（照手机版条漫隐藏）；它在 titleBar 内，
+        // 随工具栏一起显隐，条漫时 GONE 不占高度。
+        mBinding.zoomRow.setVisibility(mVertical ? View.GONE : View.VISIBLE);
         if (mVertical) mBinding.recyclerView.scrollToPosition(mPosition);
         else showImage();
         updateModeText();
@@ -556,6 +631,143 @@ public class ImageActivity extends BaseActivity {
         });
     }
 
+    // 横翻单张触摸：轻点显隐工具栏（1.8.43 原逻辑）+ 双指捏合缩放 + 缩放后
+    // 双指同向拖动平移（Liu 2026-12-07 补充：电视版主要平移方式；单指拖动
+    // 平移保留为辅，移动过 12dp 才接管，不误触轻点）+ 未放大单指左右滑动
+    // 翻页（Liu 2026-12-07 追加：左滑下一张、右滑上一张，与方向键左右语义
+    // 一致——右键 nextImage、左键 prevImage）。捏合/拖动都取消轻点判定，不误触
+    // 工具栏；放大后拖动只平移不翻页。遥控方向键翻图不走触摸路径，
+    // 遥控缩放后不触发移动（遥控不支持平移，预期行为）。
+    private boolean mPinching = false;
+    private float mPinchStartDist = 0f;
+    private float mPinchStartZoom = 1.0f;
+    private float mPinchLastFocusX = 0f;
+    private float mPinchLastFocusY = 0f;
+    private float mTouchLastX = 0f;
+    private float mTouchLastY = 0f;
+    private boolean mTouchMoved = false;
+
+    private void installSingleTouch(View view) {
+        view.setOnTouchListener((v, event) -> {
+            float density = getResources().getDisplayMetrics().density;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    mTapDownTime = System.currentTimeMillis();
+                    mTapDownX = event.getX();
+                    mTapDownY = event.getY();
+                    mTouchLastX = event.getX();
+                    mTouchLastY = event.getY();
+                    mTouchMoved = false;
+                    mPinching = false;
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (event.getPointerCount() >= 2) {
+                        mPinching = true;
+                        mTapDownTime = 0;
+                        mPinchStartDist = pointerDistance(event);
+                        mPinchStartZoom = mZoom;
+                        mPinchLastFocusX = (event.getX(0) + event.getX(1)) / 2.0f;
+                        mPinchLastFocusY = (event.getY(0) + event.getY(1)) / 2.0f;
+                    }
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (mPinching && event.getPointerCount() >= 2) {
+                        float dist = pointerDistance(event);
+                        if (mPinchStartDist > 0f && dist > 0f) {
+                            float focusX = (event.getX(0) + event.getX(1)) / 2.0f;
+                            float focusY = (event.getY(0) + event.getY(1)) / 2.0f;
+                            // 双指同向移动 = 平移：先按捏合中心位移挪画面，
+                            // 再做下面的锚点缩放（指距不变时 ratio=1，纯平移）。
+                            if (mZoom > 1.0f) {
+                                mPanX += focusX - mPinchLastFocusX;
+                                mPanY += focusY - mPinchLastFocusY;
+                            }
+                            mPinchLastFocusX = focusX;
+                            mPinchLastFocusY = focusY;
+                            float clamped = Math.max(0.5f, Math.min(3.0f, mPinchStartZoom * dist / mPinchStartDist));
+                            float ratio = mZoom > 0f ? clamped / mZoom : 1.0f;
+                            float cx = v.getWidth() / 2.0f;
+                            float cy = v.getHeight() / 2.0f;
+                            // 以捏合中心为锚：该点下的画面不动。
+                            mPanX = focusX - cx - ratio * (focusX - cx - mPanX);
+                            mPanY = focusY - cy - ratio * (focusY - cy - mPanY);
+                            mZoom = clamped;
+                            if (mZoom <= 1.0f) {
+                                mPanX = 0f;
+                                mPanY = 0f;
+                            }
+                            applyZoom();
+                        }
+                    } else if (mZoom > 1.0f && event.getPointerCount() == 1) {
+                        float dx = event.getX() - mTouchLastX;
+                        float dy = event.getY() - mTouchLastY;
+                        if (!mTouchMoved
+                                && Math.hypot(event.getX() - mTapDownX, event.getY() - mTapDownY) > 12 * density) {
+                            mTouchMoved = true;
+                            mTapDownTime = 0;
+                        }
+                        if (mTouchMoved) {
+                            mPanX += dx;
+                            mPanY += dy;
+                            applyZoom();
+                        }
+                        mTouchLastX = event.getX();
+                        mTouchLastY = event.getY();
+                    }
+                    break;
+                case MotionEvent.ACTION_POINTER_UP:
+                    mPinching = false;
+                    mTapDownTime = 0;
+                    // 剩余一指继续平移：以它当前位置为新起点，避免跳动。
+                    int remaining = event.getActionIndex() == 0 ? 1 : 0;
+                    if (remaining < event.getPointerCount()) {
+                        mTouchLastX = event.getX(remaining);
+                        mTouchLastY = event.getY(remaining);
+                        mTapDownX = mTouchLastX;
+                        mTapDownY = mTouchLastY;
+                        mTouchMoved = mZoom > 1.0f;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                    float slop = 24 * density;
+                    if (mTapDownTime > 0 && !mTouchMoved
+                            && System.currentTimeMillis() - mTapDownTime < 400
+                            && Math.abs(event.getX() - mTapDownX) < slop
+                            && Math.abs(event.getY() - mTapDownY) < slop) {
+                        toggleControlsByTap();
+                    } else if (mTapDownTime > 0 && !mTouchMoved && mZoom <= 1.0f) {
+                        // 未放大单指左右滑动翻页：横向位移过 64dp 且横向占主导
+                        // 才翻，一次手势只翻一张（松手判定）。mTapDownTime>0
+                        // 保证本手势没进过捏合（第二指落下/抬起都会清零），
+                        // 捏合后剩余单指滑动不翻页；放大时 mTouchMoved 已接管
+                        // 平移且 mZoom>1，双重挡住误翻。左滑下一张、右滑上一张。
+                        float dx = event.getX() - mTapDownX;
+                        float dy = event.getY() - mTapDownY;
+                        if (Math.abs(dx) > 64 * density && Math.abs(dx) > Math.abs(dy)) {
+                            if (dx < 0) nextImage();
+                            else prevImage();
+                        }
+                    }
+                    mTapDownTime = 0;
+                    mPinching = false;
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    mTapDownTime = 0;
+                    mPinching = false;
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        });
+    }
+
+    private static float pointerDistance(MotionEvent event) {
+        float dx = event.getX(0) - event.getX(1);
+        float dy = event.getY(0) - event.getY(1);
+        return (float) Math.hypot(dx, dy);
+    }
+
     private void toggleControlsByTap() {
         if (mBinding.titleBar.getVisibility() == View.VISIBLE) hideControls();
         else showControls();
@@ -583,7 +795,9 @@ public class ImageActivity extends BaseActivity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         // 遥控器两态（以 mControlsMode 为准，不以标题栏显隐为准——标题栏初始就是可见的）：
-        // 控件模式下方向键走默认焦点导航（在上一话/目录/下一话间移动），OK 点按聚焦的按钮；
+        // 控件模式下方向键走默认焦点导航（上一话/目录/下一话与横翻缩放行 −/+/重置间
+        // 自然移动，不写死 nextFocus），OK 点按聚焦的按钮；遥控缩放后方向键仍只是
+        // 焦点导航，不触发画面平移（遥控不支持移动，Liu 2026-12-07 确认预期）。
         // 翻图模式下方向键翻图/滚动，OK 进入控件模式（有话列表时）或沿用旧的显隐标题栏（无话列表时）。
         if (mControlsMode) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
@@ -592,7 +806,8 @@ public class ImageActivity extends BaseActivity {
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                 View focused = getCurrentFocus();
-                if (focused == mBinding.prevEpisode || focused == mBinding.tocEpisode || focused == mBinding.nextEpisode) {
+                if (focused == mBinding.prevEpisode || focused == mBinding.tocEpisode || focused == mBinding.nextEpisode
+                        || focused == mBinding.zoomOut || focused == mBinding.zoomIn || focused == mBinding.zoomReset) {
                     return super.onKeyDown(keyCode, event);
                 }
                 hideControls();
