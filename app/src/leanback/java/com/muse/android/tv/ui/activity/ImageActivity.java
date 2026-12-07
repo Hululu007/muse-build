@@ -273,6 +273,9 @@ public class ImageActivity extends BaseActivity {
         mBinding.zoomOut.setOnClickListener(view -> setZoom(mZoom - 0.25f));
         mBinding.zoomIn.setOnClickListener(view -> setZoom(mZoom + 0.25f));
         mBinding.zoomReset.setOnClickListener(view -> setZoom(1.0f));
+        // 条漫/横翻切换按钮（Liu 2026-12-07）：触摸/鼠标可点，遥控可聚焦；
+        // 菜单键切换保留，两条路走同一个 toggleMode。
+        mBinding.modeToggle.setOnClickListener(view -> toggleMode());
         mBinding.prevEpisode.setOnClickListener(view -> {
             if (hasEpisodes() && mEpisodePosition > 0) gotoEpisode(mEpisodePosition - 1);
         });
@@ -571,6 +574,8 @@ public class ImageActivity extends BaseActivity {
 
     private void updateModeText() {
         mBinding.modeText.setText(mVertical ? "纵向无缝（菜单键切换）" : "横向单张（菜单键切换）");
+        // 切换按钮文案照手机版：显示当前模式（条漫/横翻）
+        mBinding.modeToggle.setText(mVertical ? "条漫" : "横翻");
     }
 
     private void toggleMode() {
@@ -795,7 +800,7 @@ public class ImageActivity extends BaseActivity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         // 遥控器两态（以 mControlsMode 为准，不以标题栏显隐为准——标题栏初始就是可见的）：
-        // 控件模式下方向键走默认焦点导航（上一话/目录/下一话与横翻缩放行 −/+/重置间
+        // 控件模式下方向键走默认焦点导航（上一话/目录/下一话/条漫横翻切换与横翻缩放行 −/+/重置间
         // 自然移动，不写死 nextFocus），OK 点按聚焦的按钮；遥控缩放后方向键仍只是
         // 焦点导航，不触发画面平移（遥控不支持移动，Liu 2026-12-07 确认预期）。
         // 翻图模式下方向键翻图/滚动，OK 进入控件模式（有话列表时）或沿用旧的显隐标题栏（无话列表时）。
@@ -807,6 +812,7 @@ public class ImageActivity extends BaseActivity {
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                 View focused = getCurrentFocus();
                 if (focused == mBinding.prevEpisode || focused == mBinding.tocEpisode || focused == mBinding.nextEpisode
+                        || focused == mBinding.modeToggle
                         || focused == mBinding.zoomOut || focused == mBinding.zoomIn || focused == mBinding.zoomReset) {
                     return super.onKeyDown(keyCode, event);
                 }
