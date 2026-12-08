@@ -31,6 +31,8 @@ import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
 
 import java.io.File;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 
 public class ExoMediaSourceFactory implements MediaSource.Factory {
@@ -43,15 +45,16 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     private final DefaultMediaSourceFactory defaultMediaSourceFactory;
     private final LibassPlaybackSession libassPlaybackSession;
 
-    private HttpDataSource.Factory httpDataSourceFactory;
-    private DataSource.Factory dataSourceFactory;
-    /** 2026-11-30 v72：NB 分片来源规则——去掉 Referer 的同款上游；nbManifestHost 非空才启用（只限 NB getM3u8）。 */
-    private HttpDataSource.Factory noRefererHttpDataSourceFactory;
-    private volatile String nbManifestHost;
+    // 审计 P1-8：不再持有共享可变的 httpDataSourceFactory / nbManifestHost。旧实现在
+    // createMediaSource 里改共享 Factory 的默认头、DataSource 创建时才读 nbManifestHost，
+    // 同一实例连续建源（切集/retryDecode/预加载交接）时旧集残留分片请求 open() 会带上新集的头。
+    // 现在每次 createMediaSource 建独立的 OkHttpDataSource.Factory 并冻结本集头与 NB 主机，
+    // 与 ExoDiskPreload 经 createUpstreamDataSourceFactory(headers) 的做法一致。
 
     private ExoMediaSourceFactory(LibassPlaybackSession libassPlaybackSession) {
         this.libassPlaybackSession = libassPlaybackSession;
-        this.defaultMediaSourceFactory = new DefaultMediaSourceFactory(getDataSourceFactory(), createDefaultExtractorsFactory());
+        // 仅供 getSupportedTypes() 查询类型，不带任何一集的请求头；真正建源走 createMediaSource 内的独立 Factory。
+        this.defaultMediaSourceFactory = new DefaultMediaSourceFactory(createUpstreamDataSourceFactory(Collections.emptyMap()), createDefaultExtractorsFactory());
     }
 
     static MediaSourceFactorySupplier supplier(LibassPlaybackSession libassPlaybackSession) {
@@ -120,46 +123,36 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     @NonNull
     @Override
     public MediaSource createMediaSource(@NonNull MediaItem mediaItem) {
-        Map<String, String> headers = ExoUtil.extractHeaders(mediaItem);
-        getHttpDataSourceFactory().setDefaultRequestProperties(headers);
+        // 本集头冻结一份副本：之后调用方再改原 Map、或本实例再建下一集，都不影响已建源的分片请求。
+        Map<String, String> headers = new HashMap<>(ExoUtil.extractHeaders(mediaItem));
         String nbHost = mediaItem.localConfiguration == null ? null : NbReferer.manifestHost(mediaItem.localConfiguration.uri.toString());
+        HttpDataSource.Factory httpFactory = new OkHttpDataSource.Factory(OkHttp.player());
+        httpFactory.setDefaultRequestProperties(headers);
+        DataSource.Factory upstream = httpFactory;
         if (nbHost != null) {
-            getNoRefererHttpDataSourceFactory().setDefaultRequestProperties(NbReferer.withoutReferer(headers));
+            // 2026-11-30 v72：NB 分片来源规则——同主机带 Referer、跨主机去 Referer（只限 NB getM3u8）。
+            HttpDataSource.Factory noRefererFactory = new OkHttpDataSource.Factory(OkHttp.player());
+            noRefererFactory.setDefaultRequestProperties(NbReferer.withoutReferer(headers));
+            upstream = new NbRefererDataSource.Factory(httpFactory, noRefererFactory, nbHost);
             SpiderDebug.log(LogCategory.PLAY, "NbReferer", "NB 分片来源规则启用（Exo）：清单主机 %s 保留 Referer，跨主机分片去掉 Referer", nbHost);
         }
-        nbManifestHost = nbHost;
-        if (!libassPlaybackSession.isAvailable()) return defaultMediaSourceFactory.createMediaSource(mediaItem);
+        DataSource.Factory dataSourceFactory = createCachedDataSourceFactory(upstream);
+        if (!libassPlaybackSession.isAvailable()) return new DefaultMediaSourceFactory(dataSourceFactory, createDefaultExtractorsFactory()).createMediaSource(mediaItem);
         LibassPlaybackSession.MediaComponents components = libassPlaybackSession.createMediaComponents(mediaItem, createDefaultExtractorsFactory());
-        return new DefaultMediaSourceFactory(getDataSourceFactory(), components.extractorsFactory).setSubtitleParserFactory(components.subtitleParserFactory).createMediaSource(mediaItem);
+        return new DefaultMediaSourceFactory(dataSourceFactory, components.extractorsFactory).setSubtitleParserFactory(components.subtitleParserFactory).createMediaSource(mediaItem);
+    }
+
+    /** 每集独立的缓存数据源工厂：上游已冻结本集头/NB 主机，缓存仍是全局共享的 SimpleCache。 */
+    private DataSource.Factory createCachedDataSourceFactory(DataSource.Factory upstream) {
+        return () -> getCacheDataSource(new DefaultDataSource.Factory(App.get(), upstream)).createDataSource();
     }
 
     private static ExtractorsFactory createDefaultExtractorsFactory() {
         return new DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 10);
     }
 
-    private DataSource.Factory getDataSourceFactory() {
-        if (dataSourceFactory == null) dataSourceFactory = () -> getCacheDataSource(new DefaultDataSource.Factory(App.get(), upstreamHttpFactory())).createDataSource();
-        return dataSourceFactory;
-    }
-
-    /** 2026-11-30 v72：非 NB 原样返回原上游；NB 时按请求地址分流（同主机带 Referer、跨主机去 Referer）。 */
-    private DataSource.Factory upstreamHttpFactory() {
-        String nbHost = nbManifestHost;
-        if (nbHost == null) return getHttpDataSourceFactory();
-        return new NbRefererDataSource.Factory(getHttpDataSourceFactory(), getNoRefererHttpDataSourceFactory(), nbHost);
-    }
-
-    private HttpDataSource.Factory getNoRefererHttpDataSourceFactory() {
-        if (noRefererHttpDataSourceFactory == null) noRefererHttpDataSourceFactory = new OkHttpDataSource.Factory(OkHttp.player());
-        return noRefererHttpDataSourceFactory;
-    }
-
     private CacheDataSource.Factory getCacheDataSource(DataSource.Factory upstreamFactory) {
         return new CacheDataSource.Factory().setCache(getCache()).setUpstreamDataSourceFactory(upstreamFactory).setCacheWriteDataSinkFactory(null).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
     }
 
-    private HttpDataSource.Factory getHttpDataSourceFactory() {
-        if (httpDataSourceFactory == null) httpDataSourceFactory = new OkHttpDataSource.Factory(OkHttp.player());
-        return httpDataSourceFactory;
-    }
 }
