@@ -60,6 +60,10 @@ public class VodPlaybackController {
     private Episode pushRecoveryEpisode;
     // 2026-11-30 fix9：已交给播放器的 NB getM3u8 地址（限时约 3 秒，交出过即视为过期）。
     private final java.util.Set<String> nbHandedUrls = new java.util.HashSet<>();
+    // push v15（审计 P1-5 照手机版移植）：探活重解析守卫——同一集只重解析一次（重解析回来的
+    // 仍是死链时不再空转，直接放原地址、由 v5 报错恢复接手）。换集 / 探活通过 / 报错恢复清零时一并清。
+    private boolean probeReparseTried;
+    private Episode probeReparseEpisode;
     private long pushErrorResumePosition = C.TIME_UNSET;
     private long pushRecoveryBasePosition = C.TIME_UNSET;
 
@@ -255,7 +259,9 @@ public class VodPlaybackController {
         if (!state.hasFlags()) return;
         cancelAutoPlay();
         // push v5：换到别的集即清报错恢复守卫（恢复中的旧集重取结果不再续播该集，见 VideoActivity 恢复回调的 isSelected 守卫）。
-        if (pushRecoveryEpisode != null && item != pushRecoveryEpisode) clearPushErrorRecovery();
+        // push v15：探活重解析守卫同理，换集即清。
+        if ((pushRecoveryEpisode != null && item != pushRecoveryEpisode)
+                || (probeReparseEpisode != null && item != probeReparseEpisode)) clearPushErrorRecovery();
         saveCurrentHistory();
         Flag selected = state.getFlag();
         for (Flag flag : state.getFlags()) flag.toggle(flag == selected, item);
@@ -389,6 +395,8 @@ public class VodPlaybackController {
     private void clearPushErrorRecovery() {
         pushErrorRecoveryTried = false;
         pushRecoveryEpisode = null;
+        probeReparseTried = false;
+        probeReparseEpisode = null;
         pushErrorResumePosition = C.TIME_UNSET;
         pushRecoveryBasePosition = C.TIME_UNSET;
     }
@@ -632,8 +640,22 @@ public class VodPlaybackController {
             boolean alive = probeStream(url, pageUrl);
             App.post(() -> {
                 if (host.isHostFinishing() || !episode.isSelected()) return;
-                if (alive) requestPlayerContent(flag, episode);
-                else if (!host.resolveWebEpisode(flag, episode)) requestPlayerContent(flag, episode);
+                if (alive) {
+                    // push v15：探活通过即清掉本集的重解析标记（下次过期可再重解析一次）。
+                    probeReparseTried = false;
+                    probeReparseEpisode = null;
+                    requestPlayerContent(flag, episode);
+                    return;
+                }
+                // push v15：同一集只重解析一次——重解析回来的仍是死链时直接放原地址，
+                // 让播放器报错走 v5 恢复（一次、HTTP 错才重取），不许探活→重解析空转死循环。
+                if (probeReparseTried && probeReparseEpisode == episode) {
+                    requestPlayerContent(flag, episode);
+                    return;
+                }
+                probeReparseTried = true;
+                probeReparseEpisode = episode;
+                if (!host.resolveWebEpisode(flag, episode)) requestPlayerContent(flag, episode);
             });
         }).start();
     }
