@@ -1619,8 +1619,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         "e')v.style.display='';var p=v.parentElement;while(p&&p!==document.body){if(p.style&&p.style.display==='none')p",
         ".style.display='';p=p.parentElement;}}setTimeout(function(){run();},300);}});}if(window.addEventListener){wind",
         "ow.addEventListener('pageshow',function(){run();});}if(document.addEventListener){document.addEventListener('v",
-        "isibilitychange',function(){if(!document.hidden)run();});}var pending=null;var ob=new MutationObserver(functio",
-        "n(){if(pending)return;pending=setTimeout(function(){pending=null;run();},100);});if(document.documentElement)o",
+        // 审计 P2-1：CLEAN_JS 的 MutationObserver（style 属性）防抖 100ms→500ms，页面有 video 正在播放时
+        // 延到 2000ms（进度条样式持续变化不再高频触发全量扫）；仍跑同一个 run()，pass 集合不变，
+        // 定时器（手机 2 秒/电视 5 秒）与贴片/SSP/陷阱等专用 observer 不受影响。
+        "isibilitychange',function(){if(!document.hidden)run();});}function __museObDelay(){try{var vs=document.getElementsByTagName('video');for(var i=0;i<vs.length;i++){if(!vs[i].paused&&!vs[i].ended&&vs[i].readyState>0)return 2000;}}catch(e){}return 500;}var pending=null;var ob=new MutationObserver(functio",
+        "n(){if(pending)return;pending=setTimeout(function(){pending=null;run();},__museObDelay());});if(document.documentElement)o",
         "b.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style']});se",
         "tTimeout(function(){try{ob.disconnect();}catch(e){}},300000);var preOb=new MutationObserver(function(muts){for",
         "(var i=0;i<muts.length;i++){var ns=muts[i].addedNodes;for(var j=0;j<ns.length;j++){var n=ns[j];if(!n||n.nodeTy",
@@ -1969,6 +1972,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private volatile String mPushManifestPage = "";
     private volatile Map<String, String> mPushManifestHeaders;
     private volatile String mPushProbeLines = "";
+    // 审计 P2-5：探针见到线路 tab 但选集未渲染（tabsFound>0 且无可用表）——补跑延长档的续跑信号（电视 tabsPending 的手机等价信号；
+    // 手机 PROBE_JS 不产 tabsPending，用独立标志位承载，不往 mPushProbeLines 塞空表以免覆盖旧表/误亮按钮）。
+    private volatile boolean mPushTabsPending = false;
     private volatile String mPushProbePageUrl = "";
     // 1.10.40 旧表小修（同 TV 1.8.38）：探针写入非空线路表时 web.getUrl() 的地址（页内 pushState 切集不触发 onPageStarted，mPushPageUrl 不变）；
     // 点推重探拿到空表且当前地址已与它不同 → 旧表作废，按无线路处理。切页时清。
@@ -1990,10 +1996,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     // 时，不新建隐藏 WebView，用留在后台栈里的本实例点按钮、站方自己解流、嗅探抓回播放器。
     // 点按会切掉浏览器自己的当前播放（Liu 已知情并点头）；后台 WebView 媒体加载可能被节流，
     // 本次只做原型：解流期间先恢复计时器（web.onResume），解完/超时/失败再按活动状态恢复暂停。
-    private static WeakReference<WebPlayActivity> sBrowserInstance;
-    private BrowserResolveCallback mBrowserResolveCallback;
-    private String mBrowserResolveKnownStream = "";
-    private long mBrowserResolveAt;
+    // 审计 P2-8：静态入口可能在非主线程读实例；待解单三字段主线程写、maybeDeliverBrowserResolve 在拦截器/桥线程读，volatile 保可见性。
+    private static volatile WeakReference<WebPlayActivity> sBrowserInstance;
+    private volatile BrowserResolveCallback mBrowserResolveCallback;
+    private volatile String mBrowserResolveKnownStream = "";
+    private volatile long mBrowserResolveAt;
     private final Handler mBrowserResolveHandler = new Handler(Looper.getMainLooper());
     private Runnable mBrowserResolveTimeout;
     private Runnable mBrowserResolveMute;
@@ -2014,8 +2021,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private Runnable mPushProbePreloadPoll;
     private int mPushProbePreloadTries;
     private String mPushProbePreloadPageUrl = "";
-    private ActivityWebPlayBinding mBinding;
-    private WebResourceResponse mEmpty;
+    // 审计 P2-8：mBinding/mEmpty 主线程写、拦截器与静态入口（可能非主线程）读，volatile 保可见性。
+    private volatile ActivityWebPlayBinding mBinding;
+    private volatile WebResourceResponse mEmpty;
     // 审计 P1-4：shouldInterceptRequest 在 Chromium 多个网络线程并发回调，普通 HashSet 并发 add
     // （尤其扩容时）会损坏内部结构；改并发集。只用作「已记过日志」去重，语义不变。
     private final java.util.Set<String> mBlockedHosts = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -2065,12 +2073,17 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     /** push v23 P2'：主框最近一次开始导航的地址——拦下劫持后还原用户本意前，判断主框是否已在去那个链接的路上。 */
     private volatile String mClickLastStarted = "";
     // v93 跳转链路(v73 起放 Activity 层:onCreateWindow 放行中转跳转后也要记,供 302 跟进认)。
-    private String mJumpAnchorHost = null;
+    // 审计 P2-8：跳转链字段主线程写、isAdForPage 在拦截器网络线程读，volatile 保可见性。
+    private volatile String mJumpAnchorHost = null;
     private String mJumpRelayHost = null;
-    private long mJumpChainUntil = 0;
+    private volatile long mJumpChainUntil = 0;
     private boolean mBlankRecovered = false;
     private Runnable mBlankRecheck; // v56: delayed blank re-check, cancelled on new navigation
-    private int mValidatorLogs = 0;
+    // 审计 P2-8：mValidatorLogs 在 shouldInterceptRequest 的网络线程自增，volatile 保可见性（计数上限为近似值）。
+    private volatile int mValidatorLogs = 0;
+    // 审计 P2-4：探针/CLEAN_JS 异常限频日志的时间戳（主线程回调里读写）。
+    private long mProbeErrLogAt;
+    private long mCleanErrLogAt;
     private int mPosition;
     private boolean mBarsVisible = true;
 
@@ -2337,21 +2350,17 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     mValidatorLogs++;
                     DebugLogStore.add("WebPlay", "validator hit url=" + reqUrl);
                 }
-                // 奇优根除（v115）：gdw.js / xs2.js 是奇优的纯广告加载器（gdw.js 写 #noiddiv + WebSocket 远程代码注底部横幅；
-                // xs2.js 往列表插「小说」推荐卡），只在奇优站内按文件名子串拦，别的站不碰（文件名可能撞）。不带 query 串，站方改版也不怕。
-                // v116 补漏：兄弟插卡器 xs.js（与 xs2.js 同模板）此前未拦——"xs2.js" 子串不含 "xs.js"；
-                // "xs.js" + "xs2.js" 并列覆盖 js_xs.js / js_xs2.js / xs.js / xs2.js 四种写法（见下表）。
-                if (isQiyouSite()) {
-                    String u = reqUrl.toLowerCase(Locale.US);
-                    if (u.contains("gdw.js") || u.contains("xs.js") || u.contains("xs2.js")) {
-                        if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked qiyou ad-loader url=" + request.getUrl(), false);
-                        return mEmpty;
-                    }
+                // 奇优广告脚本（gdw.js 加载器 / xs.js、xs2.js 插卡器）：不 gate 站点，按结构化 path 拦
+                // （/static/ 段 + basename，见 isQiyouAdScript）。wdbay.com 三项站点识别皆无、旧 gate 整条
+                // 漏过（2026-12-08 横幅实证），与下方 /static/jquery.js 同口径去 gate；query 不参与判定。
+                if (isQiyouAdScript(request.getUrl())) {
+                    if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked qiyou ad-loader url=" + request.getUrl(), false);
+                    return mEmpty;
                 }
                 // v53 奇优：/static/jquery.js 是底部横幅的 WebSocket 通道（解析阶段同步开 WS，早于 CLEAN_JS 注入；
                 // WS 握手不走 shouldInterceptRequest，只能拦加载器本身）。完整路径匹配：只拦 path 恰好是
                 // /static/jquery.js 的请求；页面真 jQuery 走 CDN（path 不是这条），不误伤。
-                // 不 gate isQiyouSite()：新奇优域名（如 wdbay.com）key/title 里没有 qiyou/奇优，isQiyouSite() 认不出，
+                // 不 gate 站点识别：新奇优域名（如 wdbay.com）key/title 里没有 qiyou/奇优，站点识别认不出，
                 // 门一关加载器就漏过去、WS 就开了；WS 域名轮换拦不住，按 path 拦才管用。
                 if ("/static/jquery.js".equals(request.getUrl().getPath())) {
                     if (mBlockedHosts.add(host)) DebugLogStore.add(LogCategory.AD, "WebPlay", "blocked qiyou static jquery url=" + request.getUrl(), false);
@@ -2590,6 +2599,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // push v1：导航开始，清多线探针状态（海报 mPushPagePic 不清，活过详情→播放页一跳）；记当前页地址。
                 mPushPageUrl = url;
                 mPushProbeLines = "";
+                mPushTabsPending = false;
                 mPushLinesWebUrl = "";
                 mPushPageContent = "";
                 mPushPageYear = "";
@@ -2884,19 +2894,27 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         };
     }
 
-    /** 奇优站内限定：当前站是奇优才拦 gdw.js/xs2.js。站 key 含 qiyou、站名含「奇优」、入口地址 host 含 qiyou，三者任一即认。 */
-    private boolean isQiyouSite() {
-        String k = mKey == null ? "" : mKey.toLowerCase(Locale.US);
-        if (k.contains("qiyou")) return true;
-        if (mTitle != null && mTitle.contains("奇优")) return true;
-        try {
-            if (!TextUtils.isEmpty(mAnchorUrl)) {
-                String h = Uri.parse(mAnchorUrl).getHost();
-                if (h != null && h.toLowerCase(Locale.US).contains("qiyou")) return true;
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
+    /**
+     * 奇优广告脚本（结构化 path 判定，不 gate 站点）：gdw.js 是广告加载器（写 #noiddiv +
+     * WebSocket 远程代码注横幅），xs.js / xs2.js 是插卡器（往列表插「小说」推荐卡）。
+     * wdbay 教训（2026-12-08）：wdbay.com 详情/播放页导航下横幅由 /static/gdw.js?20230203
+     * 注入（槽位在 header 后、面包屑前，静态 HTML 无广告本体）；旧代码把拦截 gate 在
+     * isQiyouSite()（key 含 qiyou / title 含奇优 / host 含 qiyou），wdbay 三者皆无，整条漏过，
+     * 手机 CLEAN_JS 的 hideNoidDiv 兜底又因已知嵌套断裂不跑，双保险失效。同文件
+     * /static/jquery.js 早已因同一原因去 gate 按 path 拦，gdw/xs 当时没跟上——不要再加回站点 gate。
+     * 误伤控制靠结构而非站点名单：path 小写后须含 /static/ 段，且 basename 恰为
+     * gdw.js / xs.js / xs2.js / js_xs.js / js_xs2.js 之一；query 不参与判定
+     * （/static/gdw.js?20230203 照拦），别站 /js/xs.js、/static/jquery.min.js 不拦。
+     */
+    private static boolean isQiyouAdScript(Uri u) {
+        if (u == null) return false;
+        String path = u.getPath();
+        if (path == null) return false;
+        String p = path.toLowerCase(Locale.US);
+        if (!p.contains("/static/")) return false;
+        String base = p.substring(p.lastIndexOf('/') + 1);
+        return base.equals("gdw.js") || base.equals("xs.js") || base.equals("xs2.js")
+                || base.equals("js_xs.js") || base.equals("js_xs2.js");
     }
 
     /** push v39：P站系（MGP 播放器）贴片广告请求——同站 /_xa/ads 带 preroll_type= 的贴片配置，或 evtubescms.phncdn.com/pre_videos/ 广告片。 */
@@ -3048,13 +3066,33 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         return last2;
     }
 
+    /** 审计 P2-4：探针/CLEAN_JS 异常限频诊断（同类 60 秒至多一条）——系统性失效（如某站 PROBE_JS 持续报错、
+     * CLEAN_JS 首扫回值为空）能在日志里定位，又不刷屏。只记异常类名与短消息，不记回值原文。 */
+    private void logScriptErrorThrottled(LogCategory category, String where, Throwable e) {
+        long now = System.currentTimeMillis();
+        if (category == LogCategory.AD) {
+            if (now - mCleanErrLogAt < 60000) return;
+            mCleanErrLogAt = now;
+        } else {
+            if (now - mProbeErrLogAt < 60000) return;
+            mProbeErrLogAt = now;
+        }
+        String msg = e == null ? "null result" : e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
+        if (msg.length() > 160) msg = msg.substring(0, 160);
+        DebugLogStore.add(category, "WebPlay", where + " 异常 " + msg + " 页=" + mPushPageUrl, true);
+    }
+
     /** v73:新窗口请求(target="_blank" / window.open)放行判断,与 shouldOverrideUrlLoading 同一套规则。
      * 只放行合法跳转:发布页人工点按到非广告域名、同站、中转站;其余一律拦(自动跨域跳转、/pop、广告域名)。
      * 注意:自动跨域跳转(无手势、非中转、无线链)在这里也是拦——不要把它改成放行。 */
     /** v76：跑 CLEAN_JS 前先把跳转状态（真实站落地与否）告诉页面，供假链接/广告墙规则用。 */
     private void evalCleanJs(WebView view) {
         String flag = "window.__museJumpDone=" + (TextUtils.isEmpty(mJumpHost) ? "true" : "false") + ";";
-        view.evaluateJavascript(flag + CLICK_MARK_JS + CLEAN_JS, value -> showWebAfterClean(view));
+        // 审计 P2-4：首扫回值为空记限频诊断（脚本异常或页面已切走）；正常回值是 "null" 字符串，不记。
+        view.evaluateJavascript(flag + CLICK_MARK_JS + CLEAN_JS, value -> {
+            if (value == null) logScriptErrorThrottled(LogCategory.AD, "CLEAN_JS 首扫回值为空", null);
+            showWebAfterClean(view);
+        });
     }
 
     /** 黑屏修复 F：首扫前藏页面——保持 VISIBLE，只调近透明并吞输入（替代原 INVISIBLE）。 */
@@ -3784,6 +3822,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 return;
             }
             if (value == null) {
+                // 审计 P2-4：探针回值为空记限频诊断（脚本异常或页面已切走）。
+                logScriptErrorThrottled(LogCategory.PLAY, "push 探针回值为空", null);
                 if (mPushPlayPending) {
                     mPushPlayPending = false;
                     continuePushPlay();
@@ -3802,7 +3842,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     mPushLinesWebUrl = "";
                 }
                 updatePushButton();
-            } catch (Throwable ignored) {
+            } catch (Throwable e) {
+                // 审计 P2-4：探针回值解析失败记限频诊断（按钮不亮时有据可查），续跑逻辑照旧。
+                logScriptErrorThrottled(LogCategory.PLAY, "push 探针收表", e);
             }
             if (mPushPlayPending) {
                 mPushPlayPending = false;
@@ -3818,6 +3860,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             JSONArray lines = obj.optJSONArray("lines");
             JSONArray subEps = obj.optJSONArray("subEps");
             boolean hasSub = subEps != null && subEps.length() > 0;
+            // 审计 P2-5：tab 已现形、选集未渲染时置待定标志，补跑据此续跑 5 秒档（见 schedulePushProbeRetry）。
+            mPushTabsPending = (lines == null || lines.length() == 0) && !hasSub && obj.optInt("tabsFound", 0) > 0;
             if (lines != null && lines.length() > 0) {
                 boolean renamed = dedupePushLineNames(lines);
                 mPushProbeLines = renamed ? obj.toString() : json;
@@ -3832,7 +3876,10 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 子页探针 子帖=" + subEps.length(), false);
                 return true;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            mPushTabsPending = false;
+            // 审计 P2-4：线路表存储异常记限频诊断。
+            logScriptErrorThrottled(LogCategory.PLAY, "push 探针线路表存储", e);
         }
         return false;
     }
@@ -3840,6 +3887,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     // push v3：探针补跑——选集表可能是 JS 后渲染的，页完那一刻还没进 DOM，探针跑空表按钮就不亮。
     // 页完后 0.5/1.5/3 秒各补跑一次，只在还没探到可用线路时跑，探到就停，最多 3 次；页切走或 Activity 销毁时不跑。
     // push v17 F3：补跑停条件只看表（probeLinesUsable/hasSubEps）——嗅流只决定按钮亮不亮，不决定表补不补跑。
+    // 审计 P2-5（照电视口径）：快补跑后仍无表、且是 MacCMS 播放页或 tab 待定时，每 5 秒再补跑，
+    // 最多到第 14 次（约 60 秒）——hsck 类播放器 iframe 约页完 6 秒才挂载，无嗅流触发时按钮也能亮；
+    // 探到表/切页（onPageStarted 撤+页址守卫）/销毁（onDestroy 撤）即停，有界不无界跑。
     private void schedulePushProbeRetry() {
         cancelPushProbeRetry();
         if (probeLinesUsable() || hasSubEps()) return;
@@ -3854,6 +3904,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             mPushProbeRetryCount++;
             if (mPushProbeRetryCount < 3) {
                 mBinding.web.postDelayed(mPushProbeRetry, mPushProbeRetryCount == 1 ? 1000 : 1500);
+            } else if (mPushProbeRetryCount < 14 && (isMacCmsPlayPage(mPushProbeRetryPageUrl) || mPushTabsPending)) {
+                mBinding.web.postDelayed(mPushProbeRetry, 5000);
             }
         };
         mBinding.web.postDelayed(mPushProbeRetry, 500);
@@ -4184,7 +4236,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         try {
             String json = new JSONTokener(value).nextValue().toString();
             return new JSONObject(json);
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            // 审计 P2-4：探针回值解析失败记限频诊断，不再静默吞掉。
+            logScriptErrorThrottled(LogCategory.PLAY, "push 探针回值解析", e);
             return null;
         }
     }
@@ -4926,6 +4980,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         cancelPushProbeRetry();
         cancelPushProbePreloadPoll();
         if (mBinding != null) {
+            // 审计 P2-3：撤掉未跑的强制显示任务，免得它滞留持有 WebView/Activity 引用。
+            if (mForceShowWeb != null) mBinding.web.removeCallbacks(mForceShowWeb);
+            mForceShowWeb = null;
             if (mBlankRecheck != null) mBinding.web.removeCallbacks(mBlankRecheck);
             mBinding.web.loadUrl("about:blank");
             mBinding.web.destroy();

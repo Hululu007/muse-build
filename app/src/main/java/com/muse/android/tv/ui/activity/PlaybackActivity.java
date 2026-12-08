@@ -73,8 +73,15 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return mService;
     }
 
+    /**
+     * 审计 P2-17：Service 未绑定/已断开（mService==null）时返回 null，不再在 player() 内 NPE。
+     * 调用方分两类：已按 service()!=null 守卫的（isOwner/hasPlaybackSource/attachPlayerView 等）
+     * 拿到的一定非 null；未守卫的子类调用点此前同样会崩（崩在 player() 内），现在崩点移到调用行，
+     * 不引入新崩溃。本类内部未守卫点（seekTo/startPlayerInternal/syncPlayerView）已补判空。
+     */
+    @Nullable
     protected PlayerManager player() {
-        return mService.player();
+        return mService == null ? null : mService.player();
     }
 
     protected boolean isRedirect() {
@@ -234,6 +241,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     protected boolean seekTo(long deltaMs) {
         PlayerManager player = player();
+        if (player == null || mController == null) return false;
         long targetMs = Math.max(0, player.getPosition() + deltaMs);
         long durationMs = player.getDuration();
         boolean seekToEnd = durationMs > 0 && targetMs >= durationMs;
@@ -263,8 +271,10 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private void startPlayerInternal(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata) {
         attachPlayerView();
         updateNavigationKey(key);
-        if (result.needParse() || useParse) player().parse(key, result, useParse, metadata, startPositionMs);
-        else player().start(PlaySpec.from(result, key, metadata), timeout, startPositionMs);
+        PlayerManager player = player();
+        if (player == null) return;
+        if (result.needParse() || useParse) player.parse(key, result, useParse, metadata, startPositionMs);
+        else player.start(PlaySpec.from(result, key, metadata), timeout, startPositionMs);
     }
 
     private void bindPlaybackService() {
@@ -410,7 +420,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private void syncPlayerView(Player player) {
-        player().bindPlayerView(getPlayerView());
+        PlayerManager manager = player();
+        if (manager != null) manager.bindPlayerView(getPlayerView());
         danmakuController.bind(getPlayerView());
         getPlayerView().setPlayer(player);
         syncDanmakuSource();
