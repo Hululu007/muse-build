@@ -1,0 +1,684 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.53"
++        versionName "1.8.54"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+@@ -2110,7 +2110,9 @@
+     private WebResourceResponse mEmpty;
+     // 1080 视口：本页是否已注过视口宽度（onPageStarted 重置，onPageCommitVisible 只注一次）。
+     private boolean mViewportInjected;
+-    private HashSet<String> mBlockedHosts = new HashSet<>();
++    // 审计 P1-4：shouldInterceptRequest 在 Chromium 多个网络线程并发回调，普通 HashSet 并发 add
++    // （尤其扩容时）会损坏内部结构；改并发集。只用作「已记过日志」去重，语义不变。
++    private final java.util.Set<String> mBlockedHosts = java.util.concurrent.ConcurrentHashMap.newKeySet();
+     private HashSet<String> mResErrUrls = new HashSet<>();
+     private HashSet<String> mConsoleErrSeen = new HashSet<>();
+     private Runnable mForceShowWeb;
+@@ -2976,6 +2978,9 @@
+                                 restoreClickTarget(view, restoreHref);
+                             } else {
+                                 view.postDelayed(() -> {
++                                    // 审计 P1-3：匿名任务 onDestroy 撤不掉，about:blank 导航未必已提交，
++                                    // 不能靠 getUrl 比对兜底；与另两处同口径先查销毁状态。
++                                    if (isFinishing() || isDestroyed()) return;
+                                     if (!clickNoHash(clickPage).equals(clickNoHash(view.getUrl()))) return;
+                                     view.evaluateJavascript("window.__museReplayPress?window.__museReplayPress():'nofn'",
+                                             v -> DebugLogStore.add(LogCategory.AD, "WebPlay", "push v29 拦后补点 结果=" + v, false));
+@@ -3458,7 +3463,9 @@
+     /** push v49/v33：页面加载完核实入口页是不是跳转页（取代 v77 只认苹果 CMS 路径的判定）：真实站 → 清 mJumpHost（v61/v74 不再放行）；
+      * 跳转页 → 记 mJumpPageHost，3 秒后再核一次（SPA 页面渲染后链接才出来）。 */
+     private void checkJumpPage(WebView view, String url, boolean recheck) {
+-        if (view == null || TextUtils.isEmpty(url) || TextUtils.isEmpty(mJumpHost)) return;
++        // 审计 P1-3：3 秒复核是匿名 postDelayed，onDestroy 撤不掉；销毁后进来会碰已 destroy 的
++        // WebView（evaluateJavascript 抛 IllegalStateException），入口先挡。
++        if (view == null || isFinishing() || isDestroyed() || TextUtils.isEmpty(url) || TextUtils.isEmpty(mJumpHost)) return;
+         String curHost = null;
+         try {
+             curHost = Uri.parse(url).getHost();
+@@ -3663,7 +3670,9 @@
+     }
+ 
+     private void evaluate(List<String> script, int index) {
+-        if (index >= script.size()) return;
++        // 审计 P1-3：规则脚本链靠 evaluateJavascript 回调递归推进，退出后回调仍可能到达；
++        // 销毁后不再对已 destroy 的 WebView 发下一段脚本。
++        if (index >= script.size() || isFinishing() || isDestroyed() || mBinding == null || mBinding.web == null) return;
+         String js = script.get(index);
+         if (TextUtils.isEmpty(js)) evaluate(script, index + 1);
+         else mBinding.web.evaluateJavascript(js, value -> evaluate(script, index + 1));
+--- a/app/src/main/java/com/muse/android/tv/api/loader/HttpEpisodeResolver.java
++++ b/app/src/main/java/com/muse/android/tv/api/loader/HttpEpisodeResolver.java
+@@ -73,8 +73,14 @@
+     private static final Map<String, Resolved> CACHE = new ConcurrentHashMap<>();
+     /** 每部剧的 L0 全量表：key = origin + "\n" + vid，value = 按线路分的集表。 */
+     private static final Map<String, List<List<Ep>>> SHOW_CACHE = new ConcurrentHashMap<>();
+-    /** 已证实关闭的 Provide API：key = origin + "\n" + vid，本会话内永不重试。 */
+-    private static final Set<String> API_CLOSED = ConcurrentHashMap.newKeySet();
++    /**
++     * 审计 P1-9：Provide API 不可用标记，key = origin + "\n" + vid，value = 冷却到期时刻。
++     * 只有确证关闭（404/410、200 且 JSON 空表）才记 Long.MAX_VALUE（本会话内不再重试）；
++     * 瞬时失败（超时/5xx/429/403/空体/非 JSON 回包）只冷却 API_COOLDOWN_MS，到期自动重试 L0，
++     * 不再一次抖动就整会话降级走慢解析。进程重启即清（静态表）。
++     */
++    private static final Map<String, Long> API_CLOSED_UNTIL = new ConcurrentHashMap<>();
++    private static final long API_COOLDOWN_MS = 5 * 60 * 1000L;
+     /** playerconfig.js 的 from → parse 前缀表：key = 配置地址 host。 */
+     private static final Map<String, Map<String, String>> PARSE_CACHE = new ConcurrentHashMap<>();
+ 
+@@ -484,7 +490,8 @@
+         String key = origin + "\n" + vid;
+         List<List<Ep>> cached = SHOW_CACHE.get(key);
+         if (cached != null) return cached;
+-        if (API_CLOSED.contains(key)) {
++        Long closedUntil = API_CLOSED_UNTIL.get(key);
++        if (closedUntil != null && System.currentTimeMillis() < closedUntil) {
+             return null;
+         }
+         String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+@@ -495,17 +502,32 @@
+             apiUrl = base + "/api.php/provide/vod/?ac=detail&ids=" + vid;
+         }
+         HttpResult res = get(apiUrl, headers);
+-        if (res.code < 200 || res.code >= 400 || TextUtils.isEmpty(res.body)) {
+-            API_CLOSED.add(key);
++        if (res.code == 404 || res.code == 410) {
++            // 确证关闭：Provide 路由不存在/已下线，本会话内不再重试。
++            API_CLOSED_UNTIL.put(key, Long.MAX_VALUE);
+             log("L0 api closed http=" + res.code);
+             return null;
+         }
++        if (res.code < 200 || res.code >= 400 || TextUtils.isEmpty(res.body)) {
++            // 瞬时失败（-1 超时/异常、5xx、429、403 WAF、200 空体）：只冷却 5 分钟。
++            API_CLOSED_UNTIL.put(key, System.currentTimeMillis() + API_COOLDOWN_MS);
++            log("L0 api cooldown http=" + res.code + " retry-in-ms=" + API_COOLDOWN_MS);
++            return null;
++        }
+         List<List<Ep>> show = parseProvide(res.body);
+         if (show == null || show.isEmpty()) {
+-            API_CLOSED.add(key);
+-            log("L0 api closed empty-list http=" + res.code);
++            // 200 且回 JSON 对象（以 { 开头）却无可用集表 = API 开着但这部剧没数据，确证关闭；
++            // 回 "[]" 等非对象（数组/HTML 验证页）按瞬时失败只冷却 5 分钟，不永久禁用。
++            if (res.body.trim().startsWith("{")) {
++                API_CLOSED_UNTIL.put(key, Long.MAX_VALUE);
++                log("L0 api closed empty-list http=" + res.code);
++            } else {
++                API_CLOSED_UNTIL.put(key, System.currentTimeMillis() + API_COOLDOWN_MS);
++                log("L0 api cooldown non-json http=" + res.code + " retry-in-ms=" + API_COOLDOWN_MS);
++            }
+             return null;
+         }
++        API_CLOSED_UNTIL.remove(key);
+         SHOW_CACHE.put(key, show);
+         int total = 0;
+         for (List<Ep> line : show) total += line.size();
+@@ -1019,9 +1041,10 @@
+     /** GET：应用层拦截器 ProxyRedirectInterceptor 已先跟随 3xx，最终 URL 以 res.request().url() 为准；单次请求 9 秒超时；返回最终状态码与正文。 */
+     private HttpResult get(String url, Map<String, String> headers) {
+         String cur = url;
++        Map<String, String> curHeaders = headers;
+         for (int i = 0; i <= MAX_REDIRECTS; i++) {
+             Request.Builder rb = new Request.Builder().url(cur);
+-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
++            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
+                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
+             }
+             try (Response res = OkHttp.client(TIMEOUT_MS).newCall(rb.build()).execute()) {
+@@ -1029,7 +1052,9 @@
+                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < MAX_REDIRECTS) {
+                     String loc = res.header("Location");
+                     if (TextUtils.isEmpty(loc)) return new HttpResult(code, "", res.request().url().toString());
+-                    cur = absUrl(loc, cur);
++                    String next = absUrl(loc, cur);
++                    curHeaders = redirectHeaders(curHeaders, cur, next);
++                    cur = next;
+                     continue;
+                 }
+                 ResponseBody body = res.body();
+@@ -1045,9 +1070,10 @@
+     /** HEAD：手动跟随 3xx，返回最终状态码；异常/超时返回 -1。 */
+     private int head(String url, Map<String, String> headers) {
+         String cur = url;
++        Map<String, String> curHeaders = headers;
+         for (int i = 0; i <= MAX_REDIRECTS; i++) {
+             Request.Builder rb = new Request.Builder().url(cur);
+-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
++            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
+                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
+             }
+             try (Response res = OkHttp.client(TIMEOUT_MS).newCall(rb.head().build()).execute()) {
+@@ -1055,7 +1081,9 @@
+                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < MAX_REDIRECTS) {
+                     String loc = res.header("Location");
+                     if (TextUtils.isEmpty(loc)) return code;
+-                    cur = absUrl(loc, cur);
++                    String next = absUrl(loc, cur);
++                    curHeaders = redirectHeaders(curHeaders, cur, next);
++                    cur = next;
+                     continue;
+                 }
+                 return code;
+@@ -1190,6 +1218,60 @@
+         return m.find() ? m.group(1) + "/" : "";
+     }
+ 
++    /**
++     * 审计 P1-6：手动跟随 3xx 时跨 host 的请求头处理（host 口径+降级，与拦截器三轴判定不同，见下）。
++     * Cookie 是 host 作用域凭据（字面注入、无从区分 host-only 与 domain cookie），跨 host 一律去掉；
++     * Authorization/Proxy-Authorization/Origin 同理。Referer 跨 host 只保留源站 origin
++     * （scheme://host/，浏览器 strict-origin-when-cross-origin 同款）：CDN 防盗链多按 host 判，
++     * 不再把完整播放页地址泄给第三方；https→http 降级则连 Referer 一并去掉。同 host 跳转原样不变。
++     */
++    private static Map<String, String> redirectHeaders(Map<String, String> headers, String from, String to) {
++        if (headers == null || headers.isEmpty()) return headers;
++        String fromHost = hostOf(from);
++        String toHost = hostOf(to);
++        boolean crossHost = fromHost.isEmpty() || toHost.isEmpty() || !fromHost.equalsIgnoreCase(toHost);
++        boolean downgrade = from != null && to != null
++                && from.regionMatches(true, 0, "https://", 0, 8)
++                && to.regionMatches(true, 0, "http://", 0, 7);
++        if (!crossHost && !downgrade) return headers;
++        Map<String, String> out = new LinkedHashMap<>();
++        for (Map.Entry<String, String> e : headers.entrySet()) {
++            String name = e.getKey();
++            if (name == null) continue;
++            if ("Cookie".equalsIgnoreCase(name) || "Authorization".equalsIgnoreCase(name)
++                    || "Proxy-Authorization".equalsIgnoreCase(name) || "Origin".equalsIgnoreCase(name)) continue;
++            if ("Referer".equalsIgnoreCase(name)) {
++                if (downgrade) continue;
++                String origin = originOf(e.getValue());
++                if (!origin.isEmpty()) out.put(name, origin);
++                continue;
++            }
++            out.put(name, e.getValue());
++        }
++        // 防配置头重注入：记下源 host，ResponseInterceptor 见此标记时不再注入
++        // 同时匹配源 host 的配置条目（裸域 contains 匹配会命中下一跳子域）；标记在网络层被摘除不外发。
++        if (crossHost && !fromHost.isEmpty()) {
++            String prev = out.get("X-Muse-Redirect-From");
++            out.put("X-Muse-Redirect-From", prev == null || prev.isEmpty() ? fromHost : prev + "," + fromHost);
++        }
++        return out;
++    }
++
++    /** Referer 削到 origin：scheme://host[:port]/；解析不出 host 返回空（调用方丢弃该头）。 */
++    private static String originOf(String url) {
++        try {
++            Uri uri = Uri.parse(url == null ? "" : url);
++            String scheme = uri.getScheme();
++            String host = uri.getHost();
++            if (TextUtils.isEmpty(scheme) || TextUtils.isEmpty(host)) return "";
++            StringBuilder sb = new StringBuilder(scheme).append("://").append(host);
++            if (uri.getPort() > 0) sb.append(':').append(uri.getPort());
++            return sb.append('/').toString();
++        } catch (Throwable t) {
++            return "";
++        }
++    }
++
+     private static String hostOf(String url) {
+         try {
+             Uri uri = Uri.parse(url);
+--- a/app/src/main/java/com/muse/android/tv/playback/vod/VodPlaybackController.java
++++ b/app/src/main/java/com/muse/android/tv/playback/vod/VodPlaybackController.java
+@@ -689,9 +689,10 @@
+     // GET：手动跟随 3xx（上限 3 次）；m3u8 只读前 32KB 验 #EXTM3U，不整包进内存。
+     private ProbeResult probeGet(String url, Map<String, String> headers) {
+         String cur = url;
++        Map<String, String> curHeaders = headers;
+         for (int i = 0; i <= PROBE_MAX_REDIRECTS; i++) {
+             Request.Builder rb = new Request.Builder().url(cur);
+-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
++            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
+                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
+             }
+             try (Response res = OkHttp.client(PROBE_TIMEOUT_MS).newCall(rb.build()).execute()) {
+@@ -699,7 +700,9 @@
+                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < PROBE_MAX_REDIRECTS) {
+                     String loc = res.header("Location");
+                     if (TextUtils.isEmpty(loc)) return new ProbeResult(code, "");
+-                    cur = probeAbsUrl(loc, cur);
++                    String next = probeAbsUrl(loc, cur);
++                    curHeaders = probeRedirectHeaders(curHeaders, cur, next);
++                    cur = next;
+                     continue;
+                 }
+                 return new ProbeResult(code, probeBodyHead(res.body()));
+@@ -713,9 +716,10 @@
+     // HEAD：手动跟随 3xx（上限 3 次），返回最终状态码；异常/超时返回 -1。
+     private int probeHead(String url, Map<String, String> headers) {
+         String cur = url;
++        Map<String, String> curHeaders = headers;
+         for (int i = 0; i <= PROBE_MAX_REDIRECTS; i++) {
+             Request.Builder rb = new Request.Builder().url(cur);
+-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
++            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
+                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
+             }
+             try (Response res = OkHttp.client(PROBE_TIMEOUT_MS).newCall(rb.head().build()).execute()) {
+@@ -723,7 +727,9 @@
+                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < PROBE_MAX_REDIRECTS) {
+                     String loc = res.header("Location");
+                     if (TextUtils.isEmpty(loc)) return code;
+-                    cur = probeAbsUrl(loc, cur);
++                    String next = probeAbsUrl(loc, cur);
++                    curHeaders = probeRedirectHeaders(curHeaders, cur, next);
++                    cur = next;
+                     continue;
+                 }
+                 return code;
+@@ -771,6 +777,67 @@
+         } catch (Throwable t) {
+             return "";
+         }
++    }
++
++    /**
++     * 审计 P1-6：探活手动跟随 3xx 时跨 host 的请求头处理（host 口径+降级，与拦截器三轴判定不同）：Cookie/Authorization/Origin 跨 host 去掉，Referer 跨
++     * host 只留源站 origin（防盗链按 host 判），https→http 降级连 Referer 一并去掉；
++     * 同 host 跳转原样不变。
++     */
++    private static Map<String, String> probeRedirectHeaders(Map<String, String> headers, String from, String to) {
++        if (headers == null || headers.isEmpty()) return headers;
++        String fromHost = probeHostOf(from);
++        String toHost = probeHostOf(to);
++        boolean crossHost = fromHost.isEmpty() || toHost.isEmpty() || !fromHost.equalsIgnoreCase(toHost);
++        boolean downgrade = from != null && to != null
++                && from.regionMatches(true, 0, "https://", 0, 8)
++                && to.regionMatches(true, 0, "http://", 0, 7);
++        if (!crossHost && !downgrade) return headers;
++        Map<String, String> out = new LinkedHashMap<>();
++        for (Map.Entry<String, String> e : headers.entrySet()) {
++            String name = e.getKey();
++            if (name == null) continue;
++            if ("Cookie".equalsIgnoreCase(name) || "Authorization".equalsIgnoreCase(name)
++                    || "Proxy-Authorization".equalsIgnoreCase(name) || "Origin".equalsIgnoreCase(name)) continue;
++            if ("Referer".equalsIgnoreCase(name)) {
++                if (downgrade) continue;
++                String origin = probeOriginOf(e.getValue());
++                if (!origin.isEmpty()) out.put(name, origin);
++                continue;
++            }
++            out.put(name, e.getValue());
++        }
++        // 防配置头重注入：记下源 host，ResponseInterceptor 见此标记时不再注入
++        // 同时匹配源 host 的配置条目（裸域 contains 匹配会命中下一跳子域）；标记在网络层被摘除不外发。
++        if (crossHost && !fromHost.isEmpty()) {
++            String prev = out.get("X-Muse-Redirect-From");
++            out.put("X-Muse-Redirect-From", prev == null || prev.isEmpty() ? fromHost : prev + "," + fromHost);
++        }
++        return out;
++    }
++
++    private static String probeHostOf(String url) {
++        try {
++            String host = java.net.URI.create(url == null ? "" : url).getHost();
++            return host == null ? "" : host;
++        } catch (Throwable t) {
++            return "";
++        }
++    }
++
++    /** Referer 削到 origin：scheme://host[:port]/；解析不出 host 返回空（调用方丢弃该头）。 */
++    private static String probeOriginOf(String url) {
++        try {
++            java.net.URI uri = java.net.URI.create(url == null ? "" : url);
++            String scheme = uri.getScheme();
++            String host = uri.getHost();
++            if (TextUtils.isEmpty(scheme) || TextUtils.isEmpty(host)) return "";
++            StringBuilder sb = new StringBuilder(scheme).append("://").append(host);
++            if (uri.getPort() > 0) sb.append(':').append(uri.getPort());
++            return sb.append('/').toString();
++        } catch (Throwable t) {
++            return "";
++        }
+     }
+ 
+     private static boolean probeIsM3u8(String url) {
+--- a/app/src/main/java/com/muse/android/tv/player/exo/ExoMediaSourceFactory.java
++++ b/app/src/main/java/com/muse/android/tv/player/exo/ExoMediaSourceFactory.java
+@@ -31,6 +31,8 @@
+ import com.github.catvod.utils.Path;
+ 
+ import java.io.File;
++import java.util.Collections;
++import java.util.HashMap;
+ import java.util.Map;
+ 
+ public class ExoMediaSourceFactory implements MediaSource.Factory {
+@@ -43,15 +45,16 @@
+     private final DefaultMediaSourceFactory defaultMediaSourceFactory;
+     private final LibassPlaybackSession libassPlaybackSession;
+ 
+-    private HttpDataSource.Factory httpDataSourceFactory;
+-    private DataSource.Factory dataSourceFactory;
+-    /** 2026-11-30 v72：NB 分片来源规则——去掉 Referer 的同款上游；nbManifestHost 非空才启用（只限 NB getM3u8）。 */
+-    private HttpDataSource.Factory noRefererHttpDataSourceFactory;
+-    private volatile String nbManifestHost;
++    // 审计 P1-8：不再持有共享可变的 httpDataSourceFactory / nbManifestHost。旧实现在
++    // createMediaSource 里改共享 Factory 的默认头、DataSource 创建时才读 nbManifestHost，
++    // 同一实例连续建源（切集/retryDecode/预加载交接）时旧集残留分片请求 open() 会带上新集的头。
++    // 现在每次 createMediaSource 建独立的 OkHttpDataSource.Factory 并冻结本集头与 NB 主机，
++    // 与 ExoDiskPreload 经 createUpstreamDataSourceFactory(headers) 的做法一致。
+ 
+     private ExoMediaSourceFactory(LibassPlaybackSession libassPlaybackSession) {
+         this.libassPlaybackSession = libassPlaybackSession;
+-        this.defaultMediaSourceFactory = new DefaultMediaSourceFactory(getDataSourceFactory(), createDefaultExtractorsFactory());
++        // 仅供 getSupportedTypes() 查询类型，不带任何一集的请求头；真正建源走 createMediaSource 内的独立 Factory。
++        this.defaultMediaSourceFactory = new DefaultMediaSourceFactory(createUpstreamDataSourceFactory(Collections.emptyMap()), createDefaultExtractorsFactory());
+     }
+ 
+     static MediaSourceFactorySupplier supplier(LibassPlaybackSession libassPlaybackSession) {
+@@ -120,46 +123,36 @@
+     @NonNull
+     @Override
+     public MediaSource createMediaSource(@NonNull MediaItem mediaItem) {
+-        Map<String, String> headers = ExoUtil.extractHeaders(mediaItem);
+-        getHttpDataSourceFactory().setDefaultRequestProperties(headers);
++        // 本集头冻结一份副本：之后调用方再改原 Map、或本实例再建下一集，都不影响已建源的分片请求。
++        Map<String, String> headers = new HashMap<>(ExoUtil.extractHeaders(mediaItem));
+         String nbHost = mediaItem.localConfiguration == null ? null : NbReferer.manifestHost(mediaItem.localConfiguration.uri.toString());
++        HttpDataSource.Factory httpFactory = new OkHttpDataSource.Factory(OkHttp.player());
++        httpFactory.setDefaultRequestProperties(headers);
++        DataSource.Factory upstream = httpFactory;
+         if (nbHost != null) {
+-            getNoRefererHttpDataSourceFactory().setDefaultRequestProperties(NbReferer.withoutReferer(headers));
++            // 2026-11-30 v72：NB 分片来源规则——同主机带 Referer、跨主机去 Referer（只限 NB getM3u8）。
++            HttpDataSource.Factory noRefererFactory = new OkHttpDataSource.Factory(OkHttp.player());
++            noRefererFactory.setDefaultRequestProperties(NbReferer.withoutReferer(headers));
++            upstream = new NbRefererDataSource.Factory(httpFactory, noRefererFactory, nbHost);
+             SpiderDebug.log(LogCategory.PLAY, "NbReferer", "NB 分片来源规则启用（Exo）：清单主机 %s 保留 Referer，跨主机分片去掉 Referer", nbHost);
+         }
+-        nbManifestHost = nbHost;
+-        if (!libassPlaybackSession.isAvailable()) return defaultMediaSourceFactory.createMediaSource(mediaItem);
++        DataSource.Factory dataSourceFactory = createCachedDataSourceFactory(upstream);
++        if (!libassPlaybackSession.isAvailable()) return new DefaultMediaSourceFactory(dataSourceFactory, createDefaultExtractorsFactory()).createMediaSource(mediaItem);
+         LibassPlaybackSession.MediaComponents components = libassPlaybackSession.createMediaComponents(mediaItem, createDefaultExtractorsFactory());
+-        return new DefaultMediaSourceFactory(getDataSourceFactory(), components.extractorsFactory).setSubtitleParserFactory(components.subtitleParserFactory).createMediaSource(mediaItem);
++        return new DefaultMediaSourceFactory(dataSourceFactory, components.extractorsFactory).setSubtitleParserFactory(components.subtitleParserFactory).createMediaSource(mediaItem);
+     }
+ 
+-    private static ExtractorsFactory createDefaultExtractorsFactory() {
+-        return new DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 10);
++    /** 每集独立的缓存数据源工厂：上游已冻结本集头/NB 主机，缓存仍是全局共享的 SimpleCache。 */
++    private DataSource.Factory createCachedDataSourceFactory(DataSource.Factory upstream) {
++        return () -> getCacheDataSource(new DefaultDataSource.Factory(App.get(), upstream)).createDataSource();
+     }
+ 
+-    private DataSource.Factory getDataSourceFactory() {
+-        if (dataSourceFactory == null) dataSourceFactory = () -> getCacheDataSource(new DefaultDataSource.Factory(App.get(), upstreamHttpFactory())).createDataSource();
+-        return dataSourceFactory;
+-    }
+-
+-    /** 2026-11-30 v72：非 NB 原样返回原上游；NB 时按请求地址分流（同主机带 Referer、跨主机去 Referer）。 */
+-    private DataSource.Factory upstreamHttpFactory() {
+-        String nbHost = nbManifestHost;
+-        if (nbHost == null) return getHttpDataSourceFactory();
+-        return new NbRefererDataSource.Factory(getHttpDataSourceFactory(), getNoRefererHttpDataSourceFactory(), nbHost);
+-    }
+-
+-    private HttpDataSource.Factory getNoRefererHttpDataSourceFactory() {
+-        if (noRefererHttpDataSourceFactory == null) noRefererHttpDataSourceFactory = new OkHttpDataSource.Factory(OkHttp.player());
+-        return noRefererHttpDataSourceFactory;
++    private static ExtractorsFactory createDefaultExtractorsFactory() {
++        return new DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 10);
+     }
+ 
+     private CacheDataSource.Factory getCacheDataSource(DataSource.Factory upstreamFactory) {
+         return new CacheDataSource.Factory().setCache(getCache()).setUpstreamDataSourceFactory(upstreamFactory).setCacheWriteDataSinkFactory(null).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+     }
+ 
+-    private HttpDataSource.Factory getHttpDataSourceFactory() {
+-        if (httpDataSourceFactory == null) httpDataSourceFactory = new OkHttpDataSource.Factory(OkHttp.player());
+-        return httpDataSourceFactory;
+-    }
+ }
+--- a/app/src/main/java/com/muse/android/tv/player/parse/ParseJob.java
++++ b/app/src/main/java/com/muse/android/tv/player/parse/ParseJob.java
+@@ -157,10 +157,87 @@
+     }
+ 
+     private void checkResult(Map<String, String> headers, String url, String from, boolean fatal) {
+-        if (url.length() > 40) onParseSuccess(headers, url, from);
++        // 审计 P1-7：原判据 url.length() > 40 把短直链（如 https://a.b/c.m3u8）当解析失败丢弃，
++        // 长垃圾串（错误文案/JSON 残片）反而放行。改按 URL 形状判：像个直达地址才成功。
++        String direct = directUrl(url);
++        if (direct != null) onParseSuccess(headers, direct, from);
+         else if (fatal) onParseError();
+     }
+ 
++    /**
++     * 解析结果是不是一个可直达的地址：http/https（及 rtmp/rtsp 直播源）+ 带点域名或 IP/localhost
++     * + 非空路径，无空白/引号/尖括号。协议相对 //host/path 补 https:。不合形状返回 null
++     * （空串、错误文案、JSON 残片、只有域名没有路径等一律拒）。长度不再参与判定。
++     */
++    static String directUrl(String url) {
++        if (url == null) return null;
++        String u = url.trim();
++        if (u.startsWith("//")) u = "https:" + u;
++        int schemeEnd = u.indexOf("://");
++        if (schemeEnd <= 0) return null;
++        String scheme = u.substring(0, schemeEnd).toLowerCase(java.util.Locale.ROOT);
++        if (!scheme.equals("http") && !scheme.equals("https")
++                && !scheme.equals("rtmp") && !scheme.equals("rtsp")) return null;
++        String rest = u.substring(schemeEnd + 3);
++        int pathStart = rest.indexOf('/');
++        if (pathStart <= 0 || pathStart == rest.length() - 1) return null;
++        String authority = rest.substring(0, pathStart);
++        int at = authority.lastIndexOf('@');
++        if (at >= 0) authority = authority.substring(at + 1);
++        String host = authority;
++        if (authority.startsWith("[")) {
++            // IPv6 字面量 host：[::1] / [2001:db8::1]:8080，括号内须是合法 IPv6 形状。
++            int close = authority.indexOf(']');
++            if (close <= 1 || !isIpv6Literal(authority.substring(1, close))) return null;
++            host = authority.substring(0, close + 1);
++            String tail = authority.substring(close + 1);
++            if (!tail.isEmpty()) {
++                if (!tail.startsWith(":") || tail.length() == 1) return null;
++                for (int i = 1; i < tail.length(); i++) if (!Character.isDigit(tail.charAt(i))) return null;
++            }
++        } else {
++            int colon = authority.lastIndexOf(':');
++            if (colon >= 0) {
++                host = authority.substring(0, colon);
++                String port = authority.substring(colon + 1);
++                if (port.isEmpty()) return null;
++                for (int i = 0; i < port.length(); i++) if (!Character.isDigit(port.charAt(i))) return null;
++            }
++            if (!host.equalsIgnoreCase("localhost") && !isDottedHost(host)) return null;
++        }
++        for (int i = 0; i < u.length(); i++) {
++            char c = u.charAt(i);
++            if (c <= ' ' || c == '"' || c == '\'' || c == '<' || c == '>' || c == '`') return null;
++        }
++        return u;
++    }
++
++    /** IPv6 字面量形状：含冒号、只含十六进制与冒号/点（v4 尾巴）、无连续三冒号。 */
++    private static boolean isIpv6Literal(String host) {
++        if (!host.contains(":")) return false;
++        for (int i = 0; i < host.length(); i++) {
++            char c = host.charAt(i);
++            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++            if (!hex && c != ':' && c != '.') return false;
++        }
++        return !host.contains(":::");
++    }
++
++    /** 域名/IP 形状：至少两段、每段字母数字与连字符、不以连字符或点开头结尾。 */
++    private static boolean isDottedHost(String host) {
++        if (host.length() < 3 || host.startsWith(".") || host.endsWith(".") || host.contains("..")) return false;
++        int labels = 0;
++        for (String label : host.split("\\.", -1)) {
++            if (label.isEmpty() || label.startsWith("-") || label.endsWith("-")) return false;
++            for (int i = 0; i < label.length(); i++) {
++                char c = label.charAt(i);
++                if (!Character.isLetterOrDigit(c) && c != '-') return false;
++            }
++            labels++;
++        }
++        return labels >= 2;
++    }
++
+     private void checkResult(Result result) {
+         result.setHeader(parse.getHeader());
+         if (result.getUrl().isEmpty()) onParseError();
+--- a/catvod/src/main/java/com/github/catvod/net/ProxyRedirectInterceptor.java
++++ b/catvod/src/main/java/com/github/catvod/net/ProxyRedirectInterceptor.java
+@@ -4,6 +4,9 @@
+ 
+ import java.io.IOException;
+ import java.net.ProtocolException;
++import java.util.HashSet;
++import java.util.Locale;
++import java.util.Set;
+ 
+ import okhttp3.HttpUrl;
+ import okhttp3.Interceptor;
+@@ -14,6 +17,26 @@
+ 
+ final class ProxyRedirectInterceptor implements Interceptor {
+ 
++    /**
++     * 审计 P1-6：跨源（scheme/host/port 任一变化）重定向时允许保留的请求头白名单。
++     * 本站凭据是以字面 header 挂在请求上的（CookieSyncInterceptor 注入的 Cookie、
++     * ResponseInterceptor 按 host 注入的配置头、蜘蛛自带的 token 类头），OkHttp 原生只清
++     * Authorization 的假设在这里不成立；配置头名字不可枚举，故跨源只留与身份无关的头，
++     * 其余（Cookie/Authorization/Origin/配置头/自定义头）一律去掉。Referer 单独处理：
++     * 跨源只留源站 origin（防盗链多按 host 判），https→http 降级直接去掉。
++     * 同源重定向不走这里，请求头原样保留。
++     */
++    private static final Set<String> CROSS_ORIGIN_KEEP = new HashSet<>();
++    static {
++        for (String name : new String[]{
++                "User-Agent", "Accept", "Accept-Language", "Accept-Encoding", "Accept-Charset",
++                "Range", "If-Range", "If-Modified-Since", "If-None-Match", "If-Match", "If-Unmodified-Since",
++                "Cache-Control", "Pragma", "X-Requested-With", "DNT", "Priority",
++                "Content-Type", "Content-Length", "Transfer-Encoding"}) {
++            CROSS_ORIGIN_KEEP.add(name.toLowerCase(Locale.ROOT));
++        }
++    }
++
+     private final OkProxySelector selector;
+ 
+     ProxyRedirectInterceptor(OkProxySelector selector) {
+@@ -78,10 +101,46 @@
+                 builder.method(method, response.request().body());
+             }
+         }
+-        if (!source.scheme().equals(target.scheme()) || !source.host().equals(target.host()) || source.port() != target.port()) builder.removeHeader("Authorization");
++        if (!source.scheme().equals(target.scheme()) || !source.host().equals(target.host()) || source.port() != target.port()) {
++            stripCrossOriginHeaders(builder, response.request(), source, target);
++        }
+         return builder.url(target).build();
+     }
+ 
++    /** 跨源跳转：只保留白名单头；Referer 削到 origin（降级去掉），其余身份/配置头全清。 */
++    private void stripCrossOriginHeaders(Request.Builder builder, Request request, HttpUrl source, HttpUrl target) {
++        boolean downgrade = "https".equals(source.scheme()) && "http".equals(target.scheme());
++        for (String name : request.headers().names()) {
++            String lower = name.toLowerCase(Locale.ROOT);
++            if (lower.equals("referer")) {
++                String origin = downgrade ? null : originOf(request.header(name));
++                if (origin == null) builder.removeHeader(name);
++                else builder.header(name, origin);
++            } else if (!CROSS_ORIGIN_KEEP.contains(lower)) {
++                builder.removeHeader(name);
++            }
++        }
++        // 防配置头重注入：ResponseInterceptor 是网络拦截器、每跳重跑，配置 host 写裸域时
++        // containOrMatch 的 contains 匹配会命中下一跳子域，把刚清掉的配置头重新注入。
++        // 源 host 记进 Request tag（多跳累积、不外发），网络层跳过同时匹配任一源 host
++        // 的配置条目；只匹配目标 host 的配置条目（目标站自己的）仍正常注入。
++        if (!source.host().equals(target.host())) {
++            RedirectFrom from = request.tag(RedirectFrom.class);
++            if (from == null) from = new RedirectFrom(source.host());
++            else if (!from.hosts.contains(source.host())) from.hosts.add(source.host());
++            builder.tag(RedirectFrom.class, from);
++        }
++    }
++
++    /** Referer 削到 origin：scheme://host[:port]/；解析不了返回 null（调用方去掉该头）。 */
++    private String originOf(String referer) {
++        if (referer == null) return null;
++        HttpUrl url = HttpUrl.parse(referer);
++        if (url == null) return null;
++        return url.scheme() + "://" + url.host()
++                + (url.port() == HttpUrl.defaultPort(url.scheme()) ? "" : ":" + url.port()) + "/";
++    }
++
+     private boolean redirectsToGet(String method, int code) {
+         if (code == 303) return !"PROPFIND".equals(method);
+         if (code == 307 || code == 308) return false;
+--- a/catvod/src/main/java/com/github/catvod/net/RedirectFrom.java
++++ b/catvod/src/main/java/com/github/catvod/net/RedirectFrom.java
+@@ -0,0 +1,20 @@
++package com.github.catvod.net;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * 审计 P1-6：跨 host 重定向链的源 host 记录（挂在 Request tag 上，不外发）。
++ * ResponseInterceptor 据此跳过同时匹配任一源 host 的配置头注入，防止配置 host
++ * 写裸域时 contains 匹配在下一跳把刚清掉的配置头重新注入。手动跟随路径
++ * （HttpEpisodeResolver/VodPlaybackController）用 X-Muse-Redirect-From 头传递
++ * 同样信息（逗号分隔多跳源 host），网络层摘除该头。
++ */
++public final class RedirectFrom {
++
++    public final List<String> hosts = new ArrayList<>();
++
++    public RedirectFrom(String host) {
++        if (host != null && !host.isEmpty()) hosts.add(host);
++    }
++}
+--- a/catvod/src/main/java/com/github/catvod/net/interceptor/ResponseInterceptor.java
++++ b/catvod/src/main/java/com/github/catvod/net/interceptor/ResponseInterceptor.java
+@@ -4,6 +4,7 @@
+ import androidx.annotation.Nullable;
+ 
+ import com.github.catvod.bean.Header;
++import com.github.catvod.net.RedirectFrom;
+ import com.github.catvod.utils.Json;
+ import com.github.catvod.utils.Util;
+ import com.google.common.net.HttpHeaders;
+@@ -58,7 +59,28 @@
+     private Request check(Request request) {
+         String host = request.url().host();
+         Request.Builder builder = request.newBuilder();
+-        for (Header item : headers) if (Util.containOrMatch(host, item.getHost())) Json.toMap(item.getHeader()).forEach(builder::header);
++        // 审计 P1-6：跨 host 重定向的下一跳带 X-Muse-Redirect-From=<源 host> 标记。
++        // 配置 host 写裸域时 containOrMatch 是 contains 匹配（如 example.com 命中
++        // cdn.example.com），不拦的话刚在重定向处清掉的配置头会在这里被重新注入。
++        // 故同时匹配源 host 的配置条目本跳不注入；只匹配目标 host 的（目标站自己的
++        // 配置）照常注入。标记摘除，不外发到服务器。
++        String redirectFrom = request.header("X-Muse-Redirect-From");
++        if (redirectFrom != null) builder.removeHeader("X-Muse-Redirect-From");
++        RedirectFrom tag = request.tag(RedirectFrom.class);
++        for (Header item : headers) {
++            if (!Util.containOrMatch(host, item.getHost())) continue;
++            if (tag != null) {
++                boolean fromMatch = false;
++                for (String from : tag.hosts) if (Util.containOrMatch(from, item.getHost())) { fromMatch = true; break; }
++                if (fromMatch) continue;
++            }
++            if (redirectFrom != null) {
++                boolean fromMatch = false;
++                for (String from : redirectFrom.split(",")) if (Util.containOrMatch(from.trim(), item.getHost())) { fromMatch = true; break; }
++                if (fromMatch) continue;
++            }
++            Json.toMap(item.getHeader()).forEach(builder::header);
++        }
+         return builder.build();
+     }
+ 
