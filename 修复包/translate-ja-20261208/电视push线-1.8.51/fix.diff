@@ -1,0 +1,98 @@
+--- a/app/src/main/java/com/muse/android/tv/utils/Translator.java
++++ b/app/src/main/java/com/muse/android/tv/utils/Translator.java
+@@ -63,7 +63,9 @@
+  * 之后是设置里添加的自定义接口）。勾选按接口 key 存（存的是「没勾的」，新加的接口默认勾上）。
+  * 同一条文本按顺序逐个试，前一个翻出来就结束，后面的不请求（不并发竞速）；失败/超时/限流才轮到下一个；全失败显示原文。
+  * 连不上（DNS 失败、连接被拒/超时、TLS 被掐）或 429 → 该接口跳过 10 分钟；连接超时约 2 秒，读超时约 4 秒。
+- * 中文字符 ≥30% 不翻；结果按原文缓存。先显示原文，译文回来再替换，不阻塞任何加载。浏览器、字幕不做。
++ * 中文字符 ≥30% 不翻；含假名判定为日文（接口 sl/from 均为 auto 自动识别），不受汉字占比限制——日文汉字与中文同码位，
++ * 只按汉字占比会把「進撃の巨人」这类误判成中文不翻。纯汉字（无假名）分不出中日，按中文不翻。结果按原文缓存。
++ * 先显示原文，译文回来再替换，不阻塞任何加载。浏览器、字幕不做。
+  */
+ public final class Translator {
+ 
+@@ -714,20 +716,52 @@
+ 
+     // ---------------- 翻译（后台线程） ----------------
+ 
+-    /** 中文字符 ≥30% 不翻（同 Liu 源）；纯数字/符号不翻。 */
++    /**
++     * 中文字符 ≥30% 不翻（同 Liu 源）；纯数字/符号不翻。
++     * 日文（2026-12-08）：含假名即按日文翻，不看汉字占比——日文标题/简介汉字常占三成以上，
++     * 只按汉字占比会误判成中文。假名是日文独有（中文文本基本不出现），误判面小；
++     * 纯汉字无假名（如「進撃巨人」）与中文分不开，仍按中文不翻。
++     * 中点「・」(U+30FB) 不算假名（见 isKana）：中文名也带它（如「约翰・列侬」），
++     * 单独出现不触发翻译；日文标题基本都有其他假名，不受影响。
++     */
+     public static boolean needs(String text) {
+         if (text == null) return false;
+         String t = text.trim();
+         if (t.isEmpty()) return false;
+-        int cjk = 0, letters = 0;
++        int cjk = 0, letters = 0, kana = 0;
+         for (int i = 0; i < t.length(); i++) {
+             char c = t.charAt(i);
+-            if (c >= '\u4e00' && c <= '\u9fff') cjk++;
++            if (isKana(c)) kana++;
++            else if (c >= '\u4e00' && c <= '\u9fff') cjk++;
+             else if (Character.isLetter(c)) letters++;
+         }
++        if (kana > 0) return kana + letters + cjk >= 2;
+         return letters >= 2 && cjk < t.length() * 0.3;
+     }
+ 
++    /**
++     * 平假名/片假名/半角片假名（含长音符 ー），但不含中点「・」(U+30FB)：
++     * 它中文名也常用，单独出现不能证明是日文；译文里留着它也只是标点，不算残留假名。
++     * 判定门与译文验收共用此定义，两头一致。
++     */
++    static boolean isKana(char c) {
++        return c != '\u30fb' && ((c >= '\u3040' && c <= '\u30ff') || (c >= '\uff66' && c <= '\uff9d'));
++    }
++
++    static boolean hasKana(String text) {
++        if (text == null) return false;
++        for (int i = 0; i < text.length(); i++) if (isKana(text.charAt(i))) return true;
++        return false;
++    }
++
++    /**
++     * 译文是否可用：含中文，且不残留假名（中点「・」除外，译文留着它只是标点，可接受）。
++     * 日文原文被接口原样退回时也含汉字，只查汉字会误收、还挡住后面接口回退；残留假名即视为没翻好，轮到下一个。
++     */
++    static boolean usableOut(String out) {
++        return out != null && hasCjk(out) && !hasKana(out);
++    }
++
+     static boolean hasCjk(String text) {
+         if (text == null) return false;
+         for (int i = 0; i < text.length(); i++) {
+@@ -771,7 +805,7 @@
+             String out = a.call(q);
+             if (out == null) return null;
+             out = out.trim();
+-            return !out.isEmpty() && hasCjk(out) ? Trans.s2t(out) : null;
++            return !out.isEmpty() && usableOut(out) ? Trans.s2t(out) : null;
+         } catch (Throwable e) {
+             if (unreachable(e)) kill(a);
+             return null;
+@@ -821,7 +855,7 @@
+                 if (lines.size() == pending.size()) {
+                     for (int i = 0; i < pending.size(); i++) {
+                         String line = lines.get(i).trim();
+-                        res.put(pending.get(i), !line.isEmpty() && hasCjk(line) ? line : null);
++                        res.put(pending.get(i), !line.isEmpty() && usableOut(line) ? line : null);
+                     }
+                     pending.clear();
+                     break;
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.50"
++        versionName "1.8.51"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""

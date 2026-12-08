@@ -1,6 +1,6 @@
 # MuseTV 修复包存档
 
-2026-12-07 Liu 令存档：单独的修复包（含 README 说明、fix.diff、完整改动文件）存入发布仓库 muse-build。**只存 main 分支一处**，不往各线分支重复塞；逐版修复过程、失败原因与验收结果见仓库根目录《MuseTV-经验教训手册.md》第 14–18 节，版本现状见《MuseTV-保留版本备注.md》。
+2026-12-07 Liu 令存档：单独的修复包（含 README 说明、fix.diff、完整改动文件）存入发布仓库 muse-build。**只存 main 分支一处**，不往各线分支重复塞；逐版修复过程、失败原因与验收结果见仓库根目录《MuseTV-经验教训手册.md》第 14–19 节，版本现状见《MuseTV-保留版本备注.md》。
 
 存档方式：每个包解包存为同名目录（原 zip 的 SHA-256 记在下表，可核对原件）；不含 APK、签名密钥与私人文件；包内 `app/build.gradle` 均为仓库正式签名配置（`signingConfigs.release`，无调试签名），仅 versionName 随包版本。pornhub-hsck 包内 2 张 PNG 分析截图为二进制、未存入，其余文件齐全。今后新修复包验收后按同样方式追加本目录并更新下表。
 
@@ -32,6 +32,7 @@
 | [tabswipe-1842](tabswipe-1842/) | 电视 1.8.42 目录触屏滑动 | 已验收 | 6 | `1ef577743a3f4bc6…` |
 | [translate-20261206-v2](translate-20261206-v2/) | 壳翻译 v2（手机 1.10.37 / 电视 1.8.35） | 已验收 | 31 | `e57ce6f7110ad95d…` |
 | [translate-20261206](translate-20261206/) | 壳翻译 v1 | 已被 v2 取代 | 29 | `686568946dbd8df0…` |
+| [translate-ja-20261208](translate-ja-20261208/) | 壳翻译日译中（手机 1.10.45 / 电视 1.8.51） | 已验收（2026-12-08） | 7 | `6f3ff9d0336e101c…` |
 | [tv-epdialog-crash2-1848](tv-epdialog-crash2-1848/) | 电视 1.8.48 选集延后刷新治崩 | 失败（点段不切），被 1.8.50 回退取代 | 4 | `32983e59a4bac932…` |
 | [tv-epdialog-rollback-1850](tv-epdialog-rollback-1850/) | 电视 1.8.50 选集回退 1.8.46 形态+三处防崩 | 已验收（2026-12-07 19:14） | 4 | `1db70f6f2204b5f9…` |
 | [tv-epdialog-switch-1849](tv-epdialog-switch-1849/) | 电视 1.8.49 选集 dispatch 观察+落点兜底 | 失败（格子滑仍不行），被 1.8.50 回退取代 | 4 | `c5b5a696e721ab6a…` |
