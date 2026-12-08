@@ -1958,7 +1958,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         + "ry{var q=v.querySelector('source');if(q){var qs2=q.currentSrc||q.src||'';if(qs2&&qs2!==location.href)s=qs2;}}catch(e){}}return s||'';}function __museNeg(s){return String(s||'').replace(/(^|\\s)(?:no|not|non|without)[-_][^\\s]*/gi,' ');}function ctxStr(el){return __museNeg((el.getAttribute('class')||'')+' '+(el.getAttribute('id')||''));}function hasAdMark(el){var n=el;while(n&&n!==document.body){if(/(^|[\\s_\\-"
         + "])(ad|ads|advert|advertisement|banner|sponsor|sponsored|promotion)([\\s_\\-]|$)/i.test(ctxStr(n)))return true;n=n.parentElement;}return false;}function "
         + "inRecCtx(el){var n=el;while(n&&n!==document.body){if(/(^|[\\s_\\-])(recommend|recommended|related|thumbnail|thumbnails|preview|previews|more-videos|side"
-        + "bar|also-watch)([\\s_\\-]|$)/i.test(ctxStr(n)))return true;n=n.parentElement;}return false;}function isGifPrev(v){var c=v.getAttribute('class')||'';if(/"
+        + "bar|also-watch)([\\s_\\-]|$)/i.test(ctxStr(n)))return true;n=n.parentElement;}return false;}function inPlayerCtx(el){var n=el;while(n&&n!==document.body){if(/(^"
+        + "|[\\s_\\-])(player|playbox|dplayer)([\\s_\\-]|$)/i.test(ctxStr(n)))return true;n=n.parentElement;}return false;}function isGifPrev(v){var c=v.getAttribute('class')||'';if(/"
         + "gifVideo|lazyVideo/i.test(c))return true;if(v.hasAttribute&&v.hasAttribute('data-mp4'))return true;return false;}function elHidden(el){if(!el)return t"
         + "rue;if(el.hidden)return true;if(/(^|[\\s_\\-])(displayNone|display-none|hidden|hide|invisible|collapsed)([\\s_\\-]|$)/i.test(ctxStr(el)))return true;var s"
         + "=el.getAttribute?el.getAttribute('style')||'':'';if(/display\\s*:\\s*none/i.test(s)||/visibility\\s*:\\s*hidden/i.test(s))return true;try{var cs=getComput"
@@ -2037,7 +2038,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         + "a-url');if(du){var a2=absUrl(du);if(a2!==ms0)add(a2);}}if(isGifPrev(v)||hasAdMark(v)||inRecCtx(v)||(v.loop&&v.muted))add(vidSrcAny(v));}if(adPlaying()){if(mv0)add(vidSrcAny(mv0));try{var fmA"
         + "=__museFrameMain();if(fmA)add(fmA.v.currentSrc||fmA.v.getAttribute('src')||'');}catch(e3){}/*广告期preloa"
         + "d的m3u8是广告预载,入黑名单堵sniff兜底*/try{var ls=document.querySelectorAll('link[rel=\"preload\"][href*=\".m3u8\"]');for(var li=0;li<ls.length;li++)add(ls[li].href||'');}catch(e2){}}/*声明流永不入黑名单,与mainStream互"
-        + "斥只认声明这一条*/if(decl)out=out.filter(function(u){return u!==decl;});}catch(e){}return out.slice(0,50);}function mediaDefDefault(){try{var ss=docume"
+        + "斥只认声明这一条*/if(decl)out=out.filter(function(u){return u!==decl;});}catch(e){}/*motv4实机:广告HLS清单(/api/playback/ad/{id}/index.m3u8)入黑名单,永不作正片;声明流恰是此形状也不豁免*/try{var __av=document.querySelectorAll('video');for(var __ai=0;__ai<__av.length;__ai++){var __as=vidSrcAny(__av[__ai]);if(__as&&__museAdSegStream(__as))add(__as);}var __ap=document.querySelectorAll('link[rel=preload][href]');for(var __aj=0;__aj<__ap.length;__aj++){if(__museAdSegStream(__ap[__aj].href||''))add(__ap[__aj].href);}if(window.performance&&performance.getEntriesByType){var __ae=performance.getEntriesByType('resource');for(var __ak=0;__ak<__ae.length;__ak++){var __au=__ae[__ak].name||'';if(__museAdSegStream(__au))add(__au);}}}catch(e){}try{if(decl&&__museAdSegStream(decl))add(decl);}catch(e){}return out.slice(0,50);}function mediaDefDefault(){try{var ss=docume"
         + "nt.querySelectorAll('script');for(var i=0;i<ss.length;i++){var t=ss[i].textContent||'';if(t.indexOf('mediaDefinitions')<0)continue;var m;var re1=/\"def"
         + "aultQuality\"\\s*:\\s*true[^}]{0,300}?\"videoUrl\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"/g;while((m=re1.exec(t))!==null){var u=m[1].replace(/\\\\\\//g,'/');if(isStreamUrl"
         + "(u))return u;}var re2=/\"videoUrl\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"[^}]{0,300}?\"defaultQuality\"\\s*:\\s*true/g;while((m=re2.exec(t))!==null){var u2=m[1].replace"
@@ -2125,12 +2126,17 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         + "ry{if(packedSource())return true;}catch(e){}try{if(dp&&dp.line)return true;}catch(e){}try{if(out&&out.length)return true;}catch(e){}try{if(subs&&subs."
         + "length)return true;}catch(e){}try{var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){var s='';try{s=fs[i].getAttribute('src')||fs"
         + "[i].src||'';}catch(e2){}if(s&&(/\\/static\\/player\\//i.test(s)||/dplayer\\.html/i.test(s)||/artplayer\\.html/i.test(s)||/ckplayer\\.html/i.test(s)||/art\\.p"
-        + "hp/i.test(s)))return true;}}catch(e){}return false;}function playerCfg(){try{var c=window.player_aaaa||window.player_data||window.player_config||windo"
+        + "hp/i.test(s)))return true;}}catch(e){}return false;}"
+        + "/*2026-12-08 motv4:声明url(player_aaaa/var player,encrypt 1=unquote 2=base64)或播放器iframe src是watch/html播放器页而非直链流时带回watchUrl,Java侧抓该页提取正片清单;声明已是直链流不带(直链站不触发),过期声明不认*/function __museAdSegStream(u){try{var p=new URL(absUrl(u)).pathname.toLowerCase().split('/');var ctx=false,ad=false;for(var i=0;i<p.length;i++){if(p[i]==='playback'||p[i]==='api')ctx=true;if(p[i]==='ad'||p[i]==='ads')ad=true;}return ctx&&ad;}catch(e){return false;}}function __museWatchDec(u,e){try{u=String(u||'');if(e==1||e=='1')return decodeURIComponent(u);if(e==2||e=='2'){var b=atob(u.replace(/-/g,'+').replace(/_/g,'/'));try{return decodeURIComponent(escape(b));}catch(x){return b;}}return u;}catch(e2){return '';}}function __museWatchOk(u){try{if(!u||!/^https?:\\/\\//i.test(u))return false;if(isStreamUrl(u))return false;var x=new URL(u);if(x.href===location.href)return false;var p=x.pathname.toLowerCase();if(/\\.(js|css|jpe?g|png|gif|webp|svg|ico|json|xml|txt|woff2?|ts|m4s)$/.test(p))return fals"
+        + "e;return /\\.(html?|php|aspx?|jsp)$/.test(p)||/\\/(watch|player|embed|play|video)(\\/|$)/.test(p)||p.indexOf('watch')>=0;}catch(e){return false;}}function __museWatchUrl(){try{var __ds=__museDeclStream();if(__ds&&!__museDeclStale()&&!__museAdSegStream(__ds))return '';var cs=[];try{cs.push(window.player_aaaa,window.player_data,window.player_config,window.MacPlayer,window.player);}catch(e){}try{var dc=__museDeclCfg();if(dc)cs.push(dc);}catch(e){}for(var i=0;i<cs.length;i++){var c=cs[i];if(!c||typeof c!=='object'||typeof c.url!=='string')continue;if(__museDeclStale()&&c===__museDeclCfg())continue;var u=absUrl(__museWatchDec(c.url,c.encrypt));if(__museWatchOk(u))return u;}try{var ss=document.scripts;for(var si=0;si<ss.length&&si<200;si++"
+        + "){var t=ss[si].textContent||'';if(t.length>300000)continue;var m=/(?:player_aaaa|var\\s+player)\\s*=\\s*\\{[^}]{0,2000}?\\}/.exec(t);if(!m)continue;var um=/['\"]url['\"]\\s*:\\s*['\"]([^'\"]+)['\"]/.exec(m[0]);if(!um)continue;var em=/['\"]encrypt['\"]\\s*:\\s*['\"]?(\\d)/.exec(m[0]);var u2=absUrl(__museWatchDec(um[1].replace(/\\\\\\//g,'/'),em?em[1]:0));if(__museWatchOk(u2))return u2;}}catch(e){}var fr=document.querySelectorAll('iframe[src]');for(var j=0;j<fr.length&&j<12;j++){var f=fr[j];try{if(hasAdMark(f)||inRecCtx(f))continue;var au=absUrl(f.getAttribute('src')||'');if(!__museWatchOk(au))continue;var r=f.getBoundingClientRect();var big=r&&r.width>=window.innerWidth*0.5&&r.height>=120;if(big||inPlayerCtx(f)||"
+        + "/\\/(static\\/player|player|embed|watch)\\//i.test(au)||/dplayer\\.html|artplayer\\.html/i.test(au))return au;}catch(e){}}return '';}catch(e){return '';}}"
+        + "function playerCfg(){try{var c=window.player_aaaa||window.player_data||window.player_config||windo"
         + "w.MacPlayer;if(!c)return '';return JSON.stringify(c);}catch(e){return '';}}return JSON.stringify({lines:out,diag:diag,pic:picOf(),player:playerCfg(),c"
         + "urEpName:(dp&&dp.curName)||curEpName,iframeVideo:iframeVideo(),origin:location.origin,vid:vid,sid:sid,ep:curEp,mainStream:(dp&&dp.curUrl)||__museDEs||mainStream("
         + "),mainVideo:mainVideoSrc(),kvsQ:(function(){var k=__museKvsDecl();return k?(k.t||'-'):'';})(),kvsU:(function(){var k=__museKvsDecl();return k?k.u:'';}"
         + ")(),kvsAll:(function(){var k=__museKvsDecl();return k&&k.all?k.all:[];})(),kvsDs:(function(){var k=__museKvsDecl();return k&&k.ds?k.ds:'';})(),adSrcs:"
-        + "adSrcs(),hlsDefs:mediaDefAll(),declMaster:declMasterSrc(),adPlaying:adPlaying()?1:0,subEps:subs,hasMainPlayer:hasMainPlayer()?1:0,tabsFound:(gen?gen.t"
+        + "adSrcs(),hlsDefs:mediaDefAll(),declMaster:declMasterSrc(),watchUrl:__museWatchUrl(),adPlaying:adPlaying()?1:0,subEps:subs,hasMainPlayer:hasMainPlayer()?1:0,tabsFound:(gen?gen.t"
         + "absFound:0),epsFound:(gen?gen.epsFound:0),tabsPending:(gen?gen.tabsPending:0),preloadTabs:(gen?gen.preloadTabs:[]),preloadActive:(gen?gen.preloadActiv"
         + "e:-1),tabLines:((sorted.length===0&&!dp)?1:0)});})()",
     };
@@ -2172,6 +2178,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private volatile String mPushSniffPageUrl = "";
     // push v8：探针带回的主片流（声明地址）+ 广告流黑名单 + 片头广告播放中（PROBE_JS 新字段；切页时清）。
     private volatile String mPushMainStream = "";
+    // 2026-12-08 motv4：探针带回的 watch/html 播放器页（声明 url 非直链或播放器 iframe src；切页时清）。
+    private volatile String mPushWatchUrl = "";
+    // motv4：watch 页清单命中后的一次性推送 Referer（=watch 页，不带 Cookie）；startProbedPlay 用完即清。
+    private volatile String mPushWatchReferer = "";
+    private volatile int mPushWatchSeq = 0;
     /** push v43/v25：探针带回的站方各档 hls（JSON 数组 [{u,h,d}]）与页面声明的主清单——推送多画质升级用（PushMultiRes）。 */
     private volatile String mPushHlsDefs = "";
     private volatile String mPushDeclMaster = "";
@@ -2709,7 +2720,14 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // push v8：放宽——流地址的 .m3u8/.mp4 后缀可能在问号后的参数里（麦田 NB 真流
                 // getM3u8?name=…&url=NBY-xxx.m3u8，路径是 /nby/m3u8/getM3u8）；见 isPushStreamUrl。
                 // push v8：探针黑名单里的广告流不记为候选（只不记、不拦截；浏览器里广告照常放）。
-                if (isPushStreamUrl(reqUrl) && !mPushAdSrcs.contains(reqUrl) && !reqUrl.equals(mPushLastSniff)) {
+                if (isPushStreamUrl(reqUrl) && isAdSegStream(reqUrl) && !mPushAdSrcs.contains(reqUrl)) {
+                    // motv4：/playback/ad/ 段广告清单入黑名单、不记候选/清单（只不记、不拦截，浏览器里广告照常放）。
+                    java.util.Set<String> ads2 = new java.util.HashSet<>(mPushAdSrcs);
+                    ads2.add(reqUrl);
+                    mPushAdSrcs = java.util.Collections.unmodifiableSet(ads2);
+                    if (reqUrl.equals(mPushManifest)) { mPushManifest = ""; mPushManifestHeaders = null; }
+                }
+                if (isPushStreamUrl(reqUrl) && !isAdSegStream(reqUrl) && !mPushAdSrcs.contains(reqUrl) && !reqUrl.equals(mPushLastSniff)) {
                     mPushLastSniff = reqUrl;
                     mPushSniffAt = System.currentTimeMillis();
                     mPushSniffPageUrl = mPushPageUrl;
@@ -2922,6 +2940,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 mPushKvsDs = "";
                 mPushHlsDefs = "";
                 mPushDeclMaster = "";
+                mPushWatchUrl = "";
+                mPushWatchReferer = "";
+                mPushWatchSeq++;
                 mPushAdSrcs = java.util.Collections.emptySet();
                 mPushAdPlaying = false;
                 mPushHasMainPlayer = false;
@@ -3661,13 +3682,16 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             if (raw != null) base.putAll(raw);
             // motv3 补：候选头同样合并当前页面域 Cookie——嗅头可能在登录前捕获、或只有流域字段，
             // PushMultiRes 选中的那套会换给播放器，Cookie 不全正片分片鉴权不过（motv 需整套）。
+            // motv4：watch 页清单的候选头首套保持 Referer=watch 页且不带 Cookie（py 最终播放头口径）；
+            // 合并的整套 Cookie 只进后面的回落候选（当前页/站点根/无 Referer），首套能取到清单就不试它们。
             String mergedCk = mergePushCookies(pushCookieFor(null), pushHdrGet(base, "Cookie"));
-            if (!TextUtils.isEmpty(mergedCk)) {
+            if (!TextUtils.isEmpty(mergedCk) && TextUtils.isEmpty(mPushWatchReferer)) {
                 pushHdrRemove(base, "Cookie");
                 base.put("Cookie", mergedCk);
             }
             if (raw != null && !raw.isEmpty()) sets.add(new LinkedHashMap<>(base));
             Map<String, String> page = new LinkedHashMap<>(base);
+            if (!TextUtils.isEmpty(mergedCk) && !TextUtils.isEmpty(mPushWatchReferer)) page.put("Cookie", mergedCk);
             pushHdrRemove(page, "Referer");
             if (!mPushPageUrl.isEmpty()) page.put("Referer", mPushPageUrl);
             if (TextUtils.isEmpty(pushHdrGet(page, "User-Agent"))) {
@@ -4512,7 +4536,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         boolean show = (isMacCmsPlayPage(mPushPageUrl) && probeLinesUsable()) || (hasFreshPushSniff() && hasMainPlayer()) || hasFreshIframeVideo() || hasPushMainStream() || hasSubEps()
                 // push v12：探针认出线路/选集表且本页有主播放器时也亮钮（gaze 非 MacCMS 地址、枫叶单集 1 线 1 集
                 // 都不在原有亮灯条件里；列表页无表、无主播放器，仍不亮）。
-                || (hasProbeTable() && hasMainPlayer());
+                || (hasProbeTable() && hasMainPlayer()) || !mPushWatchUrl.isEmpty();
         mBinding.pushPlay.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
@@ -4522,7 +4546,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         // TV push v4 fix 3(b)：单片模式第三条路——探针在同源 iframe 里见过视频流（hsck 类）。
         // push v9：单片第四条路——探针主片流可用（多视频单集/单片声明地址）；子帖页走子页解析。
         boolean multi = probeLinesUsable();
-        boolean single = !multi && ((hasFreshPushSniff() && hasMainPlayer()) || hasFreshIframeVideo() || hasPushMainStream());
+        boolean single = !multi && ((hasFreshPushSniff() && hasMainPlayer()) || hasFreshIframeVideo() || hasPushMainStream() || !mPushWatchUrl.isEmpty());
         boolean sub = !multi && !single && hasSubEps();
         // push v12：探针认出线路 tab/选集按钮（有表但不够 multi 格，如枫叶单集、gaze 未嗅流时）
         // 也不弹 toast，走单片续跑取当前集流；取不到流时续跑里报「未检测到可提取的视频地址」。
@@ -4558,6 +4582,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             JSONArray hd = obj.optJSONArray("hlsDefs");
             mPushHlsDefs = hd == null ? "" : hd.toString();
             mPushDeclMaster = obj.optString("declMaster", "");
+            mPushWatchUrl = obj.optString("watchUrl", "");
             java.util.Set<String> ads = new java.util.HashSet<>();
             JSONArray arr = obj.optJSONArray("adSrcs");
             if (arr != null) {
@@ -4574,6 +4599,13 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             // 已把声明流滤出黑名单），而是片头广告被当正片。旧逻辑无条件把 mainStream
             // 从黑名单移除，等于同时放行错流与同址 sniff。现作废这条 mainStream 并保留
             // 黑名单，取流下落到已过滤的 sniff / 无流提示，不推广告。
+            // motv4 实机：mainStream 是 /playback/ad/ 段广告清单时作废并入黑名单（不论 adPlaying 是否检出），
+            // 取流下落到 watch 页抓非 ad master / 已过滤 sniff，永不把广告清单当正片。
+            if (isAdSegStream(mPushMainStream)) {
+                ads.add(mPushMainStream);
+                DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 广告段 mainStream 作废 host=" + hostOfPushUrl(mPushMainStream), false);
+                mPushMainStream = "";
+            }
             String mainVideo = obj.optString("mainVideo", "");
             if (mPushAdPlaying && !TextUtils.isEmpty(mPushMainStream) && mPushMainStream.equals(mainVideo)) {
                 ads.add(mPushMainStream);
@@ -4638,7 +4670,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private void continuePushPlay(boolean allowPreload) {
         // push v8：单片模式（无线路表但 120 秒内嗅到过流）也放行。
         // TV push v4 fix 3(b)：单片模式第三条路——探针在同源 iframe 里见过视频流。
-        if (!probeLinesUsable() && !(hasFreshPushSniff() && hasMainPlayer()) && !hasFreshIframeVideo() && !hasPushMainStream() && !hasProbeTable()) {
+        if (!probeLinesUsable() && !(hasFreshPushSniff() && hasMainPlayer()) && !hasFreshIframeVideo() && !hasPushMainStream() && !hasProbeTable() && mPushWatchUrl.isEmpty()) {
             Notify.show("当前页面未识别到线路/集数");
             return;
         }
@@ -4685,6 +4717,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 mPushKvsDs = "";
                 mPushHlsDefs = "";
                 mPushDeclMaster = "";
+                mPushWatchUrl = "";
                 mPushAdSrcs = java.util.Collections.emptySet();
                 mPushAdPlaying = false;
                 mPushHasMainPlayer = false;
@@ -4705,7 +4738,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 else if (!mPushAdPlaying && !TextUtils.isEmpty(mPushLastSniff) && System.currentTimeMillis() - mPushSniffAt < 120000 && !mPushAdSrcs.contains(mPushLastSniff) && mPushSniffPageUrl.equals(mPushPageUrl)) stream = pushPreferManifest(mPushLastSniff, src, 0);
                 else if (!mPushAdPlaying) stream = pushPreferManifest("", src, 0);
                 if (!stream.isEmpty()) {
-                    startProbedPlay(stream);
+                    // motv4：广告期/渐进 mp4 且有 watch 页时先抓 watch 清单，抓不到回落现流。
+                    final String fstream = stream;
+                    tryPushWatch(fstream, () -> startProbedPlay(fstream));
                     return;
                 }
                 // TV push v4 fix 3(a)：顶层无 video 时，点推那一刻现扫同源 iframe 里的 video
@@ -4719,11 +4754,12 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     else if (!mPushAdPlaying && !TextUtils.isEmpty(mPushIframeVideo) && System.currentTimeMillis() - mPushIframeVideoAt < 120000 && isPushStreamUrl(mPushIframeVideo)) stream2 = mPushIframeVideo;
                     // TV push v4 fix 1：探针 player.url 兜底（player_aaaa 直链；NB 的令牌不是 URL，过不了 isPushStreamUrl 门）。
                     else if (!TextUtils.isEmpty(mPushProbePlayerUrl) && isPushStreamUrl(mPushProbePlayerUrl)) stream2 = mPushProbePlayerUrl;
-                    if (!stream2.isEmpty()) {
-                        startProbedPlay(stream2);
-                        return;
-                    }
-                    Notify.show("未检测到可提取的视频地址");
+                    // motv4：iframe 兜底仍为空/广告期/mp4 时再试 watch 页清单，抓不到回落现逻辑。
+                    final String fstream2 = stream2;
+                    tryPushWatch(fstream2, () -> {
+                        if (!fstream2.isEmpty()) startProbedPlay(fstream2);
+                        else Notify.show("未检测到可提取的视频地址");
+                    });
                 });
             });
         });
@@ -5316,7 +5352,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         // push v43/v25：登记本页站方各档/声明主清单，播放器落地前 PushMultiRes 升级为多画质（不成照原地址）。
         // v54 KVS 档位线路：读到站方声明 ≥2 档时，线路表换成档位线、起播地址换成默认档；别的站 browserLines 原样。
         String browserLines = mPushProbeLines;
-        String kvsLines = buildKvsLines(stream);
+        String kvsLines = TextUtils.isEmpty(mPushWatchReferer) ? buildKvsLines(stream) : null;
         if (kvsLines != null) {
             try {
                 JSONObject merged = TextUtils.isEmpty(mPushProbeLines) ? new JSONObject() : new JSONObject(mPushProbeLines);
@@ -5330,10 +5366,204 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             } catch (Throwable ignored) {
             }
         }
-        PushMultiRes.offer(stream, mPushHlsDefs, mPushDeclMaster);
+        // motv4：watch 页清单不带页面声明档位/主清单升级（那可能是广告或旧声明），只推抓到的清单本身。
+        if (!TextUtils.isEmpty(mPushWatchReferer)) PushMultiRes.offer(stream, "", "");
+        else PushMultiRes.offer(stream, mPushHlsDefs, mPushDeclMaster);
         // push v49/v33：登记候选请求头（原样嗅到 → Referer=当前页 → 不带 Referer），PushMultiRes 取清单时按序试。
         offerPushHeaderSets(stream);
+        mPushWatchReferer = "";
         VideoActivity.startWithHeaders(this, stream, headers, title, flag, episode, null, mPushPageUrl, browserLines, pushPic, origin, vid, sid, nid, metaContent, metaYear, metaArea);
+    }
+
+    /** 2026-12-08 motv4：watch 播放器页抓清单——声明 url（player_aaaa/var player）或播放器 iframe src
+     * 是 watch/html 页而非直链流时（Liu py 同款路径），异步抓该页 HTML 正则提取正片 m3u8。
+     * 触发门（防搞砸其他站）：watchUrl 非直链 html 页，且现取流为空 / 广告期 / 渐进 mp4；
+     * 已取到 m3u8 清单或声明直链（探针不带 watchUrl）不触发。抓不到/超时回落现逻辑。 */
+    /** 2026-12-08 motv4 实机：广告流是 HLS，形状 /api/playback/ad/{id}/index.m3u8（同域 watch 页 Referer）。
+     * 通用结构判定：path 段恰为 ad/ads 且同 path 有 playback/api 上下文段——此类清单永不作正片，
+     * 入广告黑名单；正片 master 清单（/hls/…token 等）无此形状，不受影响。 */
+    static boolean isAdSegStream(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        String s = url.toLowerCase(Locale.US);
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(0, q);
+        int h = s.indexOf('#');
+        if (h >= 0) s = s.substring(0, h);
+        int scheme = s.indexOf("://");
+        if (scheme >= 0) {
+            int slash = s.indexOf('/', scheme + 3);
+            s = slash >= 0 ? s.substring(slash) : "/";
+        }
+        boolean ctx = false, ad = false;
+        for (String seg : s.split("/")) {
+            if (seg.equals("playback") || seg.equals("api")) ctx = true;
+            if (seg.equals("ad") || seg.equals("ads")) ad = true;
+        }
+        return ctx && ad;
+    }
+
+    private boolean pushWatchNeeded(String stream) {
+        String w = mPushWatchUrl;
+        if (TextUtils.isEmpty(w) || !(w.startsWith("http://") || w.startsWith("https://"))) return false;
+        if (isPushStreamUrl(w) || w.equals(mPushPageUrl)) return false;
+        // 广告 HLS 清单（/playback/ad/ 段）不算已取到正片清单，照样抓 watch 页找非 ad master。
+        if (isAdSegStream(stream)) return true;
+        if (!TextUtils.isEmpty(stream) && stream.toLowerCase(Locale.US).contains(".m3u8")) return false;
+        if (mPushAdPlaying || TextUtils.isEmpty(stream)) return true;
+        String sl = stream.toLowerCase(Locale.US);
+        return sl.contains(".mp4");
+    }
+
+    /** 点推取流后先试 watch 页清单，成功以 Referer=watch 页推送（不带 Cookie，Liu py 最终播放头口径）；
+     * 失败跑 fallback（原 stream 推送或原提示/iframe 兜底），行为与三修一致。 */
+    private void tryPushWatch(String stream, Runnable fallback) {
+        if (!pushWatchNeeded(stream)) {
+            if (isAdSegStream(stream)) Notify.show("广告播放中，未检测到正片地址");
+            else fallback.run();
+            return;
+        }
+        final String watch = mPushWatchUrl;
+        final String page = mPushPageUrl;
+        final int seq = ++mPushWatchSeq;
+        // 抓页头在主线程取齐：页面域+watch 域 Cookie 按字段合并（整套登录字段）、WebView UA、
+        // Referer 先站点根（py 口径）后当前页。
+        final String cookie = pushCookieFor(watch);
+        String ua0 = "";
+        try { ua0 = mBinding.web.getSettings().getUserAgentString(); } catch (Throwable ignored) { }
+        if (TextUtils.isEmpty(ua0)) ua0 = Setting.getUa();
+        final String ua = ua0;
+        String root0 = "";
+        try {
+            Uri pu = Uri.parse(page);
+            if (!TextUtils.isEmpty(pu.getScheme()) && !TextUtils.isEmpty(pu.getHost()))
+                root0 = pu.getScheme() + "://" + pu.getHost() + (pu.getPort() > 0 ? ":" + pu.getPort() : "") + "/";
+        } catch (Throwable ignored) { }
+        final String root = root0;
+        DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push motv4 watch页抓清单 host=" + hostOfPushUrl(watch)
+                + " 广告期=" + mPushAdPlaying + " 现流=" + (TextUtils.isEmpty(stream) ? "无" : "mp4"), false);
+        new Thread(() -> {
+            String manifest = null;
+            try {
+                manifest = fetchWatchManifest(watch, cookie, ua, root);
+                if (TextUtils.isEmpty(manifest) && !TextUtils.isEmpty(page) && !page.equals(root))
+                    manifest = fetchWatchManifest(watch, cookie, ua, page);
+            } catch (Throwable ignored) { }
+            final String found = manifest;
+            runOnUiThread(() -> {
+                if (seq != mPushWatchSeq || !page.equals(mPushPageUrl) || isFinishing() || isDestroyed()) return;
+                if (!TextUtils.isEmpty(found) && isPushStreamUrl(found) && !isAdSegStream(found) && !mPushAdSrcs.contains(found)) {
+                    mPushWatchReferer = watch;
+                    Map<String, String> h = new LinkedHashMap<>();
+                    h.put("Referer", watch);
+                    if (!TextUtils.isEmpty(ua)) h.put("User-Agent", ua);
+                    mPushSniffedHeaders = h;
+                    DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push motv4 watch页清单命中 host=" + hostOfPushUrl(found), false);
+                    startProbedPlay(found);
+                } else if (isAdSegStream(stream)) {
+                    // 现流是广告清单：watch 没抓到正片也不推广告，提示等广告过后重试。
+                    DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push motv4 watch页无清单且现流为广告清单，不推", false);
+                    Notify.show("广告播放中，未检测到正片地址");
+                } else {
+                    DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push motv4 watch页无清单，回落现逻辑", false);
+                    fallback.run();
+                }
+            });
+        }, "muse-watch-push").start();
+    }
+
+    private static String hostOfPushUrl(String url) {
+        try {
+            String h = Uri.parse(url).getHost();
+            return h == null ? "" : h;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** GET watch 页 HTML（短超时、限读 512KB、手动跟随至多 3 跳；跳到异 host 时丢 Cookie 防登录态外泄）。 */
+    private static String fetchWatchManifest(String watch, String cookie, String ua, String referer) {
+        String url = watch;
+        String ck = cookie;
+        for (int hop = 0; hop <= 3; hop++) {
+            java.net.HttpURLConnection conn = null;
+            try {
+                conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(3500);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*");
+                if (!TextUtils.isEmpty(ua)) conn.setRequestProperty("User-Agent", ua);
+                if (!TextUtils.isEmpty(referer)) conn.setRequestProperty("Referer", referer);
+                if (!TextUtils.isEmpty(ck)) conn.setRequestProperty("Cookie", ck);
+                int code = conn.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String loc = conn.getHeaderField("Location");
+                    if (TextUtils.isEmpty(loc) || hop == 3) return null;
+                    String next = new java.net.URL(new java.net.URL(url), loc).toString();
+                    if (!hostOfPushUrl(next).equalsIgnoreCase(hostOfPushUrl(url))) ck = null;
+                    url = next;
+                    continue;
+                }
+                if (code < 200 || code >= 300) return null;
+                StringBuilder sb = new StringBuilder();
+                try (java.io.InputStream in = conn.getInputStream();
+                     java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8"))) {
+                    char[] buf = new char[8192];
+                    int n;
+                    while ((n = br.read(buf)) > 0) {
+                        sb.append(buf, 0, n);
+                        if (sb.length() >= 524288) break;
+                    }
+                }
+                return extractWatchManifest(sb.toString(), watch);
+            } catch (Throwable ignored) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
+    /** watch 页 HTML 提取清单：优先 /hls/…m3u8 带 token，其次任意 m3u8 带 token，再任意 m3u8；
+     * 同档含 master 优先。相对地址按 watch 页解析；只认过 isPushStreamUrl 门的地址。 */
+    static String extractWatchManifest(String html, String watch) {
+        if (TextUtils.isEmpty(html)) return null;
+        String s = html.replace("\\/", "/").replace("&amp;", "&").replace("\\u0026", "&");
+        // 协议相对地址补 watch 页 scheme，免得 /hls/ 档把 host 丢掉、按 watch 域解析错。
+        try {
+            String scheme = new java.net.URL(watch).getProtocol();
+            s = Pattern.compile("(?i)([\"\'=:(])//").matcher(s).replaceAll("$1" + scheme + "://");
+        } catch (Throwable ignored) { }
+        Pattern[] tiers = {
+                Pattern.compile("(?i)(?:https?://[^\\s'\"<>\\\\]+)?/hls/[^\\s'\"<>\\\\]*\\.m3u8\\?[^\\s'\"<>\\\\]*token[^\\s'\"<>\\\\]*"),
+                Pattern.compile("(?i)(?:https?://[^\\s'\"<>\\\\]+|(?<![A-Za-z0-9._~%/-]))/[^\\s'\"<>\\\\]*\\.m3u8\\?[^\\s'\"<>\\\\]*token[^\\s'\"<>\\\\]*"),
+                Pattern.compile("(?i)(?:https?://[^\\s'\"<>\\\\]+|(?<![A-Za-z0-9._~%/-]))/[^\\s'\"<>\\\\]*\\.m3u8(?:\\?[^\\s'\"<>\\\\]*)?"),
+                Pattern.compile("(?i)https?://[^\\s'\"<>\\\\]*\\.m3u8(?:\\?[^\\s'\"<>\\\\]*)?"),
+                Pattern.compile("(?i)[A-Za-z0-9._~%/-]*\\.m3u8(?:\\?[^\\s'\"<>\\\\]*)?")
+        };
+        for (Pattern tier : tiers) {
+            Matcher m = tier.matcher(s);
+            String first = null;
+            int seen = 0;
+            while (m.find() && seen < 20) {
+                seen++;
+                String cand = m.group();
+                while (!cand.isEmpty() && ".,;)]}".indexOf(cand.charAt(cand.length() - 1)) >= 0)
+                    cand = cand.substring(0, cand.length() - 1);
+                String abs;
+                try {
+                    abs = new java.net.URL(new java.net.URL(watch), cand).toString();
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (!isPushStreamUrl(abs) || isAdSegStream(abs)) continue;
+                if (abs.toLowerCase(Locale.US).contains("master")) return abs;
+                if (first == null) first = abs;
+            }
+            if (first != null) return first;
+        }
+        return null;
     }
 
     /** 2026-12-08 motv3：合并两份 Cookie（后者同名字段覆盖前者）。站方登录 Cookie 挂在页面域，
@@ -5373,6 +5603,15 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
      * 广告在跨域 iframe 内，Referer 是广告域），整份嗅头不可信，丢弃重建——MissAV 媒体 CDN
      * 空 Referer 放行、错 Referer 403。Referer 为空不算错，保持原样。 */
     private Map<String, String> validatedPushHeaders() {
+        // motv4：同手机——watch 页清单推送头 Referer=watch 页、UA 同浏览器、不带 Cookie。
+        if (!TextUtils.isEmpty(mPushWatchReferer)) {
+            Map<String, String> wh = new LinkedHashMap<>();
+            wh.put("Referer", mPushWatchReferer);
+            String wua = mPushSniffedHeaders == null ? null : getPushHeader(mPushSniffedHeaders, "User-Agent");
+            if (TextUtils.isEmpty(wua)) { try { wua = mBinding.web.getSettings().getUserAgentString(); } catch (Throwable ignored) { } }
+            if (!TextUtils.isEmpty(wua)) wh.put("User-Agent", wua);
+            return wh;
+        }
         Map<String, String> headers = mPushSniffedHeaders;
         String ref = headers == null ? null : getPushHeader(headers, "Referer");
         if (!TextUtils.isEmpty(ref)) {
@@ -5459,6 +5698,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     /** 2026-12-04 push rou：嗅流里的清单（.m3u8 后缀或 H 报的无后缀 HLS）另记一份，不被之后的渐进式 .mp4（广告位小视频循环请求）覆盖；切页清。 */
     private void notePushManifest(String url) {
+        if (isAdSegStream(url)) return;
         mPushManifest = url;
         mPushManifestAt = mPushSniffAt;
         mPushManifestPage = mPushSniffPageUrl;
@@ -5475,7 +5715,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 && !sniff.toLowerCase(Locale.US).contains(".m3u8");
         if (TextUtils.isEmpty(m) || !(sniffMp4 || (mainSrc != null && mainSrc.startsWith("blob:")))) return sniff;
         if (!mPushPageUrl.equals(mPushManifestPage) || mPushManifestAt < since || System.currentTimeMillis() - mPushManifestAt >= 120000) return sniff;
-        if (mPushAdSrcs.contains(m) || m.equals(sniff)) return sniff;
+        if (isAdSegStream(m) || mPushAdSrcs.contains(m) || m.equals(sniff)) return isAdSegStream(sniff) ? "" : sniff;
         if (!TextUtils.isEmpty(sniff) && sniff.toLowerCase(Locale.US).contains(".m3u8")) return sniff;
         mPushLastSniff = m;
         mPushSniffAt = mPushManifestAt;
@@ -5494,7 +5734,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String docHost = clickHostOf(docUrl);
         String pageHost = clickHostOf(mPushPageUrl);
         if (docHost.isEmpty() || !sameSite(docHost, pageHost)) return;
-        if (mPushAdSrcs.contains(url) || url.equals(mPushLastSniff)) return;
+        if (isAdSegStream(url) || mPushAdSrcs.contains(url) || url.equals(mPushLastSniff)) return;
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Referer", docUrl);
         String u = TextUtils.isEmpty(ua) ? Setting.getUa() : ua;
