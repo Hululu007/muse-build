@@ -286,8 +286,12 @@ public class PageSlideView extends View {
             layout.draw(canvas);
             canvas.restore();
         }
-        if (bitmapCache.size() >= 7) {
-            // 缓存超限：回收离当前页最远的一张
+        if (bitmapCache.size() >= 3) {
+            // 审计 P2-19：整页位图缓存 7→3（当前页±1），峰值约 70MB→30MB
+            // （1080×2400 ARGB_8888）。绘制一次只用当前页+目标页（±1），
+            // 回收离当前页最远的一张：缓存满 3 张时最远者距当前页至少 1 页
+            // 且不会是正在绘制的当前页（距 0）或目标页（已命中缓存不走这里），
+            // 不误回收。
             int farthest = -1;
             int farthestDist = -1;
             for (Integer key : bitmapCache.keySet()) {

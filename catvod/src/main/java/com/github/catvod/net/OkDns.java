@@ -31,7 +31,14 @@ public class OkDns implements Dns {
 
     public synchronized void setDoh(Doh item) {
         HttpUrl url = HttpUrl.parse(item.getUrl());
-        this.doh = url == null ? null : new DnsOverHttps.Builder().client(new OkHttpClient()).url(url).bootstrapDnsHosts(item.getHosts()).build();
+        // 审计 P2-16：DoH 查询走应用代理。此前裸 new OkHttpClient() 不带 proxySelector，
+        // 配了代理时 DoH 仍直连、与普通请求分流不一致。不用 OkHttp.client().newBuilder() 衍生：
+        // 衍生会继承 dns=OkDns 自身（DoH 服务器域名解析递归回 lookup()）、Cookie/配置头拦截器，
+        // 以及全局信任证书（DoH 的 TLS 反而从系统校验降级）。只借代理两件套，
+        // 其余保持系统默认（Dns.SYSTEM 解析 DoH 服务器、系统证书校验、默认超时）。
+        // 注：代理规则按 host 匹配，DoH 域名命中规则或系统代理时才走代理，与普通请求同口径。
+        OkHttpClient client = new OkHttpClient.Builder().proxySelector(OkHttp.selector()).proxyAuthenticator(OkHttp.authenticator()).build();
+        this.doh = url == null ? null : new DnsOverHttps.Builder().client(client).url(url).bootstrapDnsHosts(item.getHosts()).build();
         this.supplier = null;
     }
 
