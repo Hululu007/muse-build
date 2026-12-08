@@ -2025,8 +2025,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (items.isEmpty()) refreshWebButton();
     }
 
+    // 审计 P1-13：后台换集表（详情晚到恢复线路、切线路、倒序）时若选集对话框开着，先关掉——
+    // 对话框里是旧集表快照，继续点选会播旧线路的集、写错历史、清掉当前线路选中态（照手机版）。
+    private void dismissEpisodeDialog() {
+        for (androidx.fragment.app.Fragment f : getSupportFragmentManager().getFragments()) {
+            if (f instanceof EpisodeDialog) ((EpisodeDialog) f).dismissAllowingStateLoss();
+        }
+    }
+
     @Override
     public void renderEpisodes(List<Episode> items) {
+        dismissEpisodeDialog();
         setEpisodeAdapter(items);
         if (items == null || items.isEmpty()) refreshWebButton();
     }
@@ -2045,6 +2054,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderReverseEpisodes(List<Episode> items, boolean scroll) {
+        dismissEpisodeDialog();
         setEpisodeAdapter(items);
         if (scroll) mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
         if (items == null || items.isEmpty()) refreshWebButton();

@@ -360,6 +360,8 @@ public class NovelActivity extends BaseActivity {
     private void resolveEpisode(int position, String target) {
         if (mResolving) return;
         mResolving = true;
+        // 审计 P1-11/12：解析开始即记当前章/话——回调回来时与此比对，用户已切走则丢弃迟到结果。
+        mEpisodePosition = position;
         Task.execute(() -> {
             String raw = "";
             Map<String, String> header = null;
@@ -375,7 +377,7 @@ public class NovelActivity extends BaseActivity {
             Map<String, String> map = header;
             runOnUiThread(() -> {
                 mResolving = false;
-                if (isFinishing() || position >= mEpisodeNames.size()) return;
+                if (isFinishing() || position != mEpisodePosition || position >= mEpisodeNames.size()) return;
                 if (url.startsWith("novel://")) {
                     renderTextChapter(position, url);
                 } else if (url.startsWith("pics://")) {

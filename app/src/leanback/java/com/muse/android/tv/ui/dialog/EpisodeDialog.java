@@ -71,6 +71,8 @@ public class EpisodeDialog extends BaseAlertDialog {
     }
 
     public void show(FragmentActivity activity) {
+        // 审计 P2-22：去重守卫（照手机版 EpisodeGridDialog）——遥控连按选集不叠两层相同对话框。
+        for (androidx.fragment.app.Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof EpisodeDialog) return;
         show(activity.getSupportFragmentManager(), null);
         if (activity instanceof EpisodeAdapter.OnClickListener) listener = (EpisodeAdapter.OnClickListener) activity;
     }

@@ -2164,6 +2164,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private String mJumpRelayHost = null;
     private long mJumpChainUntil = 0;
     private boolean mBlankRecovered = false;
+    private Runnable mBlankRecheck; // 审计 P1-1：空白复核延迟任务，新导航/销毁时撤掉（照手机版）
     private int mValidatorLogs = 0;
     private int mPosition;
     private boolean mBarsVisible = true;
@@ -2767,6 +2768,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 }
                 // v96：先藏 webview，等 CLEAN_JS 首扫跑完再显示——hsck 首页顶部 58 条赌博横幅在首扫前会闪约 0.25 秒。
                 mBlankRecovered = false;
+                if (mBlankRecheck != null) view.removeCallbacks(mBlankRecheck);
                 mViewportInjected = false;
                 hideWebForClean(view);
                 if (mForceShowWeb != null) view.removeCallbacks(mForceShowWeb);
@@ -2849,13 +2851,27 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 CookieManager.getInstance().flush();
                 // v100：空白页回滚——被拦的广告跳转有时会把当前页卸成空文档（标题空、无视频、无图），
                 // 点什么都没反应。检出空白就回滚到入口地址一次（mAnchorUrl），避免死在空白页。
-                view.evaluateJavascript("(function(){try{return ((document.title||'').trim()===''&&(document.body?document.body.innerText.trim():'')===''&&document.images.length===0)?'1':'0';}catch(e){return '0';}})()", blankVal -> {
-                    if ("1".equals(blankVal) && !mBlankRecovered && !TextUtils.isEmpty(mAnchorUrl) && !mAnchorUrl.equals(url)) {
+                // 审计 P1-1：照手机版同步——evaluateJavascript 回值带 JSON 引号须先去掉（原电视版
+                // 直接与 "1" 比较恒假、回滚永不触发）；首次检出空白延时 1.5 秒复核仍空白才回滚，
+                // 避免 SPA 壳未水合时标题/正文/图暂时全空被误判。
+                String blankJs = "(function(){try{var t=(document.title||'').trim()==='';var b=(document.body?document.body.innerText.trim():'')==='';var n=document.images.length;return (t?'1':'0')+','+(b?'1':'0')+','+n;}catch(e){return '0,0,0';}})()";
+                view.evaluateJavascript(blankJs, blankVal -> {
+                    String val = blankVal;
+                    if (val != null && val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) val = val.substring(1, val.length() - 1);
+                    if (!"1,1,0".equals(val)) return;
+                    if (mBlankRecovered || TextUtils.isEmpty(mAnchorUrl) || mAnchorUrl.equals(url)) return;
+                    if (mBlankRecheck != null) view.removeCallbacks(mBlankRecheck);
+                    mBlankRecheck = () -> view.evaluateJavascript(blankJs, reVal -> {
+                        String re = reVal;
+                        if (re != null && re.length() >= 2 && re.startsWith("\"") && re.endsWith("\"")) re = re.substring(1, re.length() - 1);
+                        if (!"1,1,0".equals(re)) return;
+                        if (mBlankRecovered || TextUtils.isEmpty(mAnchorUrl) || mAnchorUrl.equals(url)) return;
                         mBlankRecovered = true;
                         DebugLogStore.add("WebPlay", "blank page, reload anchor url=" + mAnchorUrl);
                         applySiteUa(mAnchorUrl);
                         view.loadUrl(mAnchorUrl);
-                    }
+                    });
+                    view.postDelayed(mBlankRecheck, 1500);
                 });
                 // push v1：页完探一次多线表（MacCMS 播放页才够格亮起播放按钮）。
                 mPushPageUrl = url;
@@ -5272,6 +5288,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     @Override
     protected void onPause() {
         mBinding.web.onPause();
+        // 审计 P2-2：切后台把 Cookie 落盘（照手机版 v56），cf_clearance 等验证状态不因进程回收而丢。
+        CookieManager.getInstance().flush();
         super.onPause();
     }
 
@@ -5288,6 +5306,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         if (sLiveBrowser != null && sLiveBrowser.get() == this) sLiveBrowser = null;
         cancelPushProbeRetry();
         if (mBinding != null) {
+            if (mBlankRecheck != null) mBinding.web.removeCallbacks(mBlankRecheck);
             mBinding.web.loadUrl("about:blank");
             mBinding.web.destroy();
         }
