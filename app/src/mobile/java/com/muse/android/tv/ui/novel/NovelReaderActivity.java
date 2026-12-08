@@ -1896,6 +1896,9 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
 
     @Override
     protected void onPause() {
+        // 审计 P1-10：切后台停自动阅读（与电视版 onPause stopAutoScroll 一致），
+        // 否则后台继续滚动/翻页，回来章节已被翻到底。只停滚动，不动 TTS。
+        setAutoScroll(false);
         if (openedOnce) saveProgress();
         super.onPause();
     }
