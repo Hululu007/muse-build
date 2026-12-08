@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.github.catvod.bean.Header;
+import com.github.catvod.net.RedirectFrom;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Util;
 import com.google.common.net.HttpHeaders;
@@ -58,7 +59,28 @@ public class ResponseInterceptor implements Interceptor {
     private Request check(Request request) {
         String host = request.url().host();
         Request.Builder builder = request.newBuilder();
-        for (Header item : headers) if (Util.containOrMatch(host, item.getHost())) Json.toMap(item.getHeader()).forEach(builder::header);
+        // 审计 P1-6：跨 host 重定向的下一跳带 X-Muse-Redirect-From=<源 host> 标记。
+        // 配置 host 写裸域时 containOrMatch 是 contains 匹配（如 example.com 命中
+        // cdn.example.com），不拦的话刚在重定向处清掉的配置头会在这里被重新注入。
+        // 故同时匹配源 host 的配置条目本跳不注入；只匹配目标 host 的（目标站自己的
+        // 配置）照常注入。标记摘除，不外发到服务器。
+        String redirectFrom = request.header("X-Muse-Redirect-From");
+        if (redirectFrom != null) builder.removeHeader("X-Muse-Redirect-From");
+        RedirectFrom tag = request.tag(RedirectFrom.class);
+        for (Header item : headers) {
+            if (!Util.containOrMatch(host, item.getHost())) continue;
+            if (tag != null) {
+                boolean fromMatch = false;
+                for (String from : tag.hosts) if (Util.containOrMatch(from, item.getHost())) { fromMatch = true; break; }
+                if (fromMatch) continue;
+            }
+            if (redirectFrom != null) {
+                boolean fromMatch = false;
+                for (String from : redirectFrom.split(",")) if (Util.containOrMatch(from.trim(), item.getHost())) { fromMatch = true; break; }
+                if (fromMatch) continue;
+            }
+            Json.toMap(item.getHeader()).forEach(builder::header);
+        }
         return builder.build();
     }
 
