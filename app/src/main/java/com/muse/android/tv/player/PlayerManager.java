@@ -98,6 +98,12 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void release() {
+        // 审计 P2-10：release() 自身保证停解析、清 spec，不依赖调用方先 stop()；
+        // 滞后到达的解析回调在 onParseSuccess/onParseError 入口按 player==null 丢弃，
+        // 关键方法判空见各方法（release 后本实例不再复用，服务重建时新建）。
+        stopParse();
+        spec = null;
+        pendingPreload = null;
         App.removeCallbacks(runnable, blankCheck);
         if (player != null) player.removeListener(listener);
         if (engine != null) engine.release();
@@ -115,7 +121,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public Tracks getCurrentTracks() {
-        return player.getCurrentTracks();
+        return player == null ? Tracks.EMPTY : player.getCurrentTracks();
     }
 
     public int getAudioChannelCount() {
@@ -127,19 +133,19 @@ public class PlayerManager implements ParseCallback {
     }
 
     public List<MediaEdition> getCurrentMediaEditions() {
-        return player.getCurrentMediaEditions();
+        return player == null ? java.util.Collections.emptyList() : player.getCurrentMediaEditions();
     }
 
     public MediaItem getCurrentMediaItem() {
-        return player.getCurrentMediaItem();
+        return player == null ? null : player.getCurrentMediaItem();
     }
 
     public int getPlaybackState() {
-        return player.getPlaybackState();
+        return player == null ? Player.STATE_IDLE : player.getPlaybackState();
     }
 
     public boolean isPlaying() {
-        return player.isPlaying();
+        return player != null && player.isPlaying();
     }
 
     public boolean isReleased() {
@@ -175,7 +181,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setMetadata(@NonNull MediaMetadata metadata) {
-        if (spec == null || metadata.equals(spec.getMetadata())) return;
+        if (spec == null || player == null || metadata.equals(spec.getMetadata())) return;
         spec.setMetadata(metadata);
         if (TextUtils.isEmpty(spec.getUrl())) return;
         MediaItem current = player.getCurrentMediaItem();
@@ -187,7 +193,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public float getSpeed() {
-        return player.getPlaybackParameters().speed;
+        return player == null ? 1f : player.getPlaybackParameters().speed;
     }
 
     public boolean isEmpty() {
@@ -211,11 +217,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean isLive() {
-        return player.getCurrentMediaItem() != null && player.isCurrentMediaItemLive();
+        return player != null && player.getCurrentMediaItem() != null && player.isCurrentMediaItemLive();
     }
 
     public boolean isVod() {
-        return player.getCurrentMediaItem() != null && !player.isCurrentMediaItemLive();
+        return player != null && player.getCurrentMediaItem() != null && !player.isCurrentMediaItemLive();
     }
 
     public boolean haveTrack(int type) {
@@ -251,7 +257,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getPosition() {
-        return player.getCurrentPosition();
+        return player == null ? 0 : player.getCurrentPosition();
     }
 
     public String getSizeText() {
@@ -305,7 +311,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getDuration() {
-        return player.getDuration();
+        return player == null ? 0 : player.getDuration();
     }
 
     public String getDurationTime() {
@@ -313,7 +319,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setSub(Sub sub) {
-        if (sub == null || sub.isEmpty()) return;
+        if (sub == null || sub.isEmpty() || engine == null) return;
         if (spec != null) spec.setSub(sub);
         if (engine.addSubtitle(sub)) play();
         else startCurrent();
@@ -354,7 +360,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public float setSpeed(float speed) {
-        if (!player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return getSpeed();
+        if (player == null || !player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return getSpeed();
         player.setPlaybackParameters(player.getPlaybackParameters().withSpeed(SpeedSetting.clamp(speed)));
         return getSpeed();
     }
@@ -379,6 +385,7 @@ public class PlayerManager implements ParseCallback {
         // The MPV player never consumes TrackSelectionParameters overrides;
         // its tracks are selected by native track id through the engine.
         // v54：用户手动关/开视频轨——关掉的不当有声无画处理
+        if (player == null || engine == null) return;
         if (track != null && track.getType() == C.TRACK_TYPE_VIDEO) userVideoOff = !track.isSelected();
         if (isMpvEngine() && engine.setTrackSelection(track)) return;
         TrackUtil.setTrackSelection(player, track);
@@ -469,56 +476,57 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void play() {
-        player.play();
+        if (player != null) player.play();
     }
 
     public void pause() {
-        player.pause();
+        if (player != null) player.pause();
     }
 
     public void stop() {
         App.removeCallbacks(blankCheck);
-        engine.stop();
+        if (engine != null) engine.stop();
         stopParse();
         PlayInfoLog.resetLast();
     }
 
     public void clearMediaItems() {
-        player.clearMediaItems();
+        if (player != null) player.clearMediaItems();
     }
 
     public boolean isRepeatOne() {
-        return player.getRepeatMode() == Player.REPEAT_MODE_ONE;
+        return player != null && player.getRepeatMode() == Player.REPEAT_MODE_ONE;
     }
 
     public void setRepeatOne(boolean repeat) {
-        player.setRepeatMode(repeat ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+        if (player != null) player.setRepeatMode(repeat ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
     }
 
     public void replay(long positionMs) {
+        if (player == null) return;
         if (positionMs == C.TIME_UNSET) player.seekToDefaultPosition();
         else player.seekTo(positionMs);
         player.play();
     }
 
     public void seekTo(long time) {
-        player.seekTo(time);
+        if (player != null) player.seekTo(time);
     }
 
     public long getTextOffsetMs() {
-        return player.isCommandAvailable(Player.COMMAND_GET_TEXT_OFFSET) ? player.getTextOffsetMs() : 0;
+        return player != null && player.isCommandAvailable(Player.COMMAND_GET_TEXT_OFFSET) ? player.getTextOffsetMs() : 0;
     }
 
     public void setTextOffsetMs(long offsetMs) {
-        if (player.isCommandAvailable(Player.COMMAND_SET_TEXT_OFFSET)) player.setTextOffsetMs(offsetMs);
+        if (player != null && player.isCommandAvailable(Player.COMMAND_SET_TEXT_OFFSET)) player.setTextOffsetMs(offsetMs);
     }
 
     public long getAudioOffsetMs() {
-        return player.isCommandAvailable(Player.COMMAND_GET_AUDIO_OFFSET) ? player.getAudioOffsetMs() : 0;
+        return player != null && player.isCommandAvailable(Player.COMMAND_GET_AUDIO_OFFSET) ? player.getAudioOffsetMs() : 0;
     }
 
     public void setAudioOffsetMs(long offsetMs) {
-        if (player.isCommandAvailable(Player.COMMAND_SET_AUDIO_OFFSET)) player.setAudioOffsetMs(offsetMs);
+        if (player != null && player.isCommandAvailable(Player.COMMAND_SET_AUDIO_OFFSET)) player.setAudioOffsetMs(offsetMs);
     }
 
     public void reset() {
@@ -549,7 +557,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void resetTrack() {
-        TrackUtil.reset(player);
+        if (player != null) TrackUtil.reset(player);
     }
 
     public boolean hasNativeMediaInfo() {
@@ -569,6 +577,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void handleDecodeError(PlaybackException e) {
+        if (engine == null || player == null) return;
         if (++retry > 1) callback.onError(engine.getErrorMessage(e));
         else retryDecode(isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD);
     }
@@ -582,6 +591,7 @@ public class PlayerManager implements ParseCallback {
 
     private void setDecode(int decode) {
         this.decode = decode;
+        if (engine == null) return;
         engine.setDecode(decode);
         callback.onDecodeChanged();
     }
@@ -661,6 +671,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void ensureEngine(PlaySpec spec) {
+        if (engine == null || player == null) return;
         if (PlayerEngineFactory.matches(engine, spec, engineOverride)) return;
         PlayerEngine old = engine;
         player.removeListener(listener);
@@ -684,6 +695,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void start(PlaySpec spec, long timeout, long startPositionMs) {
+        if (player == null) return;
         resetBlank();
         this.spec = spec;
         parseSourceUrl = null;
@@ -695,6 +707,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, long startPositionMs) {
+        if (player == null) return;
         stopParse();
         resetBlank();
         pendingStartPositionMs = startPositionMs;
@@ -710,7 +723,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void setMediaItem(long timeout, long startPositionMs) {
-        if (spec == null || spec.getUrl() == null) return;
+        if (spec == null || spec.getUrl() == null || engine == null || player == null) return;
         ensureEngine(spec.checkUa());
         pendingPreload = null;
         initTrack = false;
@@ -737,7 +750,7 @@ public class PlayerManager implements ParseCallback {
 
     private void startPreloadIfReady() {
         PendingPreload preload = pendingPreload;
-        if (preload == null || player.getPlaybackState() != Player.STATE_READY) return;
+        if (preload == null || player == null || engine == null || player.getPlaybackState() != Player.STATE_READY) return;
         pendingPreload = null;
         engine.preload(preload.spec(), preload.startPositionMs());
     }
@@ -770,6 +783,7 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
+        if (player == null) return;
         if (!TextUtils.isEmpty(from)) Notify.show(ResUtil.getString(R.string.parse_from, from));
         if (headers != null) headers.remove(HttpHeaders.RANGE);
         if (upgradeOnParseKey != null && spec != null && upgradeOnParseKey.equals(spec.getKey()) && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
@@ -794,6 +808,7 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseError() {
+        if (player == null) return;
         pendingStartPositionMs = C.TIME_UNSET;
         callback.onError(ResUtil.getString(R.string.error_play_parse));
     }
@@ -880,7 +895,7 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPlayerError(@NonNull PlaybackException e) {
-            if (spec == null) return;
+            if (spec == null || engine == null) return;
             PlayerEngine.ErrorAction action = engine.handleError(e);
             if (action != PlayerEngine.ErrorAction.RECOVERED) App.removeCallbacks(runnable);
             switch (action) {

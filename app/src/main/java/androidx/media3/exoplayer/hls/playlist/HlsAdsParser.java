@@ -33,6 +33,8 @@ public final class HlsAdsParser {
 
   private static final String TAG_DURATION = "#EXTINF";
   private static final String TAG_ENDLIST = "#EXT-X-ENDLIST";
+  private static final String TAG_STREAM_INF = "#EXT-X-STREAM-INF";
+  private static final String TAG_I_FRAME_STREAM_INF = "#EXT-X-I-FRAME-STREAM-INF";
   private static final String TAG_DISCONTINUITY = "#EXT-X-DISCONTINUITY";
   private static final String DEFAULT_GROUP_IDENTIFIER = "NO_PATH";
 
@@ -65,7 +67,11 @@ public final class HlsAdsParser {
    * 被缝进来的广告段来自另一个目录。只认结构，不看段数多少、不看时长。
    */
   public static String process(String m3u8, String playlistUrl) {
-    if (TextUtils.isEmpty(m3u8) || !m3u8.contains(TAG_ENDLIST)) {
+    // 审计 P2-12：multivariant master 原样返回。个别打包器的 master 带 #EXT-X-ENDLIST，
+    // 只看 ENDLIST 会把变体 URI 行当 media segment 分组/剔除、丢画质档位；
+    // 含 STREAM-INF（含 I-FRAME 变体）即主清单，去广告只处理媒体清单。
+    if (TextUtils.isEmpty(m3u8) || !m3u8.contains(TAG_ENDLIST)
+        || m3u8.contains(TAG_STREAM_INF) || m3u8.contains(TAG_I_FRAME_STREAM_INF)) {
       return m3u8;
     }
     Log.d(TAG, "開始執行 HlsAdsParser。");

@@ -413,6 +413,12 @@ public class ImageActivity extends BaseActivity {
 
     /** 条漫占位比例（高/宽）：没见过的图按常见竖图 1.4 占位。 */
     private static final float STRIP_RATIO = 1.4f;
+    /** 条漫解码高度上限（审计 P2-18）：整话一图流的超长图按屏宽等比解码可达
+     *  1920×19200 ≈ 74MB/张（RGB_565），可见+预取多张并存易 OOM。高度封顶
+     *  4096 后 Glide 按比例等比缩小（宽随之变窄、比例不变，占位高度与滚动
+     *  行为不变，显示时由 FIT_CENTER 拉满屏宽）；正常分页漫画解码高远低于
+     *  此值，不受影响。横翻单张不走此路，缩放/平移钳制不变。 */
+    private static final int STRIP_MAX_HEIGHT = 4096;
     /** 已加载过的条漫图真实比例（按格位记），换话时清空。 */
     private final Map<Integer, Float> mStripRatios = new HashMap<>();
 
@@ -438,7 +444,7 @@ public class ImageActivity extends BaseActivity {
         return Glide.with(view).load(model)
                 .format(DecodeFormat.PREFER_RGB_565)
                 .downsample(DownsampleStrategy.FIT_CENTER)
-                .override(stripWidth(), Target.SIZE_ORIGINAL)
+                .override(stripWidth(), STRIP_MAX_HEIGHT)
                 .dontTransform()
                 .listener(new RequestListener<>() {
                     @Override

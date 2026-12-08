@@ -198,6 +198,10 @@ public class NovelActivity extends BaseActivity {
         if (mSiteName == null) mSiteName = "";
         if (mEpisodeNames == null) mEpisodeNames = new ArrayList<>();
         if (mEpisodeUrls == null) mEpisodeUrls = new ArrayList<>();
+        // 审计 P2-21：入口序号钳制（照手机版 parseIntent），越界不再空白无提示、
+        // 按钮显隐也不按越界值算。集名表为空时退用集址表长度。
+        int episodeSize = !mEpisodeNames.isEmpty() ? mEpisodeNames.size() : mEpisodeUrls.size();
+        mEpisodePosition = episodeSize == 0 ? 0 : Math.max(0, Math.min(mEpisodePosition, episodeSize - 1));
         if (mTitle == null) mTitle = "";
         if (isLocal()) loadLocalChapter();
         else parseNovel(novelUrl);
@@ -1085,18 +1089,25 @@ public class NovelActivity extends BaseActivity {
                 return super.onKeyDown(keyCode, event);
             }
         }
-        if (event.getRepeatCount() > 0) return true;
+        // 审计 P2-20：repeat 只拦长按任务相关键（CENTER/ENTER/MENU，防重复
+        // 调度长按任务）；方向键放行，按住可连续滚动/翻屏。控件模式方向键与
+        // OK 已在上面放行给焦点导航（repeat 同样放行），MENU 在控件模式也
+        // 走到这里，长按切换自动滚动的防重入不变。
+        if (event.getRepeatCount() > 0
+                && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_MENU)) return true;
         // 阅读模式按方向键滚动前，工具栏显着先全藏（照漫画版状态机；藏栏走共用 hideControls）。
         if ((keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                 || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
                 && mBinding.titleBar.getVisibility() == View.VISIBLE) hideControls();
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (mAutoScrolling) adjustSpeed(1);
+                // 自动滚动中调速只认首下：方向键 repeat 已放行（P2-20），按住不连跳档。
+                if (mAutoScrolling) { if (event.getRepeatCount() == 0) adjustSpeed(1); }
                 else mBinding.scrollView.smoothScrollBy(0, -300);
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (mAutoScrolling) adjustSpeed(-1);
+                if (mAutoScrolling) { if (event.getRepeatCount() == 0) adjustSpeed(-1); }
                 else mBinding.scrollView.smoothScrollBy(0, 300);
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
