@@ -60,7 +60,11 @@ public class WallConfig extends BaseConfig {
     }
 
     public boolean isWallReady(String url) {
-        return url != null && url.equals(loadedUrl) && Path.wallCache().exists();
+        if (url == null || !Path.wallCache().exists()) return false;
+        if (url.equals(loadedUrl)) return true;
+        // 审计 P2-23：loadedUrl 只是内存字段，冷启动恒为 null，地址没变也整张重下载。
+        // 本地壁纸文件与快照都在、且已存配置地址与目标一致，即视为就绪，不再重下载。
+        return url.equals(getConfig().getUrl()) && Path.wall(0).exists();
     }
 
     @Override

@@ -179,12 +179,18 @@ public class VodConfig extends BaseConfig {
     private void initWall(Config config, JsonObject object) {
         if (Json.isEmpty(object, "wallpaper")) return;
         this.wall = Json.safeString(object, "wallpaper");
+        // 审计 P1-14+P2-23：先在换配置前判定地址是否与已存一致、本地文件是否就绪——
+        // 地址与已存一致时 needSync 也为 true，但这不等于地址变了；无条件 putWall(0)
+        // 会把用户选的内置壁纸 1/2/3 每次冷启动重置回 VOD 壁纸，地址没变也整张重下载。
+        // 只有地址真的变了才切回 VOD 壁纸并下载；地址没变只在本地文件缺失时补下载。
+        boolean sameUrl = wall.equals(WallConfig.get().getConfig().getUrl());
+        boolean ready = sameUrl && WallConfig.get().isWallReady(wall);
         Config temp = Config.find(wall, config.getName(), WALL).save();
         boolean sync = WallConfig.get().needSync(wall);
         if (sync) {
             WallConfig.get().config(temp.update());
-            Setting.putWall(0);
-            if (!WallConfig.get().isWallReady(wall)) WallConfig.get().load(new Callback());
+            if (!sameUrl) Setting.putWall(0);
+            if (!ready) WallConfig.get().load(new Callback());
         }
     }
 
