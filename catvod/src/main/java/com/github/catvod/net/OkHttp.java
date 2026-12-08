@@ -14,6 +14,7 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
@@ -41,6 +42,9 @@ public class OkHttp {
     private OkProxySelector selector;
     private OkHttpClient client;
     private OkHttpClient player;
+    /** 审计 P2-9：按 timeout 缓存的衍生 client（见 client(long)）。 */
+    private final ConcurrentHashMap<Long, OkHttpClient> timeoutClients = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, OkHttpClient> noRedirectClients = new ConcurrentHashMap<>();
     private OkDns dns;
 
     public static OkHttp get() {
@@ -88,7 +92,19 @@ public class OkHttp {
     }
 
     public static OkHttpClient client(long timeout) {
-        return client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).build();
+        // 审计 P2-9：按 timeout 值缓存衍生 client 复用。衍生 client 本就与 client() 共享
+        // 连接池与 Dispatcher（newBuilder 语义），缓存省的是每次 newBuilder 的拦截器列表拷贝；
+        // 各调用点的 timeout 都是常量，另设上限防异常调用方用连续变化的 timeout 撑大缓存
+        // （超限现建不缓存）。putIfAbsent 竞态下多建的那个直接丢弃（无连接、无线程，GC 即可）。
+        ConcurrentHashMap<Long, OkHttpClient> cache = get().timeoutClients;
+        OkHttpClient cached = cache.get(timeout);
+        if (cached != null) return cached;
+        OkHttpClient created = client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).build();
+        if (cache.size() < 32) {
+            OkHttpClient raced = cache.putIfAbsent(timeout, created);
+            if (raced != null) return raced;
+        }
+        return created;
     }
 
     public static OkHttpClient noRedirect() {
@@ -96,9 +112,18 @@ public class OkHttp {
     }
 
     public static OkHttpClient noRedirect(long timeout) {
+        // 同 client(long)：按 timeout 缓存衍生 client（P2-9）。
+        ConcurrentHashMap<Long, OkHttpClient> cache = get().noRedirectClients;
+        OkHttpClient cached = cache.get(timeout);
+        if (cached != null) return cached;
         OkHttpClient.Builder builder = client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false);
         builder.interceptors().removeIf(item -> item instanceof ProxyRedirectInterceptor);
-        return builder.build();
+        OkHttpClient created = builder.build();
+        if (cache.size() < 32) {
+            OkHttpClient raced = cache.putIfAbsent(timeout, created);
+            if (raced != null) return raced;
+        }
+        return created;
     }
 
     public static OkHttpClient client(boolean redirect, long timeout) {

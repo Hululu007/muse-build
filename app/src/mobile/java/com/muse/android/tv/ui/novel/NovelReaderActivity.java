@@ -475,6 +475,8 @@ public class NovelReaderActivity extends BaseActivity implements NovelSettingsDi
 
     /** 打开指定章节：正文已在内存则直接渲染，否则回源拉取。 */
     private void open(int position) {
+        // 审计 P2-21：入口越界守卫（原只靠调用方钳制），越界直接不打开。
+        if (position < 0 || position >= targets.size()) return;
         if (openedOnce && position != index) saveProgress();
         openedOnce = true;
         index = position;

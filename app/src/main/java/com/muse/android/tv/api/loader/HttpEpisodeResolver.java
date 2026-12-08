@@ -42,14 +42,20 @@ import com.muse.android.tv.App;
 import com.muse.android.tv.player.NbReferer;
 import com.muse.android.tv.setting.Setting;
 import com.muse.android.tv.utils.Sniffer;
+import com.muse.android.tv.utils.Task;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.URLDecoder;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -63,6 +69,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import okhttp3.MediaType;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
@@ -73,10 +80,21 @@ public class HttpEpisodeResolver {
     private static final int MAX_REDIRECTS = 3;
     private static final int MAX_CANDIDATES = 8;
     private static final int LOG_URL_LEN = 90;
+    /**
+     * 审计 P2-14：get() 限读上限。此前 body.string() 整包进内存，误当 HTML 的媒体流可致内存暴涨。
+     * 播放页/Provide 全集表正常在数百 KB 级，但长剧集表页（上万集链接）可破 2MB，故取 4MB 防误伤。
+     */
+    private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
+    /** 审计 P2-14：解析缓存 TTL 与容量上限（此前永不过期、无限增长，过期签名整进程复用）。 */
+    private static final long CACHE_TTL_MS = 30 * 60 * 1000L;
+    private static final long SHOW_CACHE_TTL_MS = 60 * 60 * 1000L;
+    private static final int CACHE_MAX = 256;
+    private static final int SHOW_CACHE_MAX = 64;
+    private static final int PARSE_CACHE_MAX = 64;
 
     private static final Map<String, Resolved> CACHE = new ConcurrentHashMap<>();
     /** 每部剧的 L0 全量表：key = origin + "\n" + vid，value = 按线路分的集表。 */
-    private static final Map<String, List<List<Ep>>> SHOW_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, ShowEntry> SHOW_CACHE = new ConcurrentHashMap<>();
     /**
      * 审计 P1-9：Provide API 不可用标记，key = origin + "\n" + vid，value = 冷却到期时刻。
      * 只有确证关闭（404/410、200 且 JSON 空表）才记 Long.MAX_VALUE（本会话内不再重试）；
@@ -129,10 +147,23 @@ public class HttpEpisodeResolver {
     private static final class Resolved {
         final String url;
         final Map<String, String> headers;
+        /** 审计 P2-14：写入时刻，CACHE_TTL_MS 过期与容量淘汰按它判。 */
+        final long at;
 
         Resolved(String url, Map<String, String> headers) {
             this.url = url;
             this.headers = headers;
+            this.at = System.currentTimeMillis();
+        }
+    }
+
+    private static final class ShowEntry {
+        final List<List<Ep>> show;
+        final long at;
+
+        ShowEntry(List<List<Ep>> show) {
+            this.show = show;
+            this.at = System.currentTimeMillis();
         }
     }
 
@@ -186,13 +217,19 @@ public class HttpEpisodeResolver {
             return;
         }
         Resolved hit = CACHE.get(pageUrl);
+        if (hit != null && System.currentTimeMillis() - hit.at > CACHE_TTL_MS) {
+            CACHE.remove(pageUrl, hit);
+            hit = null;
+        }
         // 2026-11-30 fix9：缓存里的 NB getM3u8 是限时地址（约 3 秒作废），不复用、照常现解。
         Resolved cached = hit != null && NbReferer.isNb(hit.url) ? null : hit;
         if (cached != null) {
             new Handler(Looper.getMainLooper()).post(() -> callback.onResolved(cached.url, cached.headers));
             return;
         }
-        new Thread(new HttpEpisodeResolver(pageUrl, origin, vid, callback)::run).start();
+        // 审计 P2-14：解析改走有界线程池（Task.submitLarge 20 线程），不再每次新建裸线程；
+        // 不用 Task.submit（5 线程共享池，解析单次可占数十秒会饿死配置加载等共用者）。
+        Task.submitLarge(new HttpEpisodeResolver(pageUrl, origin, vid, callback)::run);
     }
 
     /**
@@ -205,7 +242,9 @@ public class HttpEpisodeResolver {
             if (callback != null) new Handler(Looper.getMainLooper()).post(callback::onFailed);
             return;
         }
-        new Thread(new HttpEpisodeResolver(pageUrl, origin, vid, callback)::run).start();
+        // 审计 P2-14：解析改走有界线程池（Task.submitLarge 20 线程），不再每次新建裸线程；
+        // 不用 Task.submit（5 线程共享池，解析单次可占数十秒会饿死配置加载等共用者）。
+        Task.submitLarge(new HttpEpisodeResolver(pageUrl, origin, vid, callback)::run);
     }
 
     private void run() {
@@ -312,7 +351,7 @@ public class HttpEpisodeResolver {
             return;
         }
         HttpEpisodeResolver worker = new HttpEpisodeResolver(pageUrl, "", "", null);
-        new Thread(() -> {
+        Task.submitLarge(() -> {
             List<Ep> done = worker.resolveSubPagesSync(subs);
             if (done.isEmpty()) {
                 logError("L5 subpages fail all n=" + subs.size());
@@ -332,7 +371,7 @@ public class HttpEpisodeResolver {
             } catch (Exception e) {
                 mainHandler.post(callback::onFailed);
             }
-        }).start();
+        });
     }
 
     /** 并行取子页（上限 20 路），按原顺序收结果、跳过取不到视频的集。 */
@@ -483,8 +522,10 @@ public class HttpEpisodeResolver {
     /** 取回并缓存整部剧的全线全集表；API 失败/无可用数据则记 closed，之后同一部剧不再请求。 */
     private List<List<Ep>> loadShow(Map<String, String> headers) {
         String key = origin + "\n" + vid;
-        List<List<Ep>> cached = SHOW_CACHE.get(key);
-        if (cached != null) return cached;
+        pruneApiClosed();
+        ShowEntry cached = SHOW_CACHE.get(key);
+        if (cached != null && System.currentTimeMillis() - cached.at <= SHOW_CACHE_TTL_MS) return cached.show;
+        if (cached != null) SHOW_CACHE.remove(key, cached);
         Long closedUntil = API_CLOSED_UNTIL.get(key);
         if (closedUntil != null && System.currentTimeMillis() < closedUntil) {
             return null;
@@ -523,7 +564,8 @@ public class HttpEpisodeResolver {
             return null;
         }
         API_CLOSED_UNTIL.remove(key);
-        SHOW_CACHE.put(key, show);
+        SHOW_CACHE.put(key, new ShowEntry(show));
+        trimShowCache();
         int total = 0;
         for (List<Ep> line : show) total += line.size();
         log("L0 api open http=" + res.code + " lines=" + show.size() + " eps=" + total);
@@ -783,7 +825,10 @@ public class HttpEpisodeResolver {
                     if (!TextUtils.isEmpty(m.group(2))) table.put(m.group(1), m.group(2).replace("\\/", "/"));
                 }
             }
-            if (!table.isEmpty()) PARSE_CACHE.put(host, table);
+            if (!table.isEmpty()) {
+                PARSE_CACHE.put(host, table);
+                trimParseCache();
+            }
         }
         String prefix = table.get(from);
         return prefix == null ? "" : prefix;
@@ -1053,13 +1098,89 @@ public class HttpEpisodeResolver {
                     continue;
                 }
                 ResponseBody body = res.body();
-                return new HttpResult(code, body == null ? "" : body.string(), res.request().url().toString());
+                return new HttpResult(code, body == null ? "" : readBody(body), res.request().url().toString());
             } catch (Exception e) {
                 // catch 里 res 已出作用域（try-with-resources 变量只在 try 块内可见）；异常时无响应，cur 即最后一次请求地址。
                 return new HttpResult(-1, "", cur);
             }
         }
         return new HttpResult(-1, "", cur);
+    }
+
+    /**
+     * 审计 P2-14：限读正文，最多读 MAX_BODY_BYTES、超出截断（见常量注释）。
+     * 字符集口径与 ResponseBody.string() 一致：Content-Type 声明优先，缺省 UTF-8，剥 UTF-8 BOM。
+     */
+    private static String readBody(ResponseBody body) throws Exception {
+        Charset charset = StandardCharsets.UTF_8;
+        MediaType type = body.contentType();
+        if (type != null && type.charset() != null) charset = type.charset();
+        try (InputStream in = body.byteStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while (total <= MAX_BODY_BYTES && (n = in.read(buf, 0, Math.min(buf.length, MAX_BODY_BYTES + 1 - total))) != -1) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+            if (total > MAX_BODY_BYTES) log("get body truncated at " + MAX_BODY_BYTES + " bytes");
+            byte[] bytes = out.toByteArray();
+            int offset = bytes.length >= 3 && bytes[0] == (byte) 0xEF && bytes[1] == (byte) 0xBB && bytes[2] == (byte) 0xBF ? 3 : 0;
+            int length = Math.min(bytes.length - offset, MAX_BODY_BYTES);
+            return new String(bytes, offset, length, charset);
+        }
+    }
+
+    /** 审计 P2-14：CACHE 超容量时先清过期条目，再按写入时刻淘汰最旧的。 */
+    private static void trimCache() {
+        if (CACHE.size() <= CACHE_MAX) return;
+        long now = System.currentTimeMillis();
+        CACHE.entrySet().removeIf(e -> now - e.getValue().at > CACHE_TTL_MS);
+        while (CACHE.size() > CACHE_MAX) {
+            String eldest = null;
+            long eldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, Resolved> e : CACHE.entrySet()) {
+                if (e.getValue().at < eldestAt) {
+                    eldestAt = e.getValue().at;
+                    eldest = e.getKey();
+                }
+            }
+            if (eldest == null || CACHE.remove(eldest) == null) break;
+        }
+    }
+
+    private static void trimShowCache() {
+        if (SHOW_CACHE.size() <= SHOW_CACHE_MAX) return;
+        long now = System.currentTimeMillis();
+        SHOW_CACHE.entrySet().removeIf(e -> now - e.getValue().at > SHOW_CACHE_TTL_MS);
+        while (SHOW_CACHE.size() > SHOW_CACHE_MAX) {
+            String eldest = null;
+            long eldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, ShowEntry> e : SHOW_CACHE.entrySet()) {
+                if (e.getValue().at < eldestAt) {
+                    eldestAt = e.getValue().at;
+                    eldest = e.getKey();
+                }
+            }
+            if (eldest == null || SHOW_CACHE.remove(eldest) == null) break;
+        }
+    }
+
+    private static void trimParseCache() {
+        if (PARSE_CACHE.size() <= PARSE_CACHE_MAX) return;
+        Iterator<String> it = PARSE_CACHE.keySet().iterator();
+        while (PARSE_CACHE.size() > PARSE_CACHE_MAX && it.hasNext()) {
+            it.next();
+            it.remove();
+        }
+    }
+
+    /** API_CLOSED_UNTIL 只清已到期的冷却标记；确证关闭（Long.MAX_VALUE）不淘汰，口径不变（第二批逻辑）。 */
+    private static void pruneApiClosed() {
+        if (API_CLOSED_UNTIL.size() <= CACHE_MAX) return;
+        long now = System.currentTimeMillis();
+        API_CLOSED_UNTIL.entrySet().removeIf(e -> e.getValue() != Long.MAX_VALUE && e.getValue() < now);
     }
 
     /** HEAD：手动跟随 3xx，返回最终状态码；异常/超时返回 -1。 */
@@ -1307,6 +1428,7 @@ public class HttpEpisodeResolver {
 
     private void finish(String url, Map<String, String> headers, String layer) {
         CACHE.put(pageUrl, new Resolved(url, headers));
+        trimCache();
         log("OK layer=" + layer + " stream-domain=" + hostOf(url) + " stream=" + trunc(url));
         main.post(() -> callback.onResolved(url, headers));
     }

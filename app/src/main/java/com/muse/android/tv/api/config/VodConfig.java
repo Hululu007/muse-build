@@ -183,15 +183,37 @@ public class VodConfig extends BaseConfig {
         // 地址与已存一致时 needSync 也为 true，但这不等于地址变了；无条件 putWall(0)
         // 会把用户选的内置壁纸 1/2/3 每次冷启动重置回 VOD 壁纸，地址没变也整张重下载。
         // 只有地址真的变了才切回 VOD 壁纸并下载；地址没变只在本地文件缺失时补下载。
-        boolean sameUrl = wall.equals(WallConfig.get().getConfig().getUrl());
+        Config stored = WallConfig.get().getConfig();
+        boolean sameUrl = wall.equals(stored.getUrl());
         boolean ready = sameUrl && WallConfig.get().isWallReady(wall);
         Config temp = Config.find(wall, config.getName(), WALL).save();
-        boolean sync = WallConfig.get().needSync(wall);
+        // 审计 P2-24：手动挑选的壁纸靠独立来源标记保护（WallConfig.load 打标），
+        // 不再靠名字相等区分——手动壁纸与 VOD 配置同名、之后 VOD 壁纸地址变化
+        // 也不覆盖。旧数据无标记时退回旧判定（已存壁纸名与 VOD 配置名相等视为
+        // 来自 VOD、地址变了跟随；名字不同视为手动、不覆盖），与标记上线前
+        // 行为一致；本次同步落定或用户下次手动挑选后即有标记。
+        boolean manual = WallConfig.isManualWall(stored.getUrl());
+        // 地址没变（sameUrl）照第一批逻辑走：不重置内置壁纸、只在本地文件
+        // 缺失时补下载，手动壁纸恰与 VOD 地址相同也不例外（标记仍保护它）。
+        boolean sync = sameUrl || (!manual && (WallConfig.get().needSync(wall)
+                || WallConfig.isVodWall()
+                || (!WallConfig.hasWallSourceMark(stored.getUrl()) && isWallFromVod(stored, config))));
         if (sync) {
             WallConfig.get().config(temp.update());
-            if (!sameUrl) Setting.putWall(0);
+            if (!sameUrl) {
+                Setting.putWall(0);
+                WallConfig.markVodWall();
+            }
             if (!ready) WallConfig.get().load(new Callback());
         }
+    }
+
+    /** 旧数据兼容判定（P2-24）：无来源标记时，已存壁纸名与 VOD 配置名相等
+     *  视为壁纸来自该 VOD 配置。有标记时不走这里（手动标记优先保护、
+     *  VOD 标记直接跟随），同名手动壁纸不再被误覆盖。 */
+    private boolean isWallFromVod(Config stored, Config config) {
+        return stored != null && !TextUtils.isEmpty(stored.getName())
+                && stored.getName().equals(config.getName());
     }
 
     private void initSite(Config config, JsonObject object) {

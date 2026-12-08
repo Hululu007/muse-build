@@ -38,6 +38,11 @@ import okhttp3.Response;
 public class ParseJob implements ParseCallback {
 
     private final AtomicBoolean done = new AtomicBoolean();
+    /** 审计 P2-15：superParse 的 Web 分支完成信号只 countDown 一次。 */
+    private final AtomicBoolean webCounted = new AtomicBoolean();
+    private volatile CountDownLatch webLatch;
+    /** 审计 P2-15：stop() 已执行标志，防 App.post 迟到造出孤儿 WebView。 */
+    private volatile boolean stopped;
     private final List<CustomWebView> webViews;
     private ExecutorService executor;
     private ExecutorService infinite;
@@ -140,9 +145,13 @@ public class ParseJob implements ParseCallback {
         List<Parse> webs = VodConfig.get().getParses(0, flag);
         int count = json.size() + (webs.isEmpty() ? 0 : 1);
         CountDownLatch latch = new CountDownLatch(count);
+        // 审计 P2-15：Web 分支的完成由 onParseSuccess/onParseError 回调 countDownWeb() 信号，
+        // 不再靠 stop() 的 shutdownNow 中断 await 才能返回；await 本身加超时兜底，
+        // WebView 挂住不回调时到 TIMEOUT_PARSE_DEF 自行收尾，不占 executor 等定时取消。
+        if (!webs.isEmpty()) webLatch = latch;
         for (Parse item : json) infinite.execute(() -> jsonParse(latch, item, webUrl));
         if (!webs.isEmpty()) startWeb(webs, webUrl);
-        latch.await();
+        latch.await(Constant.TIMEOUT_PARSE_DEF, TimeUnit.MILLISECONDS);
         onParseError();
     }
 
@@ -263,7 +272,20 @@ public class ParseJob implements ParseCallback {
         if (!WebViewUtil.support()) {
             onParseError();
         } else {
-            App.post(() -> webViews.add(CustomWebView.create(App.get()).start(key, from, headers, url, click, this, !url.contains("player/?url="))));
+            App.post(() -> {
+                // 审计 P2-15：stop() 已跑过就不再建 WebView；建完登记时在同锁内复查，
+                // 与 stopWeb() 的拷贝+清空互斥，避免造出无人销毁的孤儿 WebView。
+                if (stopped) return;
+                CustomWebView webView = CustomWebView.create(App.get()).start(key, from, headers, url, click, this, !url.contains("player/?url="));
+                synchronized (webViews) {
+                    if (!stopped) {
+                        webViews.add(webView);
+                        return;
+                    }
+                }
+                webView.stop(false);
+                webView.destroy();
+            });
         }
     }
 
@@ -273,9 +295,16 @@ public class ParseJob implements ParseCallback {
         return headers.isEmpty() ? parse.getHeader() : headers;
     }
 
+    /** superParse 的 Web 分支完成信号：成功/失败回调都算完成，只信号一次（json 分支先成功时同样释放，latch 提前归零后 onParseError 被 done 挡下）。 */
+    private void countDownWeb() {
+        CountDownLatch latch = webLatch;
+        if (latch != null && webCounted.compareAndSet(false, true)) latch.countDown();
+    }
+
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
         if (!done.compareAndSet(false, true)) return;
+        countDownWeb();
         App.post(() -> {
             if (callback != null) callback.onParseSuccess(headers, url, from);
             stop();
@@ -285,6 +314,7 @@ public class ParseJob implements ParseCallback {
     @Override
     public void onParseError() {
         if (!done.compareAndSet(false, true)) return;
+        countDownWeb();
         App.post(() -> {
             if (callback != null) callback.onParseError();
             stop();
@@ -292,12 +322,17 @@ public class ParseJob implements ParseCallback {
     }
 
     private void stopWeb() {
-        for (CustomWebView webView : webViews) webView.stop(false);
-        for (CustomWebView webView : webViews) webView.destroy();
-        if (!webViews.isEmpty()) webViews.clear();
+        List<CustomWebView> views;
+        synchronized (webViews) {
+            views = new ArrayList<>(webViews);
+            webViews.clear();
+        }
+        for (CustomWebView webView : views) webView.stop(false);
+        for (CustomWebView webView : views) webView.destroy();
     }
 
     public void stop() {
+        stopped = true;
         if (executor != null) executor.shutdownNow();
         if (infinite != null) infinite.shutdownNow();
         infinite = null;
