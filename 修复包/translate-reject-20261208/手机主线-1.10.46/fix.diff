@@ -1,0 +1,151 @@
+--- a/app/src/main/java/com/muse/android/tv/utils/Translator.java
++++ b/app/src/main/java/com/muse/android/tv/utils/Translator.java
+@@ -64,7 +64,8 @@
+  * 同一条文本按顺序逐个试，前一个翻出来就结束，后面的不请求（不并发竞速）；失败/超时/限流才轮到下一个；全失败显示原文。
+  * 连不上（DNS 失败、连接被拒/超时、TLS 被掐）或 429 → 该接口跳过 10 分钟；连接超时约 2 秒，读超时约 4 秒。
+  * 中文字符 ≥30% 不翻；含假名判定为日文（接口 sl/from 均为 auto 自动识别），不受汉字占比限制——日文汉字与中文同码位，
+- * 只按汉字占比会把「進撃の巨人」这类误判成中文不翻。纯汉字（无假名）分不出中日，按中文不翻。结果按原文缓存。
++ * 只按汉字占比会把「進撃の巨人」这类误判成中文不翻。纯汉字（无假名）分不出中日，按中文不翻。结果按原文缓存；接口把原文原样退回（或只改空白/标点）视为没翻，
++ * 拒收并轮到下一个接口，原文不进缓存——原文末尾带个汉字时只查「含中文」会误收（如长英文标题末尾的「色」）。
+  * 先显示原文，译文回来再替换，不阻塞任何加载。浏览器、字幕不做。
+  */
+ public final class Translator {
+@@ -317,6 +318,8 @@
+     /** 已确认连得上的接口（收到过 HTTP 响应）。没确认的接口同一时刻只让一个请求去探，其余直接轮到下一个。 */
+     static final Set<String> REACHED = ConcurrentHashMap.newKeySet();
+     private static final Set<String> PROBING = ConcurrentHashMap.newKeySet();
++    /** 长文本只有部分块翻出来的原文 key：这次显示拼好的结果，但不缓存，免得没翻的那块原文被当译文定死。 */
++    private static final Set<String> PARTIAL = ConcurrentHashMap.newKeySet();
+     // 以下三个只在主线程读写
+     private static final Map<String, List<Sink>> WAIT = new HashMap<>();
+     private static final LinkedHashSet<String> QUEUE = new LinkedHashSet<>();
+@@ -708,7 +711,9 @@
+     }
+ 
+     private static void deliver(String key, String out) {
+-        if (out != null) CACHE.put(key, out);
++        // 原文（或部分原文）不当译文缓存：下次显示这条时还会重试，不会永远卡在原文。
++        if (out != null && !PARTIAL.remove(key) && !sameText(out, key)) CACHE.put(key, out);
++        else PARTIAL.remove(key);
+         List<Sink> list = WAIT.remove(key);
+         if (list == null || !isOn()) return;
+         for (Sink sink : list) if (sink.alive()) sink.done(out);
+@@ -762,6 +767,34 @@
+         return out != null && hasCjk(out) && !hasKana(out);
+     }
+ 
++    /**
++     * 带原文的验收：除含中文/不残留假名外，还拒收与原文相同（或仅空白/标点差异）的返回。
++     * 接口自动识别跑偏时会把原文原样退回；原文里只要带一个汉字（如长英文标题末尾的「色」），
++     * 只查「含中文」就会误收、挡住后面接口回退，还把原文缓存成译文。拒收后轮到下一个接口。
++     */
++    static boolean usableOut(String out, String src) {
++        return usableOut(out) && !sameText(out, src);
++    }
++
++    /** 去掉空白和标点/符号、字母转小写后是否相同（只剩字母/数字/汉字/假名比对）。 */
++    static boolean sameText(String a, String b) {
++        return a != null && b != null && norm(a).equals(norm(b));
++    }
++
++    private static String norm(String s) {
++        StringBuilder sb = new StringBuilder(s.length());
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (Character.isLetterOrDigit(c)) sb.append(Character.toLowerCase(c));
++        }
++        return sb.toString();
++    }
++
++    /** 谷歌词典等接口会把换行返回成字面的 \n 两字符，还原成真换行再验收/显示（合批时也能正常按行拆）。 */
++    static String unescape(String out) {
++        return out == null ? null : out.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n");
++    }
++
+     static boolean hasCjk(String text) {
+         if (text == null) return false;
+         for (int i = 0; i < text.length(); i++) {
+@@ -804,8 +837,8 @@
+         try {
+             String out = a.call(q);
+             if (out == null) return null;
+-            out = out.trim();
+-            return !out.isEmpty() && usableOut(out) ? Trans.s2t(out) : null;
++            out = unescape(out).trim();
++            return !out.isEmpty() && usableOut(out, q) ? Trans.s2t(out) : null;
+         } catch (Throwable e) {
+             if (unreachable(e)) kill(a);
+             return null;
+@@ -838,27 +871,34 @@
+ 
+     /**
+      * 列表短文本：按接口顺序，支持合批的接口把剩下的多条用换行拼成一次请求、按行拆回；
+-     * 行数对得上就算这个接口答完了（某行没有中文就保持原文，不再问后面的接口）；行数对不上、或接口不支持合批（自定义接口默认不合批），
+-     * 就用这个接口逐条翻。接口整批失败才轮到下一个接口，只问还没翻出来的那些。
++     * 行数对得上时翻好的行收下，某行验收不过（没中文/残留假名/原样退回）不直接定原文，
++     * 留给下一个接口逐条翻；行数对不上、或接口不支持合批（自定义接口默认不合批），
++     * 就用这个接口逐条翻。只问还没翻出来的那些，全失败才显示原文。
+      */
+     static Map<String, String> translateBatch(List<String> batch, List<Api> apis) {
+         Map<String, String> res = new HashMap<>();
+         List<String> pending = new ArrayList<>(batch);
++        boolean batchFailed = false;
+         for (Api a : apis) {
+             if (pending.isEmpty()) break;
+             if (!usable(a)) continue;
+-            if (a.batch && pending.size() > 1) {
++            if (a.batch && pending.size() > 1 && !batchFailed) {
+                 String out = attempt(a, TextUtils.join("\n", pending));
+                 if (out == null) continue;
+                 List<String> lines = new ArrayList<>(Arrays.asList(out.replace("\r", "").split("\n", -1)));
+                 while (!lines.isEmpty() && lines.get(lines.size() - 1).trim().isEmpty()) lines.remove(lines.size() - 1);
+                 if (lines.size() == pending.size()) {
++                    // 某行验收不过（没中文/残留假名/原样退回）不直接定原文：
++                    // 翻好的先收下，没翻好的留给下一个接口逐条翻。
++                    List<String> left = new ArrayList<>();
+                     for (int i = 0; i < pending.size(); i++) {
+                         String line = lines.get(i).trim();
+-                        res.put(pending.get(i), !line.isEmpty() && usableOut(line) ? line : null);
++                        if (!line.isEmpty() && usableOut(line, pending.get(i))) res.put(pending.get(i), line);
++                        else left.add(pending.get(i));
+                     }
+-                    pending.clear();
+-                    break;
++                    pending = left;
++                    batchFailed = !pending.isEmpty();
++                    continue;
+                 }
+             }
+             for (Iterator<String> it = pending.iterator(); it.hasNext(); ) {
+@@ -896,15 +936,18 @@
+         }
+         if (cur.length() > 0) chunks.add(cur.toString());
+         StringBuilder sb = new StringBuilder();
+-        boolean any = false;
++        boolean any = false, missed = false;
+         for (int i = 0; i < chunks.size(); i++) {
+             String c = chunks.get(i);
+             String out = needs(c) ? translate(c, apis) : null;
+             if (out != null) any = true;
++            else if (needs(c)) missed = true;
+             if (i > 0) sb.append('\n');
+             sb.append(out != null ? out : c);
+         }
+-        return any ? sb.toString() : null;
++        if (!any) return null;
++        if (missed) PARTIAL.add(text);
++        return sb.toString();
+     }
+ 
+     // ---------------- 网络 ----------------
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.10.45"
++        versionName "1.10.46"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
