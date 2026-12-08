@@ -3648,7 +3648,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         DebugLogStore.add(LogCategory.AD, "WebPlay", "push v49 拦外站跳转(" + where + ") 去=" + target, false);
     }
 
-    /** push v49/v33（123av Referer 修法 A）：把候选请求头登记给 PushMultiRes——①原样嗅到的头 ②Referer=当前页 ③不带 Referer，
+    /** push v49/v33（123av Referer 修法 A）：把候选请求头登记给 PushMultiRes——①嗅到的头（Cookie 合并页面域整套）②Referer=当前页 ③Referer=站点根 ④不带 Referer，
      * 相同的去重。交给播放器的初始头（validatedPushHeaders 的判定）不动；PushMultiRes 取清单时按序试，选中的那套再换给播放器。 */
     private void offerPushHeaderSets(String stream) {
         if (TextUtils.isEmpty(stream)) return;
@@ -3659,7 +3659,14 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             Map<String, String> raw = mPushSniffedHeaders;
             Map<String, String> base = new LinkedHashMap<>();
             if (raw != null) base.putAll(raw);
-            if (raw != null && !raw.isEmpty()) sets.add(new LinkedHashMap<>(raw));
+            // motv3 补：候选头同样合并当前页面域 Cookie——嗅头可能在登录前捕获、或只有流域字段，
+            // PushMultiRes 选中的那套会换给播放器，Cookie 不全正片分片鉴权不过（motv 需整套）。
+            String mergedCk = mergePushCookies(pushCookieFor(null), pushHdrGet(base, "Cookie"));
+            if (!TextUtils.isEmpty(mergedCk)) {
+                pushHdrRemove(base, "Cookie");
+                base.put("Cookie", mergedCk);
+            }
+            if (raw != null && !raw.isEmpty()) sets.add(new LinkedHashMap<>(base));
             Map<String, String> page = new LinkedHashMap<>(base);
             pushHdrRemove(page, "Referer");
             if (!mPushPageUrl.isEmpty()) page.put("Referer", mPushPageUrl);
@@ -3668,6 +3675,19 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 if (!TextUtils.isEmpty(ua)) page.put("User-Agent", ua);
             }
             pushHdrAddUnique(sets, page);
+            // motv3 补：Referer=站点根候选（Liu 的 XBPQ/py 写法即根目录 Referer+整套 Cookie+移动 UA；
+            // 有些站清单/分片只认根 Referer）。排在当前页之后、无 Referer 之前，前两套能取到清单就不试它。
+            try {
+                Uri pu = Uri.parse(mPushPageUrl);
+                if (!TextUtils.isEmpty(pu.getScheme()) && !TextUtils.isEmpty(pu.getHost())) {
+                    String root = pu.getScheme() + "://" + pu.getHost() + (pu.getPort() > 0 ? ":" + pu.getPort() : "") + "/";
+                    Map<String, String> rootSet = new LinkedHashMap<>(page);
+                    pushHdrRemove(rootSet, "Referer");
+                    rootSet.put("Referer", root);
+                    pushHdrAddUnique(sets, rootSet);
+                }
+            } catch (Throwable ignored) {
+            }
             Map<String, String> none = new LinkedHashMap<>(page);
             pushHdrRemove(none, "Referer");
             pushHdrAddUnique(sets, none);
@@ -4672,7 +4692,12 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             mBinding.web.evaluateJavascript(VIDEO_PROBE, value -> {
                 String src = value == null ? "" : value.replace("\"", "").trim();
                 String stream = "";
-                if (!TextUtils.isEmpty(mPushMainStream) && isPushStreamUrl(mPushMainStream)) stream = mPushMainStream;
+                if (!TextUtils.isEmpty(mPushMainStream) && isPushStreamUrl(mPushMainStream)) {
+                    // motv3：mainStream 是渐进 mp4 且本页已嗅到新鲜清单时改取清单——跨域 iframe
+                    // 广告覆盖层探针看不见、adPlaying 漏检时，帧内取到的 mp4 多半是片头广告，
+                    // 正片是 HLS 清单（与 pushPreferManifest 同一结构取舍；声明 mp4 正片站无清单不受影响）。
+                    stream = pushPreferManifest(mPushMainStream, src, 0);
+                }
                 else if (!TextUtils.isEmpty(src) && !"null".equals(src) && src.startsWith("http") && isPushStreamUrl(src) && !mPushAdPlaying && !mPushAdSrcs.contains(src)) stream = src;
                 // 2026-12-08 push-decl：片头广告播放中 sniff 兜底不取流（新嗅到的多半是广告
                 // 清单/分段，黑名单未必已收录）；声明流 mainStream 在上面第一顺位不受影响，
@@ -5311,6 +5336,39 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         VideoActivity.startWithHeaders(this, stream, headers, title, flag, episode, null, mPushPageUrl, browserLines, pushPic, origin, vid, sid, nid, metaContent, metaYear, metaArea);
     }
 
+    /** 2026-12-08 motv3：合并两份 Cookie（后者同名字段覆盖前者）。站方登录 Cookie 挂在页面域，
+     * 流在跨域 iframe/CDN 域时 getCookie(流地址) 取不到登录字段（motv 需完整一套、少一字段
+     * 正片分片鉴权不过、只有一帧）；嗅头旧版只按流地址取 Cookie，二修补 Cookie 又只在重建
+     * 分支、嗅头存在时走不到。故嗅头/JS 嗅流/转播放统一合并页面域 Cookie 与流域 Cookie。 */
+    private static String mergePushCookies(String base, String over) {
+        java.util.LinkedHashMap<String, String> m = new java.util.LinkedHashMap<>();
+        for (String src : new String[]{base, over}) {
+            if (TextUtils.isEmpty(src)) continue;
+            for (String part : src.split(";")) {
+                String p = part.trim();
+                int eq = p.indexOf('=');
+                if (eq <= 0) continue;
+                m.put(p.substring(0, eq).trim(), p.substring(eq + 1));
+            }
+        }
+        if (m.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : m.entrySet()) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
+    }
+
+    /** 页面域 Cookie 与流域 Cookie 合并（流域同名字段优先）；任一取不到不影响另一份。 */
+    private String pushCookieFor(String streamUrl) {
+        String page = null, stream = null;
+        try { if (!TextUtils.isEmpty(mPushPageUrl)) page = CookieManager.getInstance().getCookie(mPushPageUrl); } catch (Throwable ignored) { }
+        try { if (!TextUtils.isEmpty(streamUrl)) stream = CookieManager.getInstance().getCookie(streamUrl); } catch (Throwable ignored) { }
+        return mergePushCookies(page, stream);
+    }
+
+
     /** push v11 A1：嗅头里的 Referer 若是别的域（正片没点播过时最后嗅到的只能是预告/广告窗的流，
      * 广告在跨域 iframe 内，Referer 是广告域），整份嗅头不可信，丢弃重建——MissAV 媒体 CDN
      * 空 Referer 放行、错 Referer 403。Referer 为空不算错，保持原样。 */
@@ -5323,6 +5381,12 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             if (refHost != null && pageHost != null && !refHost.equalsIgnoreCase(pageHost)) {
                 headers = null;
             }
+        }
+        if (headers != null) {
+            // motv3：嗅头 Cookie 可能只有流域的，合并页面域整套登录字段。
+            headers = new LinkedHashMap<>(headers);
+            String ck0 = mergePushCookies(pushCookieFor(null), getPushHeader(headers, "Cookie"));
+            if (!TextUtils.isEmpty(ck0)) headers.put("Cookie", ck0);
         }
         if (headers == null) {
             headers = new LinkedHashMap<>();
@@ -5386,7 +5450,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             if (!TextUtils.isEmpty(ua)) headers.put("User-Agent", ua);
         }
         try {
-            String cookie = CookieManager.getInstance().getCookie(url);
+            String cookie = pushCookieFor(url);
             if (!TextUtils.isEmpty(cookie)) headers.put("Cookie", cookie);
         } catch (Throwable ignored) {
         }
@@ -5436,7 +5500,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String u = TextUtils.isEmpty(ua) ? Setting.getUa() : ua;
         if (!TextUtils.isEmpty(u)) headers.put("User-Agent", u);
         try {
-            String cookie = CookieManager.getInstance().getCookie(url);
+            String cookie = pushCookieFor(url);
             if (!TextUtils.isEmpty(cookie)) headers.put("Cookie", cookie);
         } catch (Throwable ignored) {
         }
