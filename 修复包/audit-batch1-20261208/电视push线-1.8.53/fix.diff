@@ -1,0 +1,252 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.8.52"
++        versionName "1.8.53"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/ImageActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/ImageActivity.java
+@@ -361,6 +361,8 @@
+     private void resolveEpisode(int position, String target) {
+         if (mResolving) return;
+         mResolving = true;
++        // 审计 P1-11/12：解析开始即记当前章/话——回调回来时与此比对，用户已切走则丢弃迟到结果。
++        mEpisodePosition = position;
+         Task.execute(() -> {
+             String raw = "";
+             try {
+@@ -371,7 +373,7 @@
+             String url = raw == null ? "" : raw;
+             runOnUiThread(() -> {
+                 mResolving = false;
+-                if (isFinishing()) return;
++                if (isFinishing() || position != mEpisodePosition || position >= mEpisodeNames.size()) return;
+                 if (url.startsWith("pics://")) {
+                     showPicsEpisode(position, url);
+                 } else if (!url.isEmpty() && !url.startsWith("novel://") && !mVodId.isEmpty()) {
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/NovelActivity.java
+@@ -360,6 +360,8 @@
+     private void resolveEpisode(int position, String target) {
+         if (mResolving) return;
+         mResolving = true;
++        // 审计 P1-11/12：解析开始即记当前章/话——回调回来时与此比对，用户已切走则丢弃迟到结果。
++        mEpisodePosition = position;
+         Task.execute(() -> {
+             String raw = "";
+             Map<String, String> header = null;
+@@ -375,7 +377,7 @@
+             Map<String, String> map = header;
+             runOnUiThread(() -> {
+                 mResolving = false;
+-                if (isFinishing() || position >= mEpisodeNames.size()) return;
++                if (isFinishing() || position != mEpisodePosition || position >= mEpisodeNames.size()) return;
+                 if (url.startsWith("novel://")) {
+                     renderTextChapter(position, url);
+                 } else if (url.startsWith("pics://")) {
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/VideoActivity.java
+@@ -2025,8 +2025,17 @@
+         if (items.isEmpty()) refreshWebButton();
+     }
+ 
++    // 审计 P1-13：后台换集表（详情晚到恢复线路、切线路、倒序）时若选集对话框开着，先关掉——
++    // 对话框里是旧集表快照，继续点选会播旧线路的集、写错历史、清掉当前线路选中态（照手机版）。
++    private void dismissEpisodeDialog() {
++        for (androidx.fragment.app.Fragment f : getSupportFragmentManager().getFragments()) {
++            if (f instanceof EpisodeDialog) ((EpisodeDialog) f).dismissAllowingStateLoss();
++        }
++    }
++
+     @Override
+     public void renderEpisodes(List<Episode> items) {
++        dismissEpisodeDialog();
+         setEpisodeAdapter(items);
+         if (items == null || items.isEmpty()) refreshWebButton();
+     }
+@@ -2045,6 +2054,7 @@
+ 
+     @Override
+     public void renderReverseEpisodes(List<Episode> items, boolean scroll) {
++        dismissEpisodeDialog();
+         setEpisodeAdapter(items);
+         if (scroll) mBinding.episode.setSelectedPosition(mEpisodeAdapter.getPosition());
+         if (items == null || items.isEmpty()) refreshWebButton();
+--- a/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/activity/WebPlayActivity.java
+@@ -2164,6 +2164,7 @@
+     private String mJumpRelayHost = null;
+     private long mJumpChainUntil = 0;
+     private boolean mBlankRecovered = false;
++    private Runnable mBlankRecheck; // 审计 P1-1：空白复核延迟任务，新导航/销毁时撤掉（照手机版）
+     private int mValidatorLogs = 0;
+     private int mPosition;
+     private boolean mBarsVisible = true;
+@@ -2767,6 +2768,7 @@
+                 }
+                 // v96：先藏 webview，等 CLEAN_JS 首扫跑完再显示——hsck 首页顶部 58 条赌博横幅在首扫前会闪约 0.25 秒。
+                 mBlankRecovered = false;
++                if (mBlankRecheck != null) view.removeCallbacks(mBlankRecheck);
+                 mViewportInjected = false;
+                 hideWebForClean(view);
+                 if (mForceShowWeb != null) view.removeCallbacks(mForceShowWeb);
+@@ -2849,13 +2851,27 @@
+                 CookieManager.getInstance().flush();
+                 // v100：空白页回滚——被拦的广告跳转有时会把当前页卸成空文档（标题空、无视频、无图），
+                 // 点什么都没反应。检出空白就回滚到入口地址一次（mAnchorUrl），避免死在空白页。
+-                view.evaluateJavascript("(function(){try{return ((document.title||'').trim()===''&&(document.body?document.body.innerText.trim():'')===''&&document.images.length===0)?'1':'0';}catch(e){return '0';}})()", blankVal -> {
+-                    if ("1".equals(blankVal) && !mBlankRecovered && !TextUtils.isEmpty(mAnchorUrl) && !mAnchorUrl.equals(url)) {
++                // 审计 P1-1：照手机版同步——evaluateJavascript 回值带 JSON 引号须先去掉（原电视版
++                // 直接与 "1" 比较恒假、回滚永不触发）；首次检出空白延时 1.5 秒复核仍空白才回滚，
++                // 避免 SPA 壳未水合时标题/正文/图暂时全空被误判。
++                String blankJs = "(function(){try{var t=(document.title||'').trim()==='';var b=(document.body?document.body.innerText.trim():'')==='';var n=document.images.length;return (t?'1':'0')+','+(b?'1':'0')+','+n;}catch(e){return '0,0,0';}})()";
++                view.evaluateJavascript(blankJs, blankVal -> {
++                    String val = blankVal;
++                    if (val != null && val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) val = val.substring(1, val.length() - 1);
++                    if (!"1,1,0".equals(val)) return;
++                    if (mBlankRecovered || TextUtils.isEmpty(mAnchorUrl) || mAnchorUrl.equals(url)) return;
++                    if (mBlankRecheck != null) view.removeCallbacks(mBlankRecheck);
++                    mBlankRecheck = () -> view.evaluateJavascript(blankJs, reVal -> {
++                        String re = reVal;
++                        if (re != null && re.length() >= 2 && re.startsWith("\"") && re.endsWith("\"")) re = re.substring(1, re.length() - 1);
++                        if (!"1,1,0".equals(re)) return;
++                        if (mBlankRecovered || TextUtils.isEmpty(mAnchorUrl) || mAnchorUrl.equals(url)) return;
+                         mBlankRecovered = true;
+                         DebugLogStore.add("WebPlay", "blank page, reload anchor url=" + mAnchorUrl);
+                         applySiteUa(mAnchorUrl);
+                         view.loadUrl(mAnchorUrl);
+-                    }
++                    });
++                    view.postDelayed(mBlankRecheck, 1500);
+                 });
+                 // push v1：页完探一次多线表（MacCMS 播放页才够格亮起播放按钮）。
+                 mPushPageUrl = url;
+@@ -5272,6 +5288,8 @@
+     @Override
+     protected void onPause() {
+         mBinding.web.onPause();
++        // 审计 P2-2：切后台把 Cookie 落盘（照手机版 v56），cf_clearance 等验证状态不因进程回收而丢。
++        CookieManager.getInstance().flush();
+         super.onPause();
+     }
+ 
+@@ -5288,6 +5306,7 @@
+         if (sLiveBrowser != null && sLiveBrowser.get() == this) sLiveBrowser = null;
+         cancelPushProbeRetry();
+         if (mBinding != null) {
++            if (mBlankRecheck != null) mBinding.web.removeCallbacks(mBlankRecheck);
+             mBinding.web.loadUrl("about:blank");
+             mBinding.web.destroy();
+         }
+--- a/app/src/leanback/java/com/muse/android/tv/ui/dialog/EpisodeDialog.java
++++ b/app/src/leanback/java/com/muse/android/tv/ui/dialog/EpisodeDialog.java
+@@ -71,6 +71,8 @@
+     }
+ 
+     public void show(FragmentActivity activity) {
++        // 审计 P2-22：去重守卫（照手机版 EpisodeGridDialog）——遥控连按选集不叠两层相同对话框。
++        for (androidx.fragment.app.Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof EpisodeDialog) return;
+         show(activity.getSupportFragmentManager(), null);
+         if (activity instanceof EpisodeAdapter.OnClickListener) listener = (EpisodeAdapter.OnClickListener) activity;
+     }
+--- a/app/src/main/java/com/muse/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/muse/android/tv/api/config/VodConfig.java
+@@ -179,12 +179,18 @@
+     private void initWall(Config config, JsonObject object) {
+         if (Json.isEmpty(object, "wallpaper")) return;
+         this.wall = Json.safeString(object, "wallpaper");
++        // 审计 P1-14+P2-23：先在换配置前判定地址是否与已存一致、本地文件是否就绪——
++        // 地址与已存一致时 needSync 也为 true，但这不等于地址变了；无条件 putWall(0)
++        // 会把用户选的内置壁纸 1/2/3 每次冷启动重置回 VOD 壁纸，地址没变也整张重下载。
++        // 只有地址真的变了才切回 VOD 壁纸并下载；地址没变只在本地文件缺失时补下载。
++        boolean sameUrl = wall.equals(WallConfig.get().getConfig().getUrl());
++        boolean ready = sameUrl && WallConfig.get().isWallReady(wall);
+         Config temp = Config.find(wall, config.getName(), WALL).save();
+         boolean sync = WallConfig.get().needSync(wall);
+         if (sync) {
+             WallConfig.get().config(temp.update());
+-            Setting.putWall(0);
+-            if (!WallConfig.get().isWallReady(wall)) WallConfig.get().load(new Callback());
++            if (!sameUrl) Setting.putWall(0);
++            if (!ready) WallConfig.get().load(new Callback());
+         }
+     }
+ 
+--- a/app/src/main/java/com/muse/android/tv/api/config/WallConfig.java
++++ b/app/src/main/java/com/muse/android/tv/api/config/WallConfig.java
+@@ -60,7 +60,11 @@
+     }
+ 
+     public boolean isWallReady(String url) {
+-        return url != null && url.equals(loadedUrl) && Path.wallCache().exists();
++        if (url == null || !Path.wallCache().exists()) return false;
++        if (url.equals(loadedUrl)) return true;
++        // 审计 P2-23：loadedUrl 只是内存字段，冷启动恒为 null，地址没变也整张重下载。
++        // 本地壁纸文件与快照都在、且已存配置地址与目标一致，即视为就绪，不再重下载。
++        return url.equals(getConfig().getUrl()) && Path.wall(0).exists();
+     }
+ 
+     @Override
+--- a/app/src/main/java/com/muse/android/tv/playback/vod/VodPlaybackController.java
++++ b/app/src/main/java/com/muse/android/tv/playback/vod/VodPlaybackController.java
+@@ -60,6 +60,10 @@
+     private Episode pushRecoveryEpisode;
+     // 2026-11-30 fix9：已交给播放器的 NB getM3u8 地址（限时约 3 秒，交出过即视为过期）。
+     private final java.util.Set<String> nbHandedUrls = new java.util.HashSet<>();
++    // push v15（审计 P1-5 照手机版移植）：探活重解析守卫——同一集只重解析一次（重解析回来的
++    // 仍是死链时不再空转，直接放原地址、由 v5 报错恢复接手）。换集 / 探活通过 / 报错恢复清零时一并清。
++    private boolean probeReparseTried;
++    private Episode probeReparseEpisode;
+     private long pushErrorResumePosition = C.TIME_UNSET;
+     private long pushRecoveryBasePosition = C.TIME_UNSET;
+ 
+@@ -255,7 +259,9 @@
+         if (!state.hasFlags()) return;
+         cancelAutoPlay();
+         // push v5：换到别的集即清报错恢复守卫（恢复中的旧集重取结果不再续播该集，见 VideoActivity 恢复回调的 isSelected 守卫）。
+-        if (pushRecoveryEpisode != null && item != pushRecoveryEpisode) clearPushErrorRecovery();
++        // push v15：探活重解析守卫同理，换集即清。
++        if ((pushRecoveryEpisode != null && item != pushRecoveryEpisode)
++                || (probeReparseEpisode != null && item != probeReparseEpisode)) clearPushErrorRecovery();
+         saveCurrentHistory();
+         Flag selected = state.getFlag();
+         for (Flag flag : state.getFlags()) flag.toggle(flag == selected, item);
+@@ -389,6 +395,8 @@
+     private void clearPushErrorRecovery() {
+         pushErrorRecoveryTried = false;
+         pushRecoveryEpisode = null;
++        probeReparseTried = false;
++        probeReparseEpisode = null;
+         pushErrorResumePosition = C.TIME_UNSET;
+         pushRecoveryBasePosition = C.TIME_UNSET;
+     }
+@@ -632,8 +640,22 @@
+             boolean alive = probeStream(url, pageUrl);
+             App.post(() -> {
+                 if (host.isHostFinishing() || !episode.isSelected()) return;
+-                if (alive) requestPlayerContent(flag, episode);
+-                else if (!host.resolveWebEpisode(flag, episode)) requestPlayerContent(flag, episode);
++                if (alive) {
++                    // push v15：探活通过即清掉本集的重解析标记（下次过期可再重解析一次）。
++                    probeReparseTried = false;
++                    probeReparseEpisode = null;
++                    requestPlayerContent(flag, episode);
++                    return;
++                }
++                // push v15：同一集只重解析一次——重解析回来的仍是死链时直接放原地址，
++                // 让播放器报错走 v5 恢复（一次、HTTP 错才重取），不许探活→重解析空转死循环。
++                if (probeReparseTried && probeReparseEpisode == episode) {
++                    requestPlayerContent(flag, episode);
++                    return;
++                }
++                probeReparseTried = true;
++                probeReparseEpisode = episode;
++                if (!host.resolveWebEpisode(flag, episode)) requestPlayerContent(flag, episode);
+             });
+         }).start();
+     }

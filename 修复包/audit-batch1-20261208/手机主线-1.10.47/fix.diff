@@ -1,0 +1,61 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -19,7 +19,7 @@
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
+         versionCode 1
+-        versionName "1.10.46"
++        versionName "1.10.47"
+         // MPV native source revisions of the bundled webhtv mpv-libs asset set
+         // (mirrors webhtv app/build.gradle; value from webhtv third_party/mpv-native-lock.json)
+         buildConfigField "String", "MPV_NATIVE_SOURCES", "\"mpv=cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 ffmpeg=177f090e0503b7e013922ca903bde14b1c375f18 libplacebo=b694a21bf2dc176c1e98b8a13c6421a0de5f3da5 framework=99a60ad2141d5ace94453590903c2c6b9a0a2443\""
+--- a/app/src/main/java/com/muse/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/muse/android/tv/api/config/VodConfig.java
+@@ -179,12 +179,18 @@
+     private void initWall(Config config, JsonObject object) {
+         if (Json.isEmpty(object, "wallpaper")) return;
+         this.wall = Json.safeString(object, "wallpaper");
++        // 审计 P1-14+P2-23：先在换配置前判定地址是否与已存一致、本地文件是否就绪——
++        // 地址与已存一致时 needSync 也为 true，但这不等于地址变了；无条件 putWall(0)
++        // 会把用户选的内置壁纸 1/2/3 每次冷启动重置回 VOD 壁纸，地址没变也整张重下载。
++        // 只有地址真的变了才切回 VOD 壁纸并下载；地址没变只在本地文件缺失时补下载。
++        boolean sameUrl = wall.equals(WallConfig.get().getConfig().getUrl());
++        boolean ready = sameUrl && WallConfig.get().isWallReady(wall);
+         Config temp = Config.find(wall, config.getName(), WALL).save();
+         boolean sync = WallConfig.get().needSync(wall);
+         if (sync) {
+             WallConfig.get().config(temp.update());
+-            Setting.putWall(0);
+-            if (!WallConfig.get().isWallReady(wall)) WallConfig.get().load(new Callback());
++            if (!sameUrl) Setting.putWall(0);
++            if (!ready) WallConfig.get().load(new Callback());
+         }
+     }
+ 
+--- a/app/src/main/java/com/muse/android/tv/api/config/WallConfig.java
++++ b/app/src/main/java/com/muse/android/tv/api/config/WallConfig.java
+@@ -60,7 +60,11 @@
+     }
+ 
+     public boolean isWallReady(String url) {
+-        return url != null && url.equals(loadedUrl) && Path.wallCache().exists();
++        if (url == null || !Path.wallCache().exists()) return false;
++        if (url.equals(loadedUrl)) return true;
++        // 审计 P2-23：loadedUrl 只是内存字段，冷启动恒为 null，地址没变也整张重下载。
++        // 本地壁纸文件与快照都在、且已存配置地址与目标一致，即视为就绪，不再重下载。
++        return url.equals(getConfig().getUrl()) && Path.wall(0).exists();
+     }
+ 
+     @Override
+--- a/app/src/mobile/java/com/muse/android/tv/ui/novel/NovelReaderActivity.java
++++ b/app/src/mobile/java/com/muse/android/tv/ui/novel/NovelReaderActivity.java
+@@ -1896,6 +1896,9 @@
+ 
+     @Override
+     protected void onPause() {
++        // 审计 P1-10：切后台停自动阅读（与电视版 onPause stopAutoScroll 一致），
++        // 否则后台继续滚动/翻页，回来章节已被翻到底。只停滚动，不动 TTS。
++        setAutoScroll(false);
+         if (openedOnce) saveProgress();
+         super.onPause();
+     }
