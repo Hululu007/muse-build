@@ -2110,7 +2110,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private WebResourceResponse mEmpty;
     // 1080 视口：本页是否已注过视口宽度（onPageStarted 重置，onPageCommitVisible 只注一次）。
     private boolean mViewportInjected;
-    private HashSet<String> mBlockedHosts = new HashSet<>();
+    // 审计 P1-4：shouldInterceptRequest 在 Chromium 多个网络线程并发回调，普通 HashSet 并发 add
+    // （尤其扩容时）会损坏内部结构；改并发集。只用作「已记过日志」去重，语义不变。
+    private final java.util.Set<String> mBlockedHosts = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private HashSet<String> mResErrUrls = new HashSet<>();
     private HashSet<String> mConsoleErrSeen = new HashSet<>();
     private Runnable mForceShowWeb;
@@ -2976,6 +2978,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                                 restoreClickTarget(view, restoreHref);
                             } else {
                                 view.postDelayed(() -> {
+                                    // 审计 P1-3：匿名任务 onDestroy 撤不掉，about:blank 导航未必已提交，
+                                    // 不能靠 getUrl 比对兜底；与另两处同口径先查销毁状态。
+                                    if (isFinishing() || isDestroyed()) return;
                                     if (!clickNoHash(clickPage).equals(clickNoHash(view.getUrl()))) return;
                                     view.evaluateJavascript("window.__museReplayPress?window.__museReplayPress():'nofn'",
                                             v -> DebugLogStore.add(LogCategory.AD, "WebPlay", "push v29 拦后补点 结果=" + v, false));
@@ -3458,7 +3463,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     /** push v49/v33：页面加载完核实入口页是不是跳转页（取代 v77 只认苹果 CMS 路径的判定）：真实站 → 清 mJumpHost（v61/v74 不再放行）；
      * 跳转页 → 记 mJumpPageHost，3 秒后再核一次（SPA 页面渲染后链接才出来）。 */
     private void checkJumpPage(WebView view, String url, boolean recheck) {
-        if (view == null || TextUtils.isEmpty(url) || TextUtils.isEmpty(mJumpHost)) return;
+        // 审计 P1-3：3 秒复核是匿名 postDelayed，onDestroy 撤不掉；销毁后进来会碰已 destroy 的
+        // WebView（evaluateJavascript 抛 IllegalStateException），入口先挡。
+        if (view == null || isFinishing() || isDestroyed() || TextUtils.isEmpty(url) || TextUtils.isEmpty(mJumpHost)) return;
         String curHost = null;
         try {
             curHost = Uri.parse(url).getHost();
@@ -3663,7 +3670,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     }
 
     private void evaluate(List<String> script, int index) {
-        if (index >= script.size()) return;
+        // 审计 P1-3：规则脚本链靠 evaluateJavascript 回调递归推进，退出后回调仍可能到达；
+        // 销毁后不再对已 destroy 的 WebView 发下一段脚本。
+        if (index >= script.size() || isFinishing() || isDestroyed() || mBinding == null || mBinding.web == null) return;
         String js = script.get(index);
         if (TextUtils.isEmpty(js)) evaluate(script, index + 1);
         else mBinding.web.evaluateJavascript(js, value -> evaluate(script, index + 1));
