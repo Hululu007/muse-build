@@ -690,9 +690,10 @@ public class VodPlaybackController {
     // GET：手动跟随 3xx（上限 3 次）；m3u8 只读前 32KB 验 #EXTM3U，不整包进内存。
     private ProbeResult probeGet(String url, Map<String, String> headers) {
         String cur = url;
+        Map<String, String> curHeaders = headers;
         for (int i = 0; i <= PROBE_MAX_REDIRECTS; i++) {
             Request.Builder rb = new Request.Builder().url(cur);
-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
             }
             try (Response res = OkHttp.client(PROBE_TIMEOUT_MS).newCall(rb.build()).execute()) {
@@ -700,7 +701,9 @@ public class VodPlaybackController {
                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < PROBE_MAX_REDIRECTS) {
                     String loc = res.header("Location");
                     if (TextUtils.isEmpty(loc)) return new ProbeResult(code, "");
-                    cur = probeAbsUrl(loc, cur);
+                    String next = probeAbsUrl(loc, cur);
+                    curHeaders = probeRedirectHeaders(curHeaders, cur, next);
+                    cur = next;
                     continue;
                 }
                 return new ProbeResult(code, probeBodyHead(res.body()));
@@ -714,9 +717,10 @@ public class VodPlaybackController {
     // HEAD：手动跟随 3xx（上限 3 次），返回最终状态码；异常/超时返回 -1。
     private int probeHead(String url, Map<String, String> headers) {
         String cur = url;
+        Map<String, String> curHeaders = headers;
         for (int i = 0; i <= PROBE_MAX_REDIRECTS; i++) {
             Request.Builder rb = new Request.Builder().url(cur);
-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
             }
             try (Response res = OkHttp.client(PROBE_TIMEOUT_MS).newCall(rb.head().build()).execute()) {
@@ -724,7 +728,9 @@ public class VodPlaybackController {
                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < PROBE_MAX_REDIRECTS) {
                     String loc = res.header("Location");
                     if (TextUtils.isEmpty(loc)) return code;
-                    cur = probeAbsUrl(loc, cur);
+                    String next = probeAbsUrl(loc, cur);
+                    curHeaders = probeRedirectHeaders(curHeaders, cur, next);
+                    cur = next;
                     continue;
                 }
                 return code;
@@ -769,6 +775,67 @@ public class VodPlaybackController {
     private static String probeCookie(String url) {
         try {
             return CookieManager.getInstance().getCookie(url);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * 审计 P1-6：探活手动跟随 3xx 时跨 host 的请求头处理（host 口径+降级，与拦截器三轴判定不同）：Cookie/Authorization/Origin 跨 host 去掉，Referer 跨
+     * host 只留源站 origin（防盗链按 host 判），https→http 降级连 Referer 一并去掉；
+     * 同 host 跳转原样不变。
+     */
+    private static Map<String, String> probeRedirectHeaders(Map<String, String> headers, String from, String to) {
+        if (headers == null || headers.isEmpty()) return headers;
+        String fromHost = probeHostOf(from);
+        String toHost = probeHostOf(to);
+        boolean crossHost = fromHost.isEmpty() || toHost.isEmpty() || !fromHost.equalsIgnoreCase(toHost);
+        boolean downgrade = from != null && to != null
+                && from.regionMatches(true, 0, "https://", 0, 8)
+                && to.regionMatches(true, 0, "http://", 0, 7);
+        if (!crossHost && !downgrade) return headers;
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            String name = e.getKey();
+            if (name == null) continue;
+            if ("Cookie".equalsIgnoreCase(name) || "Authorization".equalsIgnoreCase(name)
+                    || "Proxy-Authorization".equalsIgnoreCase(name) || "Origin".equalsIgnoreCase(name)) continue;
+            if ("Referer".equalsIgnoreCase(name)) {
+                if (downgrade) continue;
+                String origin = probeOriginOf(e.getValue());
+                if (!origin.isEmpty()) out.put(name, origin);
+                continue;
+            }
+            out.put(name, e.getValue());
+        }
+        // 防配置头重注入：记下源 host，ResponseInterceptor 见此标记时不再注入
+        // 同时匹配源 host 的配置条目（裸域 contains 匹配会命中下一跳子域）；标记在网络层被摘除不外发。
+        if (crossHost && !fromHost.isEmpty()) {
+            String prev = out.get("X-Muse-Redirect-From");
+            out.put("X-Muse-Redirect-From", prev == null || prev.isEmpty() ? fromHost : prev + "," + fromHost);
+        }
+        return out;
+    }
+
+    private static String probeHostOf(String url) {
+        try {
+            String host = java.net.URI.create(url == null ? "" : url).getHost();
+            return host == null ? "" : host;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** Referer 削到 origin：scheme://host[:port]/；解析不出 host 返回空（调用方丢弃该头）。 */
+    private static String probeOriginOf(String url) {
+        try {
+            java.net.URI uri = java.net.URI.create(url == null ? "" : url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (TextUtils.isEmpty(scheme) || TextUtils.isEmpty(host)) return "";
+            StringBuilder sb = new StringBuilder(scheme).append("://").append(host);
+            if (uri.getPort() > 0) sb.append(':').append(uri.getPort());
+            return sb.append('/').toString();
         } catch (Throwable t) {
             return "";
         }
