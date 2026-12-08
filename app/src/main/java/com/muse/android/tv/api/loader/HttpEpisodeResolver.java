@@ -77,8 +77,14 @@ public class HttpEpisodeResolver {
     private static final Map<String, Resolved> CACHE = new ConcurrentHashMap<>();
     /** 每部剧的 L0 全量表：key = origin + "\n" + vid，value = 按线路分的集表。 */
     private static final Map<String, List<List<Ep>>> SHOW_CACHE = new ConcurrentHashMap<>();
-    /** 已证实关闭的 Provide API：key = origin + "\n" + vid，本会话内永不重试。 */
-    private static final Set<String> API_CLOSED = ConcurrentHashMap.newKeySet();
+    /**
+     * 审计 P1-9：Provide API 不可用标记，key = origin + "\n" + vid，value = 冷却到期时刻。
+     * 只有确证关闭（404/410、200 且 JSON 空表）才记 Long.MAX_VALUE（本会话内不再重试）；
+     * 瞬时失败（超时/5xx/429/403/空体/非 JSON 回包）只冷却 API_COOLDOWN_MS，到期自动重试 L0，
+     * 不再一次抖动就整会话降级走慢解析。进程重启即清（静态表）。
+     */
+    private static final Map<String, Long> API_CLOSED_UNTIL = new ConcurrentHashMap<>();
+    private static final long API_COOLDOWN_MS = 5 * 60 * 1000L;
     /** playerconfig.js 的 from → parse 前缀表：key = 配置地址 host。 */
     private static final Map<String, Map<String, String>> PARSE_CACHE = new ConcurrentHashMap<>();
 
@@ -479,7 +485,8 @@ public class HttpEpisodeResolver {
         String key = origin + "\n" + vid;
         List<List<Ep>> cached = SHOW_CACHE.get(key);
         if (cached != null) return cached;
-        if (API_CLOSED.contains(key)) {
+        Long closedUntil = API_CLOSED_UNTIL.get(key);
+        if (closedUntil != null && System.currentTimeMillis() < closedUntil) {
             return null;
         }
         String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
@@ -490,17 +497,32 @@ public class HttpEpisodeResolver {
             apiUrl = base + "/api.php/provide/vod/?ac=detail&ids=" + vid;
         }
         HttpResult res = get(apiUrl, headers);
-        if (res.code < 200 || res.code >= 400 || TextUtils.isEmpty(res.body)) {
-            API_CLOSED.add(key);
+        if (res.code == 404 || res.code == 410) {
+            // 确证关闭：Provide 路由不存在/已下线，本会话内不再重试。
+            API_CLOSED_UNTIL.put(key, Long.MAX_VALUE);
             log("L0 api closed http=" + res.code);
+            return null;
+        }
+        if (res.code < 200 || res.code >= 400 || TextUtils.isEmpty(res.body)) {
+            // 瞬时失败（-1 超时/异常、5xx、429、403 WAF、200 空体）：只冷却 5 分钟。
+            API_CLOSED_UNTIL.put(key, System.currentTimeMillis() + API_COOLDOWN_MS);
+            log("L0 api cooldown http=" + res.code + " retry-in-ms=" + API_COOLDOWN_MS);
             return null;
         }
         List<List<Ep>> show = parseProvide(res.body);
         if (show == null || show.isEmpty()) {
-            API_CLOSED.add(key);
-            log("L0 api closed empty-list http=" + res.code);
+            // 200 且回 JSON 对象（以 { 开头）却无可用集表 = API 开着但这部剧没数据，确证关闭；
+            // 回 "[]" 等非对象（数组/HTML 验证页）按瞬时失败只冷却 5 分钟，不永久禁用。
+            if (res.body.trim().startsWith("{")) {
+                API_CLOSED_UNTIL.put(key, Long.MAX_VALUE);
+                log("L0 api closed empty-list http=" + res.code);
+            } else {
+                API_CLOSED_UNTIL.put(key, System.currentTimeMillis() + API_COOLDOWN_MS);
+                log("L0 api cooldown non-json http=" + res.code + " retry-in-ms=" + API_COOLDOWN_MS);
+            }
             return null;
         }
+        API_CLOSED_UNTIL.remove(key);
         SHOW_CACHE.put(key, show);
         int total = 0;
         for (List<Ep> line : show) total += line.size();
@@ -1014,9 +1036,10 @@ public class HttpEpisodeResolver {
     /** GET：应用层拦截器 ProxyRedirectInterceptor 已先跟随 3xx，最终 URL 以 res.request().url() 为准；单次请求 9 秒超时；返回最终状态码与正文。 */
     private HttpResult get(String url, Map<String, String> headers) {
         String cur = url;
+        Map<String, String> curHeaders = headers;
         for (int i = 0; i <= MAX_REDIRECTS; i++) {
             Request.Builder rb = new Request.Builder().url(cur);
-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
             }
             try (Response res = OkHttp.client(TIMEOUT_MS).newCall(rb.build()).execute()) {
@@ -1024,7 +1047,9 @@ public class HttpEpisodeResolver {
                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < MAX_REDIRECTS) {
                     String loc = res.header("Location");
                     if (TextUtils.isEmpty(loc)) return new HttpResult(code, "", res.request().url().toString());
-                    cur = absUrl(loc, cur);
+                    String next = absUrl(loc, cur);
+                    curHeaders = redirectHeaders(curHeaders, cur, next);
+                    cur = next;
                     continue;
                 }
                 ResponseBody body = res.body();
@@ -1040,9 +1065,10 @@ public class HttpEpisodeResolver {
     /** HEAD：手动跟随 3xx，返回最终状态码；异常/超时返回 -1。 */
     private int head(String url, Map<String, String> headers) {
         String cur = url;
+        Map<String, String> curHeaders = headers;
         for (int i = 0; i <= MAX_REDIRECTS; i++) {
             Request.Builder rb = new Request.Builder().url(cur);
-            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (curHeaders != null) for (Map.Entry<String, String> e : curHeaders.entrySet()) {
                 if (!TextUtils.isEmpty(e.getKey()) && !TextUtils.isEmpty(e.getValue())) rb.header(e.getKey(), e.getValue());
             }
             try (Response res = OkHttp.client(TIMEOUT_MS).newCall(rb.head().build()).execute()) {
@@ -1050,7 +1076,9 @@ public class HttpEpisodeResolver {
                 if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && i < MAX_REDIRECTS) {
                     String loc = res.header("Location");
                     if (TextUtils.isEmpty(loc)) return code;
-                    cur = absUrl(loc, cur);
+                    String next = absUrl(loc, cur);
+                    curHeaders = redirectHeaders(curHeaders, cur, next);
+                    cur = next;
                     continue;
                 }
                 return code;
@@ -1183,6 +1211,60 @@ public class HttpEpisodeResolver {
         if (TextUtils.isEmpty(url)) return "";
         Matcher m = SCHEME_HOST.matcher(url);
         return m.find() ? m.group(1) + "/" : "";
+    }
+
+    /**
+     * 审计 P1-6：手动跟随 3xx 时跨 host 的请求头处理（host 口径+降级，与拦截器三轴判定不同，见下）。
+     * Cookie 是 host 作用域凭据（字面注入、无从区分 host-only 与 domain cookie），跨 host 一律去掉；
+     * Authorization/Proxy-Authorization/Origin 同理。Referer 跨 host 只保留源站 origin
+     * （scheme://host/，浏览器 strict-origin-when-cross-origin 同款）：CDN 防盗链多按 host 判，
+     * 不再把完整播放页地址泄给第三方；https→http 降级则连 Referer 一并去掉。同 host 跳转原样不变。
+     */
+    private static Map<String, String> redirectHeaders(Map<String, String> headers, String from, String to) {
+        if (headers == null || headers.isEmpty()) return headers;
+        String fromHost = hostOf(from);
+        String toHost = hostOf(to);
+        boolean crossHost = fromHost.isEmpty() || toHost.isEmpty() || !fromHost.equalsIgnoreCase(toHost);
+        boolean downgrade = from != null && to != null
+                && from.regionMatches(true, 0, "https://", 0, 8)
+                && to.regionMatches(true, 0, "http://", 0, 7);
+        if (!crossHost && !downgrade) return headers;
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            String name = e.getKey();
+            if (name == null) continue;
+            if ("Cookie".equalsIgnoreCase(name) || "Authorization".equalsIgnoreCase(name)
+                    || "Proxy-Authorization".equalsIgnoreCase(name) || "Origin".equalsIgnoreCase(name)) continue;
+            if ("Referer".equalsIgnoreCase(name)) {
+                if (downgrade) continue;
+                String origin = originOf(e.getValue());
+                if (!origin.isEmpty()) out.put(name, origin);
+                continue;
+            }
+            out.put(name, e.getValue());
+        }
+        // 防配置头重注入：记下源 host，ResponseInterceptor 见此标记时不再注入
+        // 同时匹配源 host 的配置条目（裸域 contains 匹配会命中下一跳子域）；标记在网络层被摘除不外发。
+        if (crossHost && !fromHost.isEmpty()) {
+            String prev = out.get("X-Muse-Redirect-From");
+            out.put("X-Muse-Redirect-From", prev == null || prev.isEmpty() ? fromHost : prev + "," + fromHost);
+        }
+        return out;
+    }
+
+    /** Referer 削到 origin：scheme://host[:port]/；解析不出 host 返回空（调用方丢弃该头）。 */
+    private static String originOf(String url) {
+        try {
+            Uri uri = Uri.parse(url == null ? "" : url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (TextUtils.isEmpty(scheme) || TextUtils.isEmpty(host)) return "";
+            StringBuilder sb = new StringBuilder(scheme).append("://").append(host);
+            if (uri.getPort() > 0) sb.append(':').append(uri.getPort());
+            return sb.append('/').toString();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private static String hostOf(String url) {

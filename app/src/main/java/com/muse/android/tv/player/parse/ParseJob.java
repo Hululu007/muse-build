@@ -157,8 +157,85 @@ public class ParseJob implements ParseCallback {
     }
 
     private void checkResult(Map<String, String> headers, String url, String from, boolean fatal) {
-        if (url.length() > 40) onParseSuccess(headers, url, from);
+        // 审计 P1-7：原判据 url.length() > 40 把短直链（如 https://a.b/c.m3u8）当解析失败丢弃，
+        // 长垃圾串（错误文案/JSON 残片）反而放行。改按 URL 形状判：像个直达地址才成功。
+        String direct = directUrl(url);
+        if (direct != null) onParseSuccess(headers, direct, from);
         else if (fatal) onParseError();
+    }
+
+    /**
+     * 解析结果是不是一个可直达的地址：http/https（及 rtmp/rtsp 直播源）+ 带点域名或 IP/localhost
+     * + 非空路径，无空白/引号/尖括号。协议相对 //host/path 补 https:。不合形状返回 null
+     * （空串、错误文案、JSON 残片、只有域名没有路径等一律拒）。长度不再参与判定。
+     */
+    static String directUrl(String url) {
+        if (url == null) return null;
+        String u = url.trim();
+        if (u.startsWith("//")) u = "https:" + u;
+        int schemeEnd = u.indexOf("://");
+        if (schemeEnd <= 0) return null;
+        String scheme = u.substring(0, schemeEnd).toLowerCase(java.util.Locale.ROOT);
+        if (!scheme.equals("http") && !scheme.equals("https")
+                && !scheme.equals("rtmp") && !scheme.equals("rtsp")) return null;
+        String rest = u.substring(schemeEnd + 3);
+        int pathStart = rest.indexOf('/');
+        if (pathStart <= 0 || pathStart == rest.length() - 1) return null;
+        String authority = rest.substring(0, pathStart);
+        int at = authority.lastIndexOf('@');
+        if (at >= 0) authority = authority.substring(at + 1);
+        String host = authority;
+        if (authority.startsWith("[")) {
+            // IPv6 字面量 host：[::1] / [2001:db8::1]:8080，括号内须是合法 IPv6 形状。
+            int close = authority.indexOf(']');
+            if (close <= 1 || !isIpv6Literal(authority.substring(1, close))) return null;
+            host = authority.substring(0, close + 1);
+            String tail = authority.substring(close + 1);
+            if (!tail.isEmpty()) {
+                if (!tail.startsWith(":") || tail.length() == 1) return null;
+                for (int i = 1; i < tail.length(); i++) if (!Character.isDigit(tail.charAt(i))) return null;
+            }
+        } else {
+            int colon = authority.lastIndexOf(':');
+            if (colon >= 0) {
+                host = authority.substring(0, colon);
+                String port = authority.substring(colon + 1);
+                if (port.isEmpty()) return null;
+                for (int i = 0; i < port.length(); i++) if (!Character.isDigit(port.charAt(i))) return null;
+            }
+            if (!host.equalsIgnoreCase("localhost") && !isDottedHost(host)) return null;
+        }
+        for (int i = 0; i < u.length(); i++) {
+            char c = u.charAt(i);
+            if (c <= ' ' || c == '"' || c == '\'' || c == '<' || c == '>' || c == '`') return null;
+        }
+        return u;
+    }
+
+    /** IPv6 字面量形状：含冒号、只含十六进制与冒号/点（v4 尾巴）、无连续三冒号。 */
+    private static boolean isIpv6Literal(String host) {
+        if (!host.contains(":")) return false;
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex && c != ':' && c != '.') return false;
+        }
+        return !host.contains(":::");
+    }
+
+    /** 域名/IP 形状：至少两段、每段字母数字与连字符、不以连字符或点开头结尾。 */
+    private static boolean isDottedHost(String host) {
+        if (host.length() < 3 || host.startsWith(".") || host.endsWith(".") || host.contains("..")) return false;
+        int labels = 0;
+        for (String label : host.split("\\.", -1)) {
+            if (label.isEmpty() || label.startsWith("-") || label.endsWith("-")) return false;
+            for (int i = 0; i < label.length(); i++) {
+                char c = label.charAt(i);
+                if (!Character.isLetterOrDigit(c) && c != '-') return false;
+            }
+            labels++;
+        }
+        return labels >= 2;
     }
 
     private void checkResult(Result result) {
