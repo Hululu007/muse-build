@@ -2432,6 +2432,13 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 showBars();
             }
 
+            // 五修：SPA pushState/replaceState/hash 路由只走这里、不走 onPageStarted——换片在此失效旧推送状态。
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                if (!isReload) onSpaUrlChanged(url, false);
+            }
+
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
@@ -3454,6 +3461,11 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             return;
         }
         // push v2：记下本次探针跑在哪一页——回调时页面可能已切走，回调里再记就锚错页。
+        // 五修：探针绑定 WebView 实际地址（SPA 换片后 mPushPageUrl 可能滞后）；身份已变先失效旧状态，
+        // 本次不立即探（DOM 可能还是旧片，旧表绑新地址更糟），靠 onSpaUrlChanged 的补跑在新 DOM 上重探；
+        // 点推 pending 不清，补跑探完自动续推。
+        String probeCur = curWebUrl();
+        if (pushIdentityChanged(probeCur)) { onSpaUrlChanged(probeCur, false); return; }
         mPushProbePageUrl = mPushPageUrl;
         cancelPushProbePreloadPoll();
         mBinding.web.evaluateJavascript(PROBE_PRELOAD_JS, value -> {
@@ -3813,6 +3825,164 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         return false;
     }
 
+
+    // 五修（SPA 换片残留）：页身份——同片切集（query/hash 变、MacCMS nid 变、/vod/play 集记录变）身份不变；
+    // 换片/换路由身份变。整页导航走 onPageStarted 清状态，SPA pushState 不触发它，旧表/旧嗅流会串到新片。
+    private static final Pattern PUSH_ID_VODPLAY = Pattern.compile("/vod/play/(\\d+)(?:/|$)");
+    private static final Pattern PUSH_ID_MACCMS = Pattern.compile("(\\d+)-(\\d+)-(\\d+)\\.html");
+    private static final Pattern PUSH_ID_DETAIL = Pattern.compile("/(?:detail|vod/detail/id|vod/id)/(\\d+)(?:/|\\.|$)");
+    private static final Pattern PUSH_ID_PLAY = Pattern.compile("/(?:play|vodplay)/(\\d+)(?:/\\d+)+/?$");
+
+    private static String pushPageIdentity(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            Uri u = Uri.parse(url);
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.US);
+            String path = u.getPath() == null ? "" : u.getPath();
+            Matcher m = PUSH_ID_VODPLAY.matcher(path);
+            if (m.find()) return host + "/vodplay/" + m.group(1);
+            m = PUSH_ID_MACCMS.matcher(path);
+            if (m.find()) return host + "/maccms/" + m.group(1);
+            m = PUSH_ID_DETAIL.matcher(path);
+            if (m.find()) return host + "/detail/" + m.group(1);
+            // 通用 /play/{剧id}/{集…}、/vodplay/{剧id}/{集…}：首段数字是剧 id，后段是线/集，切集身份不变。
+            m = PUSH_ID_PLAY.matcher(path);
+            if (m.find()) return host + "/playid/" + m.group(1);
+            // 视频 id 在 query/hash-query 里的站（viewkey/vid/id/v 型）：id 变=换片，其余 query（追踪/画质）不算。
+            // id 若是集记录，切集会误判换片清表藏钮——补跑探针 0.5 秒起恢复，宁可闪一下不推旧表。
+            String vk = pushParam(u, "viewkey");
+            if (vk == null || vk.isEmpty()) vk = pushParam(u, "vid");
+            if (vk == null || vk.isEmpty()) vk = pushParam(u, "id");
+            if (vk == null || vk.isEmpty()) vk = pushParam(u, "v");
+            if (vk != null && !vk.isEmpty()) {
+                String fr = u.getFragment() == null ? "" : u.getFragment();
+                if (fr.startsWith("/")) {
+                    int q = fr.indexOf('?');
+                    if (q >= 0) fr = fr.substring(0, q);
+                    return host + path + "#" + fr + "?vid=" + vk;
+                }
+                return host + path + "?vid=" + vk;
+            }
+            String frag = u.getFragment() == null ? "" : u.getFragment();
+            if (frag.startsWith("/")) {
+                int q = frag.indexOf('?');
+                if (q >= 0) frag = frag.substring(0, q);
+                return host + path + "#" + frag;
+            }
+            return host + path;
+        } catch (Throwable e) {
+            return url;
+        }
+    }
+
+    private boolean pushIdentityChanged(String url) {
+        return !url.isEmpty() && !mPushPageUrl.isEmpty()
+                && !pushPageIdentity(url).equals(pushPageIdentity(mPushPageUrl));
+    }
+
+    // 五修回归守卫：同身份 URL 变是否真切集——路径变，或 query/hash-query 里集参数变。
+    private static boolean pushEpisodeChanged(String oldUrl, String newUrl) {
+        try {
+            Uri o = Uri.parse(oldUrl), n = Uri.parse(newUrl);
+            String op = o.getPath() == null ? "" : o.getPath();
+            String np = n.getPath() == null ? "" : n.getPath();
+            if (!op.equals(np)) return true;
+            String[] keys = {"episode", "ep", "num", "nid", "sid", "id"};
+            for (String k : keys) {
+                String ov = pushParam(o, k), nv = pushParam(n, k);
+                if (ov == null ? nv != null : !ov.equals(nv)) return true;
+            }
+            return false;
+        } catch (Throwable e) {
+            return true;
+        }
+    }
+
+    private static String pushParam(Uri u, String key) {
+        String v = u.getQueryParameter(key);
+        if (v != null) return v;
+        String frag = u.getFragment();
+        if (frag == null) return null;
+        int q = frag.indexOf('?');
+        if (q < 0) return null;
+        for (String pair : frag.substring(q + 1).split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && pair.substring(0, eq).equals(key)) return pair.substring(eq + 1);
+        }
+        return null;
+    }
+
+    // 五修：SPA 页内导航（pushState/replaceState/hash 路由）不触发 onPageStarted——在此按身份失效：
+    // 换片清旧表/旧嗅流/旧主片/旧 meta 并藏钮重探；同片切集只清旧集流、留表，延时重探更新 cur。
+    // immediateProbe=true 仅点推时用（DOM 已是新片）；路由刚变时 DOM 可能还是旧片，只靠补跑/嗅流触发重探，
+    // 免得把旧 DOM 的表绑到新地址上。
+    private void onSpaUrlChanged(String url, boolean immediateProbe) {
+        if (url == null || url.isEmpty() || url.equals("about:blank") || url.equals(mPushPageUrl)) return;
+        if (mPushPageUrl.isEmpty()) { mPushPageUrl = url; return; }
+        // 纯锚点 hash 变（非 hash 路由）不算换页，只跟新地址，免得清掉本页嗅流。
+        String noFragNew = url.split("#", 2)[0];
+        String noFragOld = mPushPageUrl.split("#", 2)[0];
+        if (noFragNew.equals(noFragOld) && !url.contains("#/")) { mPushPageUrl = url; return; }
+        boolean changed = pushIdentityChanged(url);
+        // 同身份且只有无关 query 变（追踪参数/时间戳/画质 replaceState）：什么都不清、地址也不跟——
+        // 跟了地址嗅流页锚就对不上、清了主片流按钮就成死钮。路径变（MacCMS 集号/vod-play 集记录）
+        // 或集参数（episode/ep/num/nid/sid/id）变才是真切集，走下面清旧集流。
+        if (!changed && !pushEpisodeChanged(mPushPageUrl, url)) return;
+        if (changed) {
+            mPushProbeLines = "";
+            mPushLinesWebUrl = "";
+            mPushPageContent = "";
+            mPushPageYear = "";
+            mPushPageArea = "";
+            mPushPageOgPic = "";
+            mPushMetaPageUrl = "";
+            mPushTabsPending = false;
+            mPushMainStream = "";
+            mPushKvsUrl = "";
+            mPushKvsAll = "";
+            mPushKvsDs = "";
+            mPushHlsDefs = "";
+            mPushDeclMaster = "";
+            mPushAdSrcs = java.util.Collections.emptySet();
+            mPushAdPlaying = false;
+            mPushHasMainPlayer = false;
+            mPushLastSniff = null;
+            mPushSniffAt = 0;
+            mPushSniffPageUrl = "";
+            mPushSniffedHeaders = null;
+            mPushManifest = "";
+            mPushManifestAt = 0;
+            mPushManifestPage = "";
+            mPushManifestHeaders = null;
+                mPushPlayPending = false;
+                if (mBinding != null && mBinding.pushPlay != null) mBinding.pushPlay.setVisibility(View.GONE);
+                cancelPushProbeRetry();
+                cancelPushProbePreloadPoll();
+        } else {
+            // 同片切集：旧集嗅流/主片作废，集表保留（cur 由重探更新）。
+            mPushLastSniff = null;
+            mPushSniffAt = 0;
+            mPushSniffPageUrl = "";
+            mPushSniffedHeaders = null;
+            mPushManifest = "";
+            mPushManifestAt = 0;
+            mPushManifestPage = "";
+            mPushManifestHeaders = null;
+            mPushMainStream = "";
+            mPushAdPlaying = false;
+        }
+        mPushPageUrl = url;
+        DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push SPA 换页 身份变=" + changed + " url=" + url, false);
+        if (immediateProbe) {
+            probePageInfo();
+        } else if (changed) {
+            schedulePushProbeRetry();
+        } else if (mBinding != null && mBinding.web != null) {
+            final String at = url;
+            mBinding.web.postDelayed(() -> { if (at.equals(mPushPageUrl)) probePageInfo(); }, 600);
+        }
+    }
+
     /** push v1：MacCMS 播放页且探到可用线路表时亮起「播放视频」悬浮钮，否则隐藏。 */
     private void updatePushButton() {
         if (mBinding.pushPlay == null) return;
@@ -3830,6 +4000,15 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     /** push v1：悬浮钮点击——多线探针够格时取当前集直达流（页面 video src 优先，120 秒内嗅探次之），转原生播放器；无流则留在网页。 */
     private void playNative() {
+        // 五修点推兜底：WebView 当前地址身份已变而推送状态还是旧片的（SPA 路由漏检）——清旧状态、
+        // 以当前页重探后自动续推，绝不推旧片/旧集。DOM 此时已是新片，可立即探。
+        String curUrlNow = curWebUrl();
+        if (pushIdentityChanged(curUrlNow)) {
+            onSpaUrlChanged(curUrlNow, false);
+            mPushPlayPending = true;
+            probePageInfo();
+            return;
+        }
         // push v8：单片模式（无线路表但 120 秒内嗅到过流）也放行，推当前一部；单片跳过重探针（无表可探）。
         boolean multi = probeLinesUsable();
         boolean single = !multi && ((hasFreshPushSniff() && hasMainPlayer()) || hasPushMainStream() || (probeHasGenericTable() && hasMainPlayer()));
