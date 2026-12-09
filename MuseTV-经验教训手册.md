@@ -1,6 +1,6 @@
 # MuseTV 经验教训手册
 
-记录 2026-10-19 至 2026-12-08 一路踩过的坑、根因、定版解法与规矩（更新：2026-12-08）。2026-12-03 至 12-08 的逐版修复过程、失败原因与验收结果见第 14–23 节；修复包原件存档在公开仓 muse-build main 的 `修复包/` 目录（索引见该目录 README）。**改代码、提交、构建、交付之前先查本册对应章节**；踩到新坑当场补记进本册（两仓全部现行分支同版同步，见第 4 节）。配套文档：《MuseTV-保留版本备注.md》管版本与基线，本册管经验与禁区。
+记录 2026-10-19 至 2026-12-08 一路踩过的坑、根因、定版解法与规矩（更新：2026-12-08）。2026-12-03 至 12-08 的逐版修复过程、失败原因与验收结果见第 14–22 节；修复包原件存档在公开仓 muse-build main 的 `修复包/` 目录（索引见该目录 README）。**改代码、提交、构建、交付之前先查本册对应章节**；踩到新坑当场补记进本册（两仓全部现行分支同版同步，见第 4 节）。配套文档：《MuseTV-保留版本备注.md》管版本与基线，本册管经验与禁区。
 
 每条格式：**坑**（现象）→ 根因 → **定版/规矩**（以后怎么做）。
 
@@ -282,49 +282,3 @@
 校验（沙箱内，不等于云端编译/实机）：手机 PROBE_JS 抽出 `node --check` 通过、移植的 segOf/SEG 三块与电视版逐字节一致、segOf 分段样例 9/9（1181 集非第一分段/第一分段/末段、无标签、按钮不满段、标签冲突、链断裂、单分段、en-dash 标签）；电视 PROBE_JS 未改（与基线逐字节相同），手机 diff 只有 4 个 hunk、CLEAN_JS 未动。全部改动文件字符串字面量逐行闭合检查通过（2026-12-05 教训）；除 WebPlayActivity 外 Java 语法解析（javalang）通过——WebPlayActivity 基线本身就过不了 javalang（既有），非本批引入。ParseJob `directUrl` 样例 31/31（短直链/IP/localhost/IPv6 字面量/协议相对/rtmp 放行；空/错误文案/长垃圾/JSON 残片/无路径/无点域名/含空格引号/ftp/magnet/坏端口/坏 IPv6 拒绝），JDK 17 编译运行。ProxyRedirectInterceptor 用最小 OkHttp 桩编译真文件 + 行为样例 15/15（跨 host 清 Cookie/Auth/配置头/Origin、Referer 削 origin、UA/Range 保留、同 host 全保留、子域清 Cookie、降级清 Referer、换端口清 Cookie）。两套 `fix.diff` 打回基线逐字节复现包内文件。
 
 构建与验收：手机主线 **1.10.48**（main `5cd3133`，构建 run 251）+ 电视 push 线 **1.8.54**（leanback-push `4c816ef`，构建 run 238，电视双 ABI），Liu 2026-12-08 15:12 实机测试通过（验收重点：切集换线路、gz360 手机推送全集、主测站播放、MissAV 推送单集）。验收后同步其他 8 线（未构建、side 不动）：手机 muse-build push 1.9.28（`d108eb3`）、vesper 1.10.24（`dbd6035`）、私仓 main 1.7.17（`512726a`）/ push 1.6.17（`c23107e`）/ vesper 手机 1.7.17（`b098e1d`）；电视 muse-build vesper 1.9.29（`a561355`）、私仓 leanback-push 1.4.24（`eeb4ec8`）/ vesper 电视 1.5.24（`1f7db0f`）。至此 Liu 静态审计 P1 16 条收官：成立/部分成立的 14 条分两批全部修复验收（第一批九条含 P2 三条、第二批七条），不成立 2 条（签名/AVIF）为本地 debug 产物假象。
-
-## 23. Liu 静态审计第三批 + wdbay 去广告（2026-12-08，手机 1.10.49 / 电视 1.8.55 验收）
-
-起点：第 21 节审计 P2 26 条的收尾批。第一批已带 P2-2/22/23、P2-25（cacert 双份）已核实非冗余不能删，本批处理其余：**17 条已改、2 条跳过、第 4 批 3 条 Liu 明确不要**，另并入 wdbay 横幅去广告。修复包 `audit-batch3-20261208`（原 zip SHA-256 `156a6cf4a193f4b4…`）与 `wdbay-ad-20261208`（原 zip SHA-256 `be9763ea9d14f9f4…`，内容与第三批包重叠、wdbay 已并入第三批交付）均存档 muse-build main `修复包/`（包数 43→45）。基线手机主线 1.10.48（main `5cd3133`）/ 电视 push 线 1.8.54（leanback-push `4c816ef`），签名不动（build.gradle 只改 versionName）。
-
-### wdbay 去广告（并入本批）
-
-- **坑**：wdbay.com 详情/播放页导航下横幅由 `/static/gdw.js` 注入，旧代码两端本来就拦 gdw.js/xs.js/xs2.js，却 gate 在奇优站判定 `isQiyouSite()`（站 key 含 qiyou / 站名含奇优 / host 含 qiyou），wdbay 三者皆无、整条漏过；手机 CLEAN_JS 的 `hideNoidDiv` 兜底又因已知嵌套断裂不跑（见第 14 节），双保险失效。电视此前还缺兄弟插卡器 xs.js。
-- **定版**：两端去 gate（`isQiyouSite()` 整删，防以后再加回），按结构化 path 精确拦：path 含 `/static/` 段且 basename 精确为 gdw.js/xs.js/xs2.js（兼容 `js_` 前缀），query 不参与判定；别站 `/js/xs.js`、`/static/jquery.min.js` 不误伤，电视补 xs.js 与手机对齐。教训与 Liu 去广告规矩同源：拦广告脚本按脚本自身的结构形状判，不按「认得出的站」gate——站认不全，规则就整条漏；加载器若挪出 `/static/` 本规则拦不到，与 `/static/jquery.js` 精确 path 是同一取舍，届时按新结构扩。
-
-### 第三批 17 条已改（逐条）
-
-- **P2-1 CLEAN_JS observer 降频（两端）**：MutationObserver 防抖 100ms→500ms，页面有 video 正在播放时延到 2000ms，进度条样式变化不再高频全量扫；仍跑同一个 run()、pass 集合不变，手机嵌套断裂未动、死 pass 未复活，定时器与专用 observer 不受影响。
-- **P2-3（两端）**：onDestroy 撤 `mForceShowWeb`，不再滞留持有 WebView/Activity。
-- **P2-4（两端）**：探针/CLEAN_JS 异常限频诊断日志（同类 60 秒至多一条，只记异常类名与短消息），不再静默吞。
-- **P2-5 手机探针延长（仅手机）**：探针补跑照电视口径延长——快补跑后仍无表且 MacCMS 播放页或 tab 待定时每 5 秒补跑，最多第 14 次约 60 秒；探到表/切页/销毁即停。手机 PROBE_JS 不产 tabsPending，用独立标志位承载。
-- **P2-8（两端）**：JS 桥/拦截器/静态入口跨线程字段加 volatile（mBinding/mEmpty、跳转链、浏览器解流/点选回调等）。
-- **P2-9 OkHttp 衍生 client 缓存（两端 catvod）**：`OkHttp.client(timeout)` 按 timeout 值缓存衍生 client（上限 32，超限现建不缓存）。注意口径：衍生 client 本就与 `client()` 共享连接池与 Dispatcher，缓存省的是每次 newBuilder 拷贝，审计「连接无法复用」的表述偏重、实际收益小于审计估计——修可以，别按审计的收益预期验收。
-- **P2-10（两端）**：`PlayerManager.release()` 自身 stopParse + 清 spec/pendingPreload，滞后解析回调按 player==null 丢弃，关键方法判空。
-- **P2-12 HLS master（两端）**：HlsAdsParser 入口含 `#EXT-X-STREAM-INF` 的 multivariant master 原样返回，带 ENDLIST 的 master 不再误当媒体清单。
-- **P2-14（两端）**：HttpEpisodeResolver `get()` 限读 4MB 截断（不用 2MB：长剧集表页上万集链接可破 2MB，防误伤）；解析缓存 TTL（集表 30 分钟、剧表 60 分钟）+ 容量上限淘汰；解析改有界线程池 `Task.submitLarge`（20 线程，不用 5 线程共享池防饿死配置加载）。第二批 API_CLOSED 冷却未回退。
-- **P2-15（两端）**：ParseJob superParse Web 分支回调 countDown、latch.await 加超时、stop() 标志防孤儿 WebView。
-- **P2-16 DoH 只借代理设置（两端 catvod，与审计建议的偏离及理由）**：审计建议 DoH 走 `OkHttp.client().newBuilder()` 衍生 client，**未按字面做**——衍生会继承 dns=OkDns 自身（DoH 域名解析递归）、Cookie/配置头拦截器（凭据发给 DoH 端点）、全局信任证书（DoH TLS 降级）。改为新 client 只借 proxySelector+proxyAuthenticator，其余系统默认，效果等同走应用代理、无副作用。规矩：衍生 client 前先想清它继承了什么，借设置不等于借整套拦截链。
-- **P2-17（两端）**：`PlaybackActivity.player()` 在 Service 未绑定/断开时返回 null 不再 NPE，调用点守卫核过。
-- **P2-18 电视条漫超长图限幅（仅电视）**：override 高度封顶 4096、等比缩小完整显示（约 74MB→3.4MB/张），正常分页漫画不受影响，横翻缩放/平移未动；超长图显示略糊换内存封顶——是 decode 限幅降采样，图仍完整显示、不裁切。
-- **P2-19 手机位图缓存（仅手机）**：分页位图缓存 7→3 张，峰值约 70MB→30MB，回收不误伤当前页。
-- **P2-20 电视方向键 repeat 放行（仅电视）**：小说 repeat 拦截只对 CENTER/ENTER/MENU，方向键放行连续滚动/翻屏；自动滚动调速只认首下防连跳档。
-- **P2-21 入口钳制**：电视小说入口 episodePosition 钳制；手机 `NovelReaderActivity.open()` 入口越界守卫。
-- **P2-24 壁纸来源标记（两端）**：Prefers 键 `wall_source` 记来源（`manual:<url>` / `vod` / 无键=旧数据退回名字判定），手动挑选永不被同名 VOD 配置覆盖。审包发现并一并恢复跟随链：基线第一批拆分支后已无 isWallFromVod，冷启动时 VOD 壁纸地址在关机期间变了不会跟随新地址（同会话刷新靠残留 sync 能跟）——本次恢复为手动标记保护、vod 标记跟随、旧数据按旧名字判定；地址没变不重置内置壁纸的第一批行为不变。即：**手动优先，配置地址真变了才接管**，地址没变不重置、不重下载。
-
-### 跳过 2 条及理由
-
-- **P2-6 电视 IME 点按优化：跳过。** 已验收的 IME v2 行为（落指取焦、抬指检查、MENU 收键盘）判定输入框靠焦点检查，点按前无法可靠预判目标是否为输入框，硬改有回归风险；代价有界（每点 2 个延迟任务），不值。已验收的时序行为不要为有界的小代价去动。
-- **P2-26 test 脚手架：跳过。** 5 个 test_* 文件不在 app/catvod 源码树，应来自 quickjs 模块 assets；packaging excludes 管不了 assets，为 1.9KB 引入 artifact transform 构建风险不值。建议合入完整仓库时直接删 quickjs assets 下这 5 个文件（无代码引用）。
-
-### 第 4 批未动（Liu 明确不要，不要再提）
-
-P2-7 SSL 错误放行、P2-11 Exo 强制最高码率、P2-13 全局信任证书——均为继承上游的既有行为，Liu 2026-12-08 明确不要改，一律未动；后续审计/建议再撞上这三条，直接按已定口径关闭，不重新提案。
-
-### 图床内容轮换未覆盖（待观察）
-
-壁纸图床若网址不变、内容轮换，本批不会重下、会一直显示旧图——第一批之前每冷启动重下载所以能跟随轮换，第一批改成地址没变不重下载后这一路就断了。Liu 2026-12-08 定：先留意，不加；若实机发现壁纸卡旧图，再加过期重下。在此之前不要预先加过期逻辑。
-
-### 校验、构建、验收与同步
-
-打包校验：改动 Java 文件 JDK 17 语法解析通过（仅语法，未做完整类型检查）；CLEAN_JS 改动字面量逐行闭合检查、手机嵌套断裂保持原样；两套 fix.diff 0-fuzz 打回基线逐字节复现。构建与验收：手机主线 **1.10.49**（main `55b0739`，构建 run 252）+ 电视 push 线 **1.8.55**（leanback-push `bc2b2d4`，构建 run 239，电视双 ABI），Liu 2026-12-08 16:20 实机验收通过（验收重点：wdbay 横幅消失、浏览器播放不卡、推送迟到选集、切集/解析/HLS 多档、条漫超长图、方向键连续滚动、壁纸手动优先与地址真变跟随、主测站不回归）。验收后同步其他 8 线（未构建、side/signing 不动）：手机 muse-build push 1.9.29（`2bda479`）、vesper 1.10.25（`056a24e`）、私仓 main 1.7.18（`d3698b3`）/ push 1.6.18（`a01dd75`）/ vesper 手机 1.7.18（`9a4c91c`）；电视 muse-build vesper 1.9.30（`ad3f0bb`）、私仓 leanback-push 1.4.25（`8b46921`）/ vesper 电视 1.5.25（`5915158`）。至此 Liu 静态审计 P2 26 条收官：第一批带 3 条（P2-2/22/23）、P2-25 非冗余不删、第三批改 17 条、跳过 2 条（P2-6/26）、第 4 批 3 条 Liu 不要（P2-7/11/13）；P1 16 条已于第二批收官（见第 22 节）。
