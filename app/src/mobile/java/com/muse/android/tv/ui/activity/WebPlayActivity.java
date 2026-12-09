@@ -1696,6 +1696,23 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     // .dplayer 有效地址 / 线路表 / 子帖表 / 播放器型 iframe 任一成立，iframe 认 src
     // 含 /static/player/ 或 dplayer.html、或处在 player/playbox 容器内）；切页时重置。
     private volatile boolean mPushHasMainPlayer = false;
+    // 十一修：最近一次探针的表信号（tab/集按钮/通用线计数）——lines 空时探针 json 不存表，
+    // 这些信号此前随 json 一起丢掉，补跑长档与亮钮都看不见；单独存字段，切页清。
+    private volatile int mPushProbeTabsFound = 0;
+    private volatile int mPushProbeEpsFound = 0;
+    private volatile int mPushProbeGenericLines = 0;
+    // 十一修：最近一次探针开始时刻（嗅流重复请求节流重探用）。
+    private volatile long mPushLastProbeAt = 0;
+    // 十一修：身份滞后时被 Referer 门挡下的嗅流暂存（Referer 已是新片、状态还锚旧片）——
+    // 清单请求常只发一次，挡掉就永不重发，只能刷新；身份追上后按 Referer 身份认领。
+    private volatile String mPushPendingSniff = "";
+    private volatile long mPushPendingSniffAt = 0;
+    private volatile String mPushPendingSniffPage = "";
+    private volatile Map<String, String> mPushPendingSniffHeaders;
+    // 十一修：点推时正片流未就绪（片头广告在播/播放器未取流）等待轮询状态。
+    private volatile int mPushPlayWaitCount = 0;
+    private volatile String mPushPlayWaitPage = "";
+    private volatile boolean mPushPlayWaiting = false;
     // push v11：探针带回的主片流（声明地址）+ 广告流黑名单 + 片头广告播放中（PROBE_JS 新字段；切页时清）。
     private volatile String mPushMainStream = "";
     /** push v43/v25：探针带回的站方各档 hls（JSON 数组 [{u,h,d}]）与页面声明的主清单——推送多画质升级用（PushMultiRes）。 */
@@ -2162,7 +2179,14 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // 十修：嗅流 Referer 是可识别的另一部片的播放/详情页时，这是旧播放器迟到请求，
                 // 不许锚到当前页（锚了就推旧片）；顺带在主线程核对当前地址，SPA 换片漏检时补清状态。
                 if (isPushStreamUrl(reqUrl) && pushSniffRefererStale(request)) {
-                    if (mBinding != null && mBinding.web != null) mBinding.web.post(() -> { String cur = curWebUrl(); if (!cur.isEmpty() && !pushPageIdentity(cur).equals(pushPageIdentity(mPushPageUrl))) handleVisitedHistory(cur); });
+                    // 十一修：不直接丢弃——Referer 是新片说明状态滞后，清单请求常只发一次；
+                    // 暂存待身份追上后认领（adoptPendingPushSniff），否则首次点推无流、只能刷新。
+                    capturePushSniffHeaders(request, reqUrl);
+                    mPushPendingSniff = reqUrl;
+                    mPushPendingSniffAt = System.currentTimeMillis();
+                    mPushPendingSniffPage = pushSniffReferer(request);
+                    mPushPendingSniffHeaders = mPushSniffedHeaders;
+                    if (mBinding != null && mBinding.web != null) mBinding.web.post(() -> { String cur = curWebUrl(); if (!cur.isEmpty() && !pushPageIdentity(cur).equals(pushPageIdentity(mPushPageUrl))) handleVisitedHistory(cur); else adoptPendingPushSniff(); });
                     return super.shouldInterceptRequest(view, request);
                 }
                 if (isPushStreamUrl(reqUrl) && !mPushAdSrcs.contains(reqUrl) && !reqUrl.equals(mPushLastSniff) && !isPrevPushStream(reqUrl)) {
@@ -2173,6 +2197,16 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     capturePushSniffHeaders(request, reqUrl);
                     if (reqUrl.toLowerCase(Locale.US).contains(".m3u8")) notePushManifest(reqUrl);
                     maybeDeliverBrowserResolve(reqUrl);
+                    // 十一修：嗅到流先直接按现有信号亮钮（主播放器此前已认出时不必等探针回调），再探针刷新表。
+                    if (mBinding != null && mBinding.web != null) mBinding.web.post(WebPlayActivity.this::updatePushButton);
+                    probePageInfo();
+                } else if (isPushStreamUrl(reqUrl) && reqUrl.equals(mPushLastSniff) && mPushSniffPageUrl.equals(mPushPageUrl)
+                        && !mPushAdSrcs.contains(reqUrl) && !isPrevPushStream(reqUrl)
+                        && System.currentTimeMillis() - mPushLastProbeAt > 4000) {
+                    // 十一修：同一清单地址重复请求（播放器已起播/刷新清单）而钮还没亮时节流重探——
+                    // 此前同址嗅流被去重挡掉，播放器后认出也再无探针触发，只能刷新页面碰运气。
+                    mPushSniffAt = System.currentTimeMillis();
+                    if (mBinding != null && mBinding.web != null) mBinding.web.post(WebPlayActivity.this::updatePushButton);
                     probePageInfo();
                 }
                 return super.shouldInterceptRequest(view, request);
@@ -2381,7 +2415,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 mPushLastSniff = null;
                 mPushSniffAt = 0;
                 mPushSniffPageUrl = "";
-                mPushHasMainPlayer = false;
+                mPushHasMainPlayer = false; mPushProbeTabsFound = 0; mPushProbeEpsFound = 0; mPushProbeGenericLines = 0;
                 mPushSniffedHeaders = null;
                 mPushManifest = "";
                 mPushManifestAt = 0;
@@ -2454,6 +2488,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 });
                 // push v1：页完探一次多线表（MacCMS 播放页才够格亮起播放按钮）。
                 mPushPageUrl = url;
+                adoptPendingPushSniff();
                 probePageInfo();
                 // push v19 (B)：页面兜底导航落地时再静音一次——新页播放器自动播放时后台不得出声。
                 // 只在有待解单时执行；(c) 点按钮路不导航，正常不触发，若触发也是静音，本就该静。
@@ -3679,6 +3714,47 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     }
     /** 嗅流请求 Referer 是可识别的另一部片时为旧播放器迟到请求。iframe 播放器 Referer
      * 认不出剧 id，不介入（MacCMS/奇优 iframe 流照常嗅）。 */
+
+    /** 十一修：嗅流请求 Referer 原文（无则空）。 */
+    private String pushSniffReferer(WebResourceRequest request) {
+        try {
+            Map<String, String> h = request.getRequestHeaders();
+            if (h == null) return "";
+            for (Map.Entry<String, String> e : h.entrySet())
+                if (e.getKey() != null && e.getKey().equalsIgnoreCase("Referer") && e.getValue() != null) return e.getValue();
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    /** 十一修：认领暂存嗅流——当前页身份已追上暂存流的 Referer 身份、未过期、非广告、
+     * 非旧片流时，把它锚到当前页（与正常嗅流同口径记账）。身份不符不认领、不清暂存
+     * （用户可能正导航向该片），过期才清。 */
+    private void adoptPendingPushSniff() {
+        String url = mPushPendingSniff;
+        if (url == null || url.isEmpty()) return;
+        if (System.currentTimeMillis() - mPushPendingSniffAt >= 1800000) { mPushPendingSniff = ""; return; }
+        if (mPushPageUrl == null || mPushPageUrl.isEmpty()) return;
+        if (!pushPageIdentity(mPushPendingSniffPage).equals(pushPageIdentity(mPushPageUrl))) return;
+        if (pushEpisodeChanged(mPushPendingSniffPage, mPushPageUrl)) return;
+        if (mPushAdSrcs.contains(url) || isPrevPushStream(url)) { mPushPendingSniff = ""; return; }
+        mPushPendingSniff = "";
+        notePushStreamSeen(url);
+        mPushLastSniff = url;
+        mPushSniffAt = mPushPendingSniffAt;
+        mPushSniffPageUrl = mPushPageUrl;
+        if (mPushPendingSniffHeaders != null) mPushSniffedHeaders = mPushPendingSniffHeaders;
+        if (url.toLowerCase(Locale.US).contains(".m3u8")) notePushManifest(url);
+        DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 十一修认领暂存嗅流 页=" + mPushPageUrl, false);
+        updatePushButton();
+    }
+
+    /** 十一修：点推无流时是否值得等——片头广告在播/主播放器在场/表可用，说明正片流
+     * 只是还没发请求（广告播完或播放器起播后才取流），等它出现比直接报无地址强；
+     * 无任何信号则不等待、照旧报错。等待有界 12 次×1.5 秒，页身份变即弃。 */
+    private boolean pushPlayWaitEligible() {
+        return mPushAdPlaying || hasMainPlayer() || probeLinesUsable();
+    }
+
     private boolean pushSniffRefererStale(WebResourceRequest request) {
         try {
             Map<String, String> h = request.getRequestHeaders();
@@ -3802,7 +3878,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mPushLastSniff = null;
         mPushSniffAt = 0;
         mPushSniffPageUrl = "";
-        mPushHasMainPlayer = false;
+        mPushHasMainPlayer = false; mPushProbeTabsFound = 0; mPushProbeEpsFound = 0; mPushProbeGenericLines = 0;
         mPushSniffedHeaders = null;
         mPushManifest = "";
         mPushManifestAt = 0;
@@ -3811,6 +3887,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         if (mBinding != null && mBinding.pushPlay != null) mBinding.pushPlay.setVisibility(View.GONE);
         cancelPushProbeRetry();
         cancelPushProbePreloadPoll();
+        adoptPendingPushSniff();
         if (mBinding != null && mBinding.web != null) {
             mBinding.web.postDelayed(this::probePageInfo, sameFilm ? 600 : 800);
             schedulePushProbeRetry();
@@ -3835,6 +3912,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             return;
         }
         try { String wua = mBinding.web.getSettings().getUserAgentString(); if (!TextUtils.isEmpty(wua)) mPushWebUa = wua; } catch (Throwable ignored) {}
+        mPushLastProbeAt = System.currentTimeMillis();
         // push v2：记下本次探针跑在哪一页——回调时页面可能已切走，回调里再记就锚错页。
         mPushProbePageUrl = mPushPageUrl;
         cancelPushProbePreloadPoll();
@@ -4018,22 +4096,36 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     // 审计 P2-5（照电视口径）：快补跑后仍无表、且是 MacCMS 播放页或 tab 待定时，每 5 秒再补跑，
     // 最多到第 14 次（约 60 秒）——hsck 类播放器 iframe 约页完 6 秒才挂载，无嗅流触发时按钮也能亮；
     // 探到表/切页（onPageStarted 撤+页址守卫）/销毁（onDestroy 撤）即停，有界不无界跑。
+    /** 十一修：本页已有推送相关信号（主播放器/主片流/新鲜嗅流/表/tab/集按钮任一）——
+     * 补跑长档据此续跑，不再只认 MacCMS/tab 待定/身份变化 20 秒：刷新同身份不更新
+     * mPushIdentityChangedAt，窗口过期后只剩 3 次快补跑，播放器/选集稍晚渲染就永不亮钮，
+     * 只能多次刷新碰时机。无信号页（列表/文章）仍只跑快档，不无界探。 */
+    private boolean pushProbeSignal() {
+        return hasMainPlayer() || hasPushMainStream() || hasFreshPushSniff() || probeLinesUsable() || hasSubEps()
+                || mPushTabsPending || mPushProbeTabsFound > 0 || mPushProbeEpsFound > 0 || mPushProbeGenericLines > 0;
+    }
+
     private void schedulePushProbeRetry() {
         cancelPushProbeRetry();
-        if ((probeLinesUsable() || hasSubEps()) && System.currentTimeMillis() - mPushIdentityChangedAt > 6000) return;
+        // 十一修：停条件看钮是否真能亮，不只看表可用——表可用但亮钮条件不齐（非 MacCMS/
+        // 非通用线表、无主片流/嗅流）时此前补跑停、钮永不亮，只能刷新。
+        if (pushButtonShouldShow() && System.currentTimeMillis() - mPushIdentityChangedAt > 6000) return;
         if (mBinding == null || mBinding.web == null) return;
         mPushProbeRetryCount = 0;
         mPushProbeRetryPageUrl = mPushPageUrl;
         mPushProbeRetry = () -> {
             if (mBinding == null || mBinding.web == null) return;
             if (!mPushProbeRetryPageUrl.equals(mPushPageUrl)) return;
-            if ((probeLinesUsable() || hasSubEps()) && System.currentTimeMillis() - mPushIdentityChangedAt > 6000) return;
+            if (pushButtonShouldShow() && System.currentTimeMillis() - mPushIdentityChangedAt > 6000) return;
             probePageInfo();
             mPushProbeRetryCount++;
+            boolean longEligible = isMacCmsPlayPage(mPushProbeRetryPageUrl) || mPushTabsPending
+                    || System.currentTimeMillis() - mPushIdentityChangedAt < 20000 || pushProbeSignal();
             if (mPushProbeRetryCount < 3) {
                 mBinding.web.postDelayed(mPushProbeRetry, mPushProbeRetryCount == 1 ? 1000 : 1500);
-            } else if (mPushProbeRetryCount < 14 && (isMacCmsPlayPage(mPushProbeRetryPageUrl) || mPushTabsPending || System.currentTimeMillis() - mPushIdentityChangedAt < 20000)) {
-                mBinding.web.postDelayed(mPushProbeRetry, 5000);
+            } else if (mPushProbeRetryCount < 14 && longEligible) {
+                // 十一修：第 4/5 次用 2.5/4 秒中档（播放器/选集常见渲染延迟），其后 5 秒长档，上限 14 次有界。
+                mBinding.web.postDelayed(mPushProbeRetry, mPushProbeRetryCount == 3 ? 2500 : mPushProbeRetryCount == 4 ? 4000 : 5000);
             }
         };
         mBinding.web.postDelayed(mPushProbeRetry, 500);
@@ -4322,10 +4414,30 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     /** push v16：探针是否认出线路 tab 或选集按钮（tabsFound/episodesFound>0），即使还没拼成可用线路表。 */
     private boolean probeHasGenericTable() {
+        // 十一修：lines 空时 json 不存表，信号看单独存的字段；genericLines>0（裸按钮/语言集/
+        // 内嵌表已拼线）也算认出表——此前只看 tabsFound/episodesFound，这类表 cur 未知时
+        // 钮不亮、点推单片路也不放行，只能等嗅流/主片流碰运气。
+        if (mPushProbeTabsFound > 0 || mPushProbeEpsFound > 0 || mPushProbeGenericLines > 0) return true;
         try {
             if (TextUtils.isEmpty(mPushProbeLines)) return false;
             JSONObject probe = new JSONObject(mPushProbeLines);
-            return probe.optInt("tabsFound", 0) > 0 || probe.optInt("episodesFound", 0) > 0;
+            return probe.optInt("tabsFound", 0) > 0 || probe.optInt("episodesFound", 0) > 0 || probe.optInt("genericLines", 0) > 0;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** 十一修：探针表里有 cur 已知的一条线（与电视 hasProbeTable 同口径，单集表也算）。 */
+    private boolean hasProbeTable() {
+        try {
+            if (TextUtils.isEmpty(mPushProbeLines)) return false;
+            JSONArray lines = new JSONObject(mPushProbeLines).optJSONArray("lines");
+            if (lines == null) return false;
+            for (int i = 0; i < lines.length(); i++) {
+                JSONObject line = lines.optJSONObject(i);
+                if (line != null && line.optInt("curKnown", 1) != 0) return true;
+            }
+            return false;
         } catch (Throwable e) {
             return false;
         }
@@ -4365,8 +4477,13 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     /** push v8：120 秒内嗅到过流（单片模式的判定口径，与 continuePushPlay 取流窗口一致）。 */
     private boolean hasFreshPushSniff() {
-        // push v14：只认本页 120 秒内嗅到的流——嗅流页不是当前页时一律不算新鲜。
-        return !TextUtils.isEmpty(mPushLastSniff) && !TextUtils.isEmpty(mPushSniffPageUrl) && mPushSniffPageUrl.equals(mPushPageUrl) && System.currentTimeMillis() - mPushSniffAt < 120000;
+        // push v14：只认本页嗅到的流。十一修：锚定改页身份+集不变（query/hash 漂移不再误杀
+        // 本集嗅流），窗口 120 秒放宽到 30 分钟——片头广告+停留常超 120 秒，流本身同集未变，
+        // 此前过期即报无地址、只能刷新重嗅；换片/切集时嗅流已清，身份/集双门防错播。
+        return !TextUtils.isEmpty(mPushLastSniff) && !TextUtils.isEmpty(mPushSniffPageUrl)
+                && pushPageIdentity(mPushSniffPageUrl).equals(pushPageIdentity(mPushPageUrl))
+                && !pushEpisodeChanged(mPushSniffPageUrl, mPushPageUrl)
+                && System.currentTimeMillis() - mPushSniffAt < 1800000;
     }
 
     /**
@@ -4409,6 +4526,16 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         return false;
     }
 
+    /** 十一修：亮钮判定单列（updatePushButton 与补跑停条件共用同一口径）。
+     * 新增 (e) 可用表/已知 cur 表 + 主播放器：DivEps 分段表、dplayer 表不计 genericLines、
+     * tabsFound/episodesFound 也为 0，此前这类表存下了钮却不亮（gz360 形），补跑又因表可用停，
+     * 只能多次刷新等嗅流/主片流出现。表已过旧片/详情/剥净门，主播放器在场才亮，列表页不误亮。 */
+    private boolean pushButtonShouldShow() {
+        return (isMacCmsPlayPage(mPushPageUrl) && probeLinesUsable()) || (probeGenericLines() && probeLinesUsable())
+                || (hasFreshPushSniff() && hasMainPlayer()) || hasPushMainStream() || hasSubEps()
+                || (probeHasGenericTable() && hasMainPlayer()) || (hasProbeTable() && hasMainPlayer());
+    }
+
     /** push v1：MacCMS 播放页且探到可用线路表时亮起「播放视频」悬浮钮，否则隐藏。 */
     private void updatePushButton() {
         if (mBinding.pushPlay == null) return;
@@ -4420,16 +4547,18 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         // push v15：嗅流单亮须有本页主播放器——列表页卡片预告/广告窗的嗅流再新鲜也不亮钮。
         // push v16：通用线路表（gaze 类非 MacCMS 播放页）也亮钮；认出 tab/集按钮且有主播放器时也亮钮
         // （单集真标签页在播起来之前还没有嗅流，但表与播放器都已认出）。
-        boolean show = (isMacCmsPlayPage(mPushPageUrl) && probeLinesUsable()) || (probeGenericLines() && probeLinesUsable()) || (hasFreshPushSniff() && hasMainPlayer()) || hasPushMainStream() || hasSubEps() || (probeHasGenericTable() && hasMainPlayer());
-        mBinding.pushPlay.setVisibility(show ? View.VISIBLE : View.GONE);
+        mBinding.pushPlay.setVisibility(pushButtonShouldShow() ? View.VISIBLE : View.GONE);
     }
 
     /** push v1：悬浮钮点击——多线探针够格时取当前集直达流（页面 video src 优先，120 秒内嗅探次之），转原生播放器；无流则留在网页。 */
     private void playNative() {
+        if (mPushPlayWaiting) { Notify.show("正片流等待中…"); return; }
+        mPushPlayWaitCount = 0;
+        mPushPlayWaitPage = mPushPageUrl;
         if (guardPushPageIdentity()) return;
         // push v8：单片模式（无线路表但 120 秒内嗅到过流）也放行，推当前一部；单片跳过重探针（无表可探）。
         boolean multi = probeLinesUsable();
-        boolean single = !multi && ((hasFreshPushSniff() && hasMainPlayer()) || hasPushMainStream() || (probeHasGenericTable() && hasMainPlayer()));
+        boolean single = !multi && ((hasFreshPushSniff() && hasMainPlayer()) || hasPushMainStream() || (probeHasGenericTable() && hasMainPlayer()) || (hasProbeTable() && hasMainPlayer()));
         boolean sub = !multi && !single && hasSubEps();
         if (!multi && !single && !sub) {
             Notify.show("当前页面未识别到线路/集数");
@@ -4552,6 +4681,10 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             mPushAdSrcs = java.util.Collections.unmodifiableSet(ads);
             mPushAdPlaying = obj.optInt("adPlaying", 0) == 1;
             mPushHasMainPlayer = obj.optInt("hasMainPlayer", 0) == 1;
+            // 十一修：表信号单独存字段（lines 空不存 json 时也不丢），供补跑长档/亮钮判定。
+            mPushProbeTabsFound = obj.optInt("tabsFound", 0);
+            mPushProbeEpsFound = Math.max(obj.optInt("episodesFound", 0), obj.optInt("epsFound", 0));
+            mPushProbeGenericLines = obj.optInt("genericLines", 0);
             // push v53：KVS 站方声明地址（flashvars video_url/video_alt_url*，按档名取最高档）当主片流时记下并记一行「播放」日志。
             String kvsU = obj.optString("kvsU", "");
             String kvsQ = obj.optString("kvsQ", "");
@@ -4653,9 +4786,25 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     if (isPrevPushStream(stream)) stream = "";
                 }
                 if (!stream.isEmpty()) {
+                    mPushPlayWaiting = false;
+                    mPushPlayWaitCount = 0;
                     startProbedPlay(stream);
                     return;
                 }
+                // 十一修：正片流未就绪（截图实证：片头广告在播时点推）不直接报错——
+                // 有界等待轮询，广告播完/播放器取流后嗅流或主片流出现即自动推送；
+                // 此前只能多次刷新等广告跳过/流缓存。页身份变即弃，不推旧片。
+                if (pushPlayWaitEligible() && mPushPlayWaitCount < 12
+                        && pushPageIdentity(mPushPageUrl).equals(pushPageIdentity(mPushPlayWaitPage))) {
+                    mPushPlayWaitCount++;
+                    mPushPlayWaiting = true;
+                    if (mPushPlayWaitCount == 1) Notify.show("正片流未就绪，等待中…");
+                    if (mBinding != null && mBinding.web != null)
+                        mBinding.web.postDelayed(this::continuePushPlay, 1500);
+                    return;
+                }
+                mPushPlayWaiting = false;
+                mPushPlayWaitCount = 0;
                 Notify.show("未检测到可提取的视频地址");
             });
         });
@@ -5699,7 +5848,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private String pushPreferManifest(String sniff, String mainSrc, long since) {
         String m = mPushManifest;
         if (TextUtils.isEmpty(m) || mainSrc == null || !mainSrc.startsWith("blob:")) return sniff;
-        if (!mPushPageUrl.equals(mPushManifestPage) || mPushManifestAt < since || System.currentTimeMillis() - mPushManifestAt >= 120000) return sniff;
+        // 十一修：清单锚定同嗅流口径（身份+集不变、30 分钟），query 漂移/广告停留不再误杀。
+        if (TextUtils.isEmpty(mPushManifestPage) || !pushPageIdentity(mPushManifestPage).equals(pushPageIdentity(mPushPageUrl))
+                || pushEpisodeChanged(mPushManifestPage, mPushPageUrl) || mPushManifestAt < since || System.currentTimeMillis() - mPushManifestAt >= 1800000) return sniff;
         if (mPushAdSrcs.contains(m) || m.equals(sniff)) return sniff;
         if (!TextUtils.isEmpty(sniff) && sniff.toLowerCase(Locale.US).contains(".m3u8")) return sniff;
         mPushLastSniff = m;
