@@ -2522,6 +2522,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 mJumpChainUntil = 0;
                 // push v25 (B)（电视 v19 适配）：兜底导航的目标页加载完成——之后才允许在无主片时交嗅流。
                 if (mBrowserClickPageResolve && mBrowserClickCallback != null && url.equals(mBrowserClickPage)) mBrowserClickPageDone = true;
+                if (mBrowserClickCallback != null) wakeBrowserClick();
                 evaluate(getScript(url), 0);
                 // 1.8.17：页面完成时再查一次是否铺满（首次开浏览器时注入可能晚于页面定缩放）。
                 ensureFitWidth(view);
@@ -4590,7 +4591,111 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     // 嗅流只在无主片时用：须目标页已完成加载，或嗅流候选已等满 BROWSER_CLICK_SNIFF_WAIT_MS 仍无主片。
     private boolean mBrowserClickPageDone;
     private long mBrowserClickSniffSince;
+    private boolean mBrowserClickReloaded;
+    private boolean mBrowserClickWebResumed;
+    private boolean mActivityResumed;
+    private long mBrowserClickStartAt;
+    private String mBrowserClickStartUrl = "";
+    private long mBrowserClickLastProbe;
     private static final long BROWSER_CLICK_SNIFF_WAIT_MS = 3000;
+
+    // 九修：后台解流唤醒——活动 onPause/onStop 后 WebView 计时器停、媒体被暂停、document.hidden=true，
+    // 只 web.onResume 不够：SPA 站（Next/Nuxt 类）点集后靠可见性/播放器起播才发取流请求，后台点集/导航
+    // 都不触发，手动回浏览器刷新（前台整页）才行。解流期间伪装可见+派发 focus/pageshow+静音起播主视频，
+    // 解完恢复真实可见性。通用结构，不认站名。
+    private static final String BROWSER_RESOLVE_WAKE_JS = "(function(){try{Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});}catch(e){}try{document.dispatchEvent(new Event('visibilitychange'));}catch(e){}try{window.dispatchEvent(new Event('focus'));}catch(e){}try{window.dispatchEvent(new Event('pageshow'));}catch(e){}try{var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].muted=true;vs[i].volume=0;if(vs[i].paused&&(vs[i].currentSrc||vs[i].src||vs[i].readyState>0)){var p=vs[i].play();if(p&&p.catch)p.catch(function(){});}}catch(e){}}}catch(e){}return document.visibilityState;})()";
+    private static final String BROWSER_RESOLVE_RESTORE_JS = "(function(){try{delete document.hidden;}catch(e){}try{delete document.visibilityState;}catch(e){}try{document.dispatchEvent(new Event('visibilitychange'));}catch(e){}return 'restored';})()";
+
+
+    // 九修R1（Liu）：轮询探针主片交付前集页校验——DOM 滞后窗口内路由已变、播放器仍是旧集时，
+    // 旧集主片只要不等于点按前已知嗅流且不在黑名单就会被当新集交付（合成 N7 实测放行），静默播错集。
+    // 校验口径：探针集表 cur 集 / curEpName 必须与目标集（id、集页 url、nid、集名任一）相符；
+    // 探针给了当前集信息却不相符、或目标可识别而探针无当前集信息时都不交付，继续等下一轮重探
+    // （嗅流路与回落导航路不受此门影响，不会死等）。目标完全不可识别时无从校验，放行旧谓词
+    // （仍有基线主片/已知嗅流/黑名单门）。通用结构，不认站名。
+    private static String resolveEpNameNorm(String name) {
+        if (name == null) return "";
+        String s = name.replaceAll("\\s+", "");
+        if (s.matches("\\d{1,4}")) return "第" + Integer.parseInt(s) + "集";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^第(\\d{1,4})[集话回期]$").matcher(s);
+        if (m.matches()) return "第" + Integer.parseInt(m.group(1)) + "集";
+        return s;
+    }
+
+    private boolean browserResolveProbeEpOk(JSONObject probe, String epId, String targetPage) {
+        try {
+            String targetUrl = targetPage == null ? "" : targetPage;
+            if (targetUrl.isEmpty() && epId != null && !epId.isEmpty()) targetUrl = pushEpPageUrl(epId);
+            String targetName = "";
+            String targetNid = "";
+            String[] nidParts = museNidParts(epId);
+            if (nidParts != null) { targetNid = nidParts[0]; targetName = nidParts[1]; }
+            int bareEp = museBareEp(epId);
+            if (bareEp >= 0) targetName = "第" + bareEp + "集";
+            String btnName = museBtnName(epId);
+            if (btnName != null) targetName = btnName;
+            // 旧集表按 id / 集页 url 反查目标集名（data-id 形与直达集页形靠这步识别目标）。
+            if ((targetName.isEmpty() || targetUrl.isEmpty()) && mPushProbeLines != null && !mPushProbeLines.isEmpty()) {
+                JSONArray lines = new JSONObject(mPushProbeLines).optJSONArray("lines");
+                if (lines != null) {
+                    for (int i = 0; i < lines.length(); i++) {
+                        JSONArray eps = lines.optJSONObject(i) == null ? null : lines.optJSONObject(i).optJSONArray("episodes");
+                        if (eps == null) continue;
+                        for (int j = 0; j < eps.length(); j++) {
+                            JSONObject ep = eps.optJSONObject(j);
+                            if (ep == null) continue;
+                            boolean byId = epId != null && !epId.isEmpty() && epId.equals(ep.optString("id"));
+                            boolean byUrl = !targetUrl.isEmpty() && targetUrl.equals(ep.optString("url"));
+                            if (byId || byUrl) {
+                                if (targetName.isEmpty()) targetName = ep.optString("name");
+                                if (targetUrl.isEmpty()) targetUrl = ep.optString("url");
+                            }
+                        }
+                    }
+                }
+            }
+            boolean identifiable = (epId != null && !epId.isEmpty()) || !targetUrl.isEmpty() || !targetName.isEmpty();
+            if (!identifiable) return true;
+            if (probe == null) return false;
+            String normTarget = resolveEpNameNorm(targetName);
+            JSONArray lines = probe.optJSONArray("lines");
+            boolean sawCur = false;
+            if (lines != null) {
+                for (int i = 0; i < lines.length(); i++) {
+                    JSONObject line = lines.optJSONObject(i);
+                    JSONArray eps = line == null ? null : line.optJSONArray("episodes");
+                    if (eps == null) continue;
+                    for (int j = 0; j < eps.length(); j++) {
+                        JSONObject ep = eps.optJSONObject(j);
+                        if (ep == null || ep.optInt("cur", 0) != 1) continue;
+                        sawCur = true;
+                        if (epId != null && !epId.isEmpty() && epId.equals(ep.optString("id"))) return true;
+                        if (!targetUrl.isEmpty() && targetUrl.equals(ep.optString("url"))) return true;
+                        if (!normTarget.isEmpty() && normTarget.equals(resolveEpNameNorm(ep.optString("name")))) return true;
+                        if (!targetNid.isEmpty()) {
+                            String hay = ep.optString("id") + "/" + ep.optString("url");
+                            for (String tok : hay.split("[^A-Za-z0-9_-]+")) if (tok.equals(targetNid)) return true;
+                        }
+                    }
+                }
+            }
+            if (sawCur) return false;
+            String curName = probe.optString("curEpName", "");
+            if (!curName.isEmpty() && !normTarget.isEmpty()) return normTarget.equals(resolveEpNameNorm(curName));
+            return false;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private void wakeBrowserClick() {
+        try {
+            mBinding.web.onResume();
+            mBinding.web.resumeTimers();
+            mBrowserClickWebResumed = true;
+            mBinding.web.evaluateJavascript(BROWSER_RESOLVE_WAKE_JS, null);
+        } catch (Throwable ignored) {}
+    }
     // push v16：gaze 懒加载面板预加载——只在点推那一刻跑（后台探针不跑，不扰用户浏览）：
     // 探针报 preloadTabs（tab+按钮式线路里面板未加载的 tab 下标，见 PROBE_JS 的
     // __musePreloadTabs）时逐个点开 tab 等面板出选集按钮，收完点回原 tab 再重探；
@@ -4668,6 +4773,10 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mBrowserClickCandidate = "";
         // push v15 (e1)：与 (c) 同款超时 15 秒（report18 建议值），到时无流即回落 toast。
         mBrowserClickDeadline = SystemClock.uptimeMillis() + 15000;
+        mBrowserClickReloaded = false;
+        mBrowserClickStartAt = SystemClock.uptimeMillis();
+        mBrowserClickStartUrl = mPushPageUrl;
+        wakeBrowserClick();
         mBinding.web.post(() -> {
             if (seq != mBrowserClickSeq || mBrowserClickCallback == null) return;
             if (mBinding == null || mBinding.web == null) {
@@ -4737,8 +4846,23 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mBrowserClickFellBack = true;
         BrowserEpisodeCallback cb = mBrowserClickCallback;
         DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 点集失败，导航集页兜底 url=" + page, false);
+        // 九修R1/R2：基线主片/嗅流/已刷新标记跨回落保留（startBrowserPageResolve 会以当前主片重记
+        // 基线——点集已路由到目标集时那可能正是目标主片；已刷新过则集页模式不再二次刷新、等待缩短）。
+        String keepMain = mBrowserClickBaselineMain;
+        String keepSniff = mBrowserClickBaselineSniff;
+        long keepSniffAt = mBrowserClickBaselineAt;
+        boolean keepReloaded = mBrowserClickReloaded;
+        String keepEpId = mBrowserClickEpId;
         boolean ok = startBrowserPageResolve(page, mBrowserClickEpName, cb);
-        if (ok) mBrowserClickFellBack = true;
+        if (ok) {
+            mBrowserClickFellBack = true;
+            mBrowserClickBaselineMain = keepMain;
+            mBrowserClickBaselineSniff = keepSniff;
+            mBrowserClickBaselineAt = keepSniffAt;
+            mBrowserClickReloaded = keepReloaded;
+            mBrowserClickEpId = keepEpId;
+            if (keepReloaded) mBrowserClickDeadline = SystemClock.uptimeMillis() + 8000;
+        }
         return ok;
     }
 
@@ -4759,6 +4883,10 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mBrowserClickCandidate = "";
         // push v14 (c)：超时 15 秒（report16 建议值），到时无流即回落 toast。
         mBrowserClickDeadline = SystemClock.uptimeMillis() + 15000;
+        mBrowserClickReloaded = false;
+        mBrowserClickStartAt = SystemClock.uptimeMillis();
+        mBrowserClickStartUrl = mPushPageUrl;
+        wakeBrowserClick();
         mBinding.web.post(() -> runBrowserEpisodeClickJs(episodeId, seq, false));
         return true;
     }
@@ -4973,13 +5101,49 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 return;
             }
         }
+        // 九修：电视此前解流从不 web.onResume，后台页计时器停+媒体暂停+document.hidden，
+        // SPA 点集/导航不发取流请求。轮询全程唤醒+静音起播，并周期重探刷新主片。
+        wakeBrowserClick();
+        long nowMs = SystemClock.uptimeMillis();
+        if (nowMs - mBrowserClickLastProbe > 2000) {
+            mBrowserClickLastProbe = nowMs;
+            try { probePageInfo(); } catch (Throwable ignored) {}
+        }
+        long elapsedMs = nowMs - mBrowserClickStartAt;
+        if (!mBrowserClickReloaded && elapsedMs > 5000) {
+            boolean routed = mPushPageUrl != null && !mPushPageUrl.isEmpty() && !mPushPageUrl.equals(mBrowserClickStartUrl);
+            if (!mBrowserClickPageResolve && !routed) {
+                if (fallbackBrowserClickToPage(seq)) return;
+            } else if ((mBrowserClickPageResolve ? (mBrowserClickLanded && mBrowserClickPageDone && elapsedMs > 6000)
+                    : (routed && pushPageIdentity(mPushPageUrl).equals(pushPageIdentity(mBrowserClickStartUrl))))) {
+                mBrowserClickReloaded = true;
+                // 九修R2：刷新不占用唯一回落机会——不置 FellBack，刷新后仍无流时 deadline 走回落导航集页二次机会。
+                mBrowserClickPageDone = false;
+                mBrowserClickCandidate = "";
+                mBrowserClickSniffSince = 0;
+                mBrowserClickDeadline = nowMs + 12000;
+                DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 后台解流无流，模拟刷新 url=" + mPushPageUrl, false);
+                try { mBinding.web.reload(); } catch (Throwable ignored) {}
+            }
+        }
         String sniff = mPushLastSniff == null ? "" : mPushLastSniff;
         boolean freshSniff = !sniff.isEmpty() && !sniff.equals(mBrowserClickBaselineSniff)
                 && mPushSniffAt > mBrowserClickBaselineAt && isPushStreamUrl(sniff)
                 // push v15 (e1)：嗅流须是目标页嗅到的——导航前旧页刚嗅到的新分段不是目标集的流。
                 && (!mBrowserClickPageResolve || mPushSniffPageUrl.equals(mBrowserClickPage));
         String main = mPushMainStream == null ? "" : mPushMainStream;
-        boolean freshMain = !main.isEmpty() && !main.equals(mBrowserClickBaselineMain) && isPushStreamUrl(main);
+        // 九修R1：探针主片须过集页校验（集表 cur 集与目标集相符）才算新鲜候选——DOM 滞后时
+        // 旧集主片即使不等于基线主片也不交付，继续等重探更新集表，宁等不播错集。
+        String effEpId = mBrowserClickPageResolve
+                ? (mBrowserClickPage.equals(pushEpPageUrl(mBrowserClickEpId)) ? mBrowserClickEpId : "")
+                : mBrowserClickEpId;
+        String effTargetPage = mBrowserClickPageResolve ? mBrowserClickPage : pushEpPageUrl(mBrowserClickEpId);
+        JSONObject probeLinesObj = null;
+        try {
+            if (mPushProbeLines != null && !mPushProbeLines.isEmpty()) probeLinesObj = new JSONObject(mPushProbeLines);
+        } catch (Throwable ignored) {}
+        boolean freshMain = !main.isEmpty() && !main.equals(mBrowserClickBaselineMain) && isPushStreamUrl(main)
+                && browserResolveProbeEpOk(probeLinesObj, effEpId, effTargetPage);
         // push v15 (e1)：导航落到目标页之前不认任何候选——旧页残留的流（导航前刚嗅到的
         // 新分段）不是目标集的流，认了会播错集；落页后再走与 (c) 同款的首见多等一轮。
         // push v25 (B)（电视 v19 适配）：兜底导航模式（mBrowserClickPageResolve）落页后主片优先——探针主片
@@ -5043,6 +5207,18 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         mBrowserClickLanded = false;
         mBrowserClickPageDone = false;
         mBrowserClickSniffSince = 0;
+        mBrowserClickReloaded = false;
+        if (mBrowserClickWebResumed) {
+            mBrowserClickWebResumed = false;
+            if (!mActivityResumed) {
+                try {
+                    if (mBinding != null && mBinding.web != null) {
+                        mBinding.web.evaluateJavascript(BROWSER_RESOLVE_RESTORE_JS, null);
+                        mBinding.web.onPause();
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
     }
 
     // push v16：电视站名回落（线路名）——与 BrowserMeta.siteName 同款逻辑，但 '-' 后跟数字时
@@ -5417,6 +5593,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     @Override
     protected void onResume() {
         super.onResume();
+        mActivityResumed = true;
         mBinding.web.onResume();
     }
 
@@ -5441,6 +5618,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     @Override
     protected void onPause() {
+        mActivityResumed = false;
         mBinding.web.onPause();
         // 审计 P2-2：切后台把 Cookie 落盘（照手机版 v56），cf_clearance 等验证状态不因进程回收而丢。
         CookieManager.getInstance().flush();
