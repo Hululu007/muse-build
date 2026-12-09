@@ -1,6 +1,6 @@
 # MuseTV 修复包存档
 
-2026-12-07 Liu 令存档：单独的修复包（含 README 说明、fix.diff、完整改动文件）存入发布仓库 muse-build。**只存 main 分支一处**，不往各线分支重复塞；逐版修复过程、失败原因与验收结果见仓库根目录《MuseTV-经验教训手册.md》第 14–22 节，版本现状见《MuseTV-保留版本备注.md》。
+2026-12-07 Liu 令存档：单独的修复包（含 README 说明、fix.diff、完整改动文件）存入发布仓库 muse-build。**只存 main 分支一处**，不往各线分支重复塞；逐版修复过程、失败原因与验收结果见仓库根目录《MuseTV-经验教训手册.md》第 14–25 节，版本现状见《MuseTV-保留版本备注.md》。
 
 存档方式：每个包解包存为同名目录（原 zip 的 SHA-256 记在下表，可核对原件）；不含 APK、签名密钥与私人文件；包内 `app/build.gradle` 均为仓库正式签名配置（`signingConfigs.release`，无调试签名），仅 versionName 随包版本。pornhub-hsck 包内 2 张 PNG 分析截图为二进制、未存入，其余文件齐全。今后新修复包验收后按同样方式追加本目录并更新下表。
 
@@ -30,6 +30,7 @@
 | [push-feed-nav-fix-20261205](push-feed-nav-fix-20261205/) | feed 推送导航 | 已被后续取代（12-06 三态整体删除） | 9 | `6a59f819bba00146…` |
 | [push-feed-video-fix-20261205](push-feed-video-fix-20261205/) | feed 推送视频 | 已被后续取代（12-06 三态整体删除） | 7 | `f6136ef15cfb5eac…` |
 | [push-probe-fix-20261204](push-probe-fix-20261204/) | 推送探针/长集数卡顿（push 1.9.14/1.9.15 基础） | 已验收 | 13 | `bd8f337726969d1b…` |
+| [qiyou-dup-20261209](qiyou-dup-20261209/) | 奇优同线同名集去重（手机 1.10.68 / 电视 1.8.74） | 已验收（2026-12-09） | 6 | `68d5ec4ca0ab3b7e…` |
 | [reader-tap-toolbar-20261207](reader-tap-toolbar-20261207/) | 电视 1.8.43 阅读器轻点显隐工具栏 | 已验收 | 5 | `3a644af7cb4d3e51…` |
 | [tabswipe-1842](tabswipe-1842/) | 电视 1.8.42 目录触屏滑动 | 已验收 | 6 | `1ef577743a3f4bc6…` |
 | [translate-20261206-v2](translate-20261206-v2/) | 壳翻译 v2（手机 1.10.37 / 电视 1.8.35） | 已验收 | 31 | `e57ce6f7110ad95d…` |
