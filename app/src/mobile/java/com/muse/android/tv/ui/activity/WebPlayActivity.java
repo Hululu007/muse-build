@@ -1675,6 +1675,9 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     + "q=qs[i].currentSrc||qs[i].src||'';if(q&&q!==location.href&&/^https?:/i.test(q))return q;}}return (s&&s!==location.href)?s:'';}catch(e){return ''}})()";
     // push v1: 浏览器转原生播放状态（嗅探到的直链 + 多线探针结果 + 当前页信息）。
     private volatile String mPushLastSniff;
+    // 八修：换片前旧片流黑名单——SPA 换片后旧播放器仍请求旧 m3u8，嗅探不得把旧流重新锚到新页。
+    private volatile java.util.Set<String> mPushPrevStreams = java.util.Collections.emptySet();
+    private volatile String mPushPrevIdentity = "";
     private volatile long mPushSniffAt;
     // push v14：嗅流所属页——只认本页嗅到的流，跨页一律不认。
     private volatile String mPushSniffPageUrl = "";
@@ -1731,6 +1734,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     private volatile BrowserResolveCallback mBrowserResolveCallback;
     private volatile String mBrowserResolveKnownStream = "";
     private volatile long mBrowserResolveAt;
+    private String mBrowserResolveEpId = "";
+    private boolean mBrowserResolveFellBack;
     private final Handler mBrowserResolveHandler = new Handler(Looper.getMainLooper());
     private Runnable mBrowserResolveTimeout;
     private Runnable mBrowserResolveMute;
@@ -2137,7 +2142,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // push v8：放宽——流地址的 .m3u8/.mp4 后缀可能在问号后的参数里（麦田 NB 真流
                 // getM3u8?name=…&url=NBY-xxx.m3u8，路径是 /nby/m3u8/getM3u8）；见 isPushStreamUrl。
                 // push v11：探针黑名单里的广告流不记为候选（只不记、不拦截；浏览器里广告照常放）。
-                if (isPushStreamUrl(reqUrl) && !mPushAdSrcs.contains(reqUrl) && !reqUrl.equals(mPushLastSniff)) {
+                if (isPushStreamUrl(reqUrl) && !mPushAdSrcs.contains(reqUrl) && !reqUrl.equals(mPushLastSniff) && !isPrevPushStream(reqUrl)) {
                     mPushLastSniff = reqUrl;
                     mPushSniffAt = System.currentTimeMillis();
                     mPushSniffPageUrl = mPushPageUrl;
@@ -2326,6 +2331,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 if (mForceShowWeb != null) view.removeCallbacks(mForceShowWeb);
                 mForceShowWeb = () -> showWebAfterClean(view);
                 view.postDelayed(mForceShowWeb, 5000);
+                capturePrevPushStreams(mPushPageUrl, url);
                 // push v1：导航开始，清多线探针状态（海报 mPushPagePic 不清，活过详情→播放页一跳）；记当前页地址。
                 mPushPageUrl = url;
                 mPushProbeLines = "";
@@ -3558,6 +3564,36 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
 
     /** 七修：SPA 换片/切集清推送状态。换片清表+旧嗅流+旧主片+meta；同片切集只清旧集流、留表。
      * 清完延时重探（路由刚变 DOM 可能还是旧片，立即探会把旧表绑新地址）。 */
+    private void capturePrevPushStreams(String oldUrl, String newUrl) {
+        try {
+            if (pushPageIdentity(oldUrl).equals(pushPageIdentity(newUrl))) return;
+            java.util.Set<String> prev = new java.util.HashSet<>();
+            if (mPushLastSniff != null && !mPushLastSniff.isEmpty()) prev.add(mPushLastSniff);
+            if (mPushMainStream != null && !mPushMainStream.isEmpty()) prev.add(mPushMainStream);
+            if (mPushManifest != null && !mPushManifest.isEmpty()) prev.add(mPushManifest);
+            mPushPrevStreams = java.util.Collections.unmodifiableSet(prev);
+            mPushPrevIdentity = pushPageIdentity(newUrl);
+        } catch (Throwable ignored) {}
+    }
+    private boolean isPrevPushStream(String url) {
+        return url != null && !url.isEmpty() && mPushPrevIdentity.equals(pushPageIdentity(mPushPageUrl)) && mPushPrevStreams.contains(url);
+    }
+    private String pushEpPageUrl(String epId) {
+        try {
+            JSONArray lines = new JSONObject(mPushProbeLines).optJSONArray("lines");
+            if (lines == null) return "";
+            for (int i = 0; i < lines.length(); i++) {
+                JSONArray eps = lines.getJSONObject(i).optJSONArray("episodes");
+                if (eps == null) continue;
+                for (int j = 0; j < eps.length(); j++) {
+                    JSONObject ep = eps.getJSONObject(j);
+                    if (epId.equals(ep.optString("id"))) return ep.optString("url");
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
     private void handleVisitedHistory(String url) {
         if (url == null || url.isEmpty() || url.equals("about:blank")) return;
         if (mPushPageUrl == null || mPushPageUrl.isEmpty()) { mPushPageUrl = url; return; }
@@ -3567,6 +3603,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String noFragOld = mPushPageUrl.split("#", 2)[0];
         if (sameFilm && noFragNew.equals(noFragOld) && !url.contains("#/")) { mPushPageUrl = url; return; }
         if (sameFilm && !pushEpisodeChanged(mPushPageUrl, url)) return;
+        capturePrevPushStreams(mPushPageUrl, url);
         mPushPageUrl = url;
         if (!sameFilm) {
             mPushProbeLines = "";
@@ -4104,6 +4141,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         try {
             String ms = obj.optString("mainStream", "");
             mPushMainStream = ms == null ? "" : ms;
+            if (isPrevPushStream(mPushMainStream)) mPushMainStream = "";
             JSONArray hd = obj.optJSONArray("hlsDefs");
             mPushHlsDefs = hd == null ? "" : hd.toString();
             mPushDeclMaster = obj.optString("declMaster", "");
@@ -4215,6 +4253,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 else if (!TextUtils.isEmpty(src) && !"null".equals(src) && src.startsWith("http") && isPushStreamUrl(src) && !mPushAdPlaying && !mPushAdSrcs.contains(src)) stream = src;
                 else if (hasFreshPushSniff() && !mPushAdSrcs.contains(mPushLastSniff)) stream = pushPreferManifest(mPushLastSniff, src, 0);
                 else stream = pushPreferManifest("", src, 0);
+                if (isPrevPushStream(stream)) stream = "";
                 if (!stream.isEmpty()) {
                     startProbedPlay(stream);
                     return;
@@ -4402,10 +4441,71 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 + "return 'not-found';}catch(e){return 'error';}})()";
     }
 
+    // 八修R1（Liu 阻塞项）：点集失败回落导航集页前守卫——集地址退化为当前页（MacCMS .html 形、
+    // hash-only nid、标题回落定 cur 时 ep url=here）时导航只会重载当前页、把当前集流当目标集
+    // 静默播错集；表跨片滞后时还会导航到另一部片同 id 集页播错片。两道门并用：同片才导航
+    // （集页身份同当前页，或集表页锚同当前页且同 host——slug 形集页路径逐集不同、身份含全路径，
+    // 靠表锚认同片），且地址须异于当前页（只差 fragment 锚点不算异，hash 路由路径差算异）。
+    // 不满足返回 false，调用方走原 onFailed，宁 toast 失败不静默播错。
+    private boolean pushFallbackPageOk(String page) {
+        if (page == null || page.isEmpty() || !(page.startsWith("http://") || page.startsWith("https://"))) return false;
+        String cur = curWebUrl();
+        if (cur == null || cur.isEmpty()) cur = mPushPageUrl;
+        if (cur == null || cur.isEmpty()) return false;
+        boolean sameFilm = pushPageIdentity(page).equals(pushPageIdentity(cur));
+        if (!sameFilm) {
+            // 集页自带可识别剧 id（vodplay/maccms/detail/play 数字形、query id 形）且与当前页不同
+            // = 另一部片，表锚不许放行（hash 路由跨片即此形）；只有无剧 id 的 slug 形集页才靠表锚认同片。
+            try {
+                Uri pu = Uri.parse(page);
+                String pp = pu.getPath() == null ? "" : pu.getPath();
+                String pf0 = pu.getFragment() == null ? "" : pu.getFragment();
+                String fp = pf0.startsWith("/") ? pf0.split("\\?", 2)[0] : "";
+                if (PUSH_ID_VODPLAY.matcher(pp).find() || PUSH_ID_MACCMS.matcher(pp).find()
+                        || PUSH_ID_DETAIL.matcher(pp).find() || PUSH_ID_PLAY.matcher(pp).find()
+                        || PUSH_ID_VODPLAY.matcher(fp).find() || PUSH_ID_MACCMS.matcher(fp).find()
+                        || PUSH_ID_DETAIL.matcher(fp).find() || PUSH_ID_PLAY.matcher(fp).find()
+                        || pushParam(pu, "viewkey") != null || pushParam(pu, "vid") != null
+                        || pushParam(pu, "id") != null || pushParam(pu, "v") != null) return false;
+            } catch (Throwable ignored) {}
+        }
+        if (!sameFilm && mPushLinesWebUrl != null && !mPushLinesWebUrl.isEmpty()
+                && pushPageIdentity(mPushLinesWebUrl).equals(pushPageIdentity(cur))) {
+            try {
+                String ph = Uri.parse(page).getHost();
+                String ch = Uri.parse(cur).getHost();
+                sameFilm = ph != null && ch != null && ph.equalsIgnoreCase(ch);
+            } catch (Throwable ignored) {}
+        }
+        if (!sameFilm) return false;
+        if (page.equals(cur) || page.equals(mPushPageUrl)) return false;
+        String pNoFrag = page.split("#", 2)[0];
+        String cNoFrag = cur.split("#", 2)[0];
+        if (pNoFrag.equals(cNoFrag)) {
+            String pf = page.contains("#") ? page.substring(page.indexOf('#') + 1) : "";
+            String cf = cur.contains("#") ? cur.substring(cur.indexOf('#') + 1) : "";
+            // 只差普通锚点/fragment 参数：导航不换集，拒绝；hash 路由路径不同才放行。
+            if (!(pf.startsWith("/") && !pf.equals(cf))) return false;
+        }
+        return true;
+    }
+
+    private boolean fallbackBrowserResolveToPage(BrowserResolveCallback cb) {
+        if (mBrowserResolveFellBack || cb == null) return false;
+        String page = pushEpPageUrl(mBrowserResolveEpId);
+        if (!pushFallbackPageOk(page)) return false;
+        mBrowserResolveFellBack = true;
+        DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push 点集失败，导航集页兜底 url=" + page, false);
+        startBrowserPageResolve(page, cb);
+        return true;
+    }
+
     private void startBrowserResolve(String epId, BrowserResolveCallback callback) {
         // 上一单未完先静默取消（只清状态、不回调旧单——旧单的播放器已切走别的集，Layer 1 守卫本就会丢弃它）。
         clearBrowserResolveState();
         mBrowserResolveCallback = callback;
+        mBrowserResolveEpId = epId;
+        mBrowserResolveFellBack = false;
         mBrowserResolveKnownStream = mPushLastSniff == null ? "" : mPushLastSniff;
         mBrowserResolveAt = System.currentTimeMillis();
         // 后台 WebView 处于 onPause 节流态：点按后的站方 fetch/WASM/媒体加载未必跑得起来，
@@ -4419,23 +4519,26 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         int bareEp = museBareEp(epId);
         String btnName = museBtnName(epId);
         String[] nidParts = museNidParts(epId);
-        String js = nidParts != null ? museNidClickJs(nidParts[0], nidParts[1])
+        String js = nidParts != null && nidParts[1].matches("\\d{1,4}") ? museBareClickJs(Integer.parseInt(nidParts[1]))
+                : nidParts != null ? museNidClickJs(nidParts[0], nidParts[1])
                 : bareEp >= 0 ? museBareClickJs(bareEp)
                 : btnName != null ? museBtnClickJs(btnName)
                 : "(function(){try{var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].muted=true;vs[i].volume=0;}catch(e){}}var b=document.querySelector('button[data-id=\""
                 + epId + "\"]');if(!b)return 'not-found';b.click();return 'clicked';}catch(e){return 'error';}})()";
         mBrowserResolveTimeout = () -> {
             BrowserResolveCallback cb = mBrowserResolveCallback;
+            if (fallbackBrowserResolveToPage(cb)) return;
             clearBrowserResolveState();
             if (cb != null) cb.onFailed();
         };
-        mBrowserResolveHandler.postDelayed(mBrowserResolveTimeout, BROWSER_RESOLVE_TIMEOUT_MS);
+        mBrowserResolveHandler.postDelayed(mBrowserResolveTimeout, 8000);
         try {
             mBinding.web.evaluateJavascript(js, value -> {
                 if (mBrowserResolveCallback != callback) return;
                 String r = value == null ? "" : value.replace("\"", "");
                 if ("not-found".equals(r) || "error".equals(r)) {
                     BrowserResolveCallback cb = mBrowserResolveCallback;
+                    if (fallbackBrowserResolveToPage(cb)) return;
                     clearBrowserResolveState();
                     if (cb != null) cb.onFailed();
                 }
@@ -4948,7 +5051,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         String pageHost = clickHostOf(mPushPageUrl);
         if (docHost.isEmpty() || !sameSite(docHost, pageHost)) return;
         if (!pushPageIdentity(docUrl).equals(pushPageIdentity(mPushPageUrl))) return;
-        if (mPushAdSrcs.contains(url) || url.equals(mPushLastSniff)) return;
+        if (mPushAdSrcs.contains(url) || url.equals(mPushLastSniff) || isPrevPushStream(url)) return;
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Referer", docUrl);
         String u = TextUtils.isEmpty(ua) ? Setting.getUa() : ua;
