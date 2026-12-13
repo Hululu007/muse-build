@@ -1903,7 +1903,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         // 解析器对这类集四层全败；改走后台栈里的现有浏览器点按钮、站方自己解流、嗅探抓回。
         // 只对 url 为空且带 data-id 的集启用，其余站（MacCMS/子页/MissAV/hsck/NB/P站/奇优/枫叶）
         // 一律走原路、不动。浏览器已关/点按失败/15 秒超时回落现有 toast。
-        if (TextUtils.isEmpty(episode.getUrl()) && !TextUtils.isEmpty(episode.getBrowserEpId())) {
+        if (TextUtils.isEmpty(episode.getUrl()) && !TextUtils.isEmpty(episode.getBrowserEpId()) && !isBrowserDirectStream(episode.getPageUrl())) {
             showProgress();
             Notify.show(getString(R.string.browser_resolving_episode, episode.getName()));
             WebPlayActivity.BrowserResolveCallback cb = new WebPlayActivity.BrowserResolveCallback() {
@@ -2137,6 +2137,20 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         return 0;
     }
 
+
+    /** bika 切集修（2026-12-13）：探针集表里 ep.url 本身就是直链流（嵌入直链表/子页合成线，
+     * 无 ep.stream 字段、url 不是播放页）——落地须把直链预挂到集 url，切集直放；
+     * 旧落地只认 ep.stream，非当前集 url 留空、直链只记 pageUrl，又因集带 musenid id
+     * 被 resolveWebEpisode 劫去后台浏览器点按钮解流（HttpEpisodeResolver 的直链快路径走不到），
+     * 点按/探针 cur 默认第1集交付门下切集恒回第一集。判据与探针 isStreamUrl 同类：
+     * http(s) 且流后缀在路径段或 query 编码引号前（.mp4%22 形）。 */
+    private static boolean isBrowserDirectStream(String url) {
+        if (url == null) return false;
+        String u = url.trim().toLowerCase(java.util.Locale.US);
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return false;
+        return java.util.regex.Pattern.compile("\\.(?:m3u8|mp4|mkv|ts|flv|mov|webm|m4s|mpd)(?:$|[?#&]|%22|%27|\\\"|')").matcher(u).find();
+    }
+
     private int applyBrowserLines(Vod vod, String episodeName) {
         mBrowserLinesApplied = false;
         String json = browserLinesJson();
@@ -2208,6 +2222,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                         // gz360 v2：探针给了该集直链（stream，http）且 url 是该集页面地址时，预挂直链——点开走 push v4 探活，
                         // 活着直放；死了走 resolveWebEpisode 按页面地址重解析（HTTP → 后台浏览器 v19/v15 e1 原路）。无 stream 照旧留空。
                         String preStream = ep.optString("stream");
+                        // bika 切集修：ep.url 本身是直链（嵌入直链表无 stream 字段）同样预挂，切集直放不走点按钮解流。
+                        if (!preStream.startsWith("http") && isBrowserDirectStream(url)) preStream = url;
                         Episode created = Episode.create(name, preStream.startsWith("http") ? preStream : "");
                         created.setPageUrl(url);
                         created.setBrowserEpId(ep.optString("id"));
@@ -2276,7 +2292,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                     current.setBrowserEpPath(obj.optString("path"));
                     list.add(current);
                 } else {
-                    Episode ep = Episode.create(name, "");
+                    // bika 切集修：全集表 ep.url 是直链时预挂直链（同 applyBrowserLines），不留空走解流。
+                    Episode ep = Episode.create(name, isBrowserDirectStream(url) ? url : "");
                     ep.setPageUrl(url);
                     ep.setBrowserEpId(obj.optString("id"));
                     ep.setBrowserEpPath(obj.optString("path"));
