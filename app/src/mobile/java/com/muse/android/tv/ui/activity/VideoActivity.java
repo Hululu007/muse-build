@@ -1898,7 +1898,18 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     /** push v2：浏览器待解析集（url 为空、pageUrl 为播放页地址）——走纯 HTTP 解析器取直链，解析成功后把直链写回该集并续播。 */
     @Override
     public boolean resolveWebEpisode(Flag flag, Episode episode) {
-        if (episode == null || TextUtils.isEmpty(episode.getPageUrl())) return false;
+        if (episode == null) return false;
+        // bika 切集 v7：封口只认 pageUrl 本身直链（旧表）——清 pageUrl 后直放本集直链；
+        // 集 url 直链但 pageUrl 是播放页（gz360/MacCMS/kankanya/KVS）不封口，原路重解析。
+        String directStream = pageDirectBrowserStream(episode);
+        if (!directStream.isEmpty()) {
+            episode.setUrl(directStream);
+            episode.setPageUrl("");
+            hideProgress();
+            mVod.playResolvedEpisode(episode);
+            return true;
+        }
+        if (TextUtils.isEmpty(episode.getPageUrl())) return false;
         // push v18 (c)：无 href 按钮式选集（探针带 data-id，如 gaze）不走 HTTP 解析器——
         // 解析器对这类集四层全败；改走后台栈里的现有浏览器点按钮、站方自己解流、嗅探抓回。
         // 只对 url 为空且带 data-id 的集启用，其余站（MacCMS/子页/MissAV/hsck/NB/P站/奇优/枫叶）
@@ -1991,7 +2002,18 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     /** push v5：过期流报错恢复——重取新鲜流（纯 HTTP 解析器），取到后重选该集续播（控制器用报错时捕获的位置续播）；取失败回落正常报错路（mVod.playbackError 再进时守卫已置位，直接 reset + showError + fallback，不再重取）。恢复中用户已切走别的集时不回切（isSelected 守卫）。 */
     @Override
     public boolean resolveWebEpisodeForErrorRecovery(Flag flag, Episode episode, String errorMsg) {
-        if (episode == null || TextUtils.isEmpty(episode.getPageUrl())) return false;
+        if (episode == null) return false;
+        // bika 切集 v7：旧表 pageUrl=直链 / 新表 pageUrl 空+集 url 直链，报错只重放本集直链
+        // （站方 302 偶发失败可重试成功，控制器守卫一次）；pageUrl 是播放页时原路重解析。
+        String directStream = errorRecoveryDirectStream(episode);
+        if (!directStream.isEmpty()) {
+            episode.setUrl(directStream);
+            episode.setPageUrl("");
+            hideProgress();
+            mVod.selectEpisode(episode);
+            return true;
+        }
+        if (TextUtils.isEmpty(episode.getPageUrl())) return false;
         showProgress();
         Notify.show(getString(R.string.browser_resolving_episode, episode.getName()));
         HttpEpisodeResolver.resolveFresh(this, episode.getPageUrl(), getIntent().getStringExtra("browserOrigin"), getIntent().getStringExtra("browserVid"), new HttpEpisodeResolver.Callback() {
@@ -2144,10 +2166,36 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
      * 被 resolveWebEpisode 劫去后台浏览器点按钮解流（HttpEpisodeResolver 的直链快路径走不到），
      * 点按/探针 cur 默认第1集交付门下切集恒回第一集。判据与探针 isStreamUrl 同类：
      * http(s) 且流后缀在路径段或 query 编码引号前（.mp4%22 形）。 */
+    /** bika 切集 v7（P1-2 收窄）：封口只认 pageUrl 本身是直链（旧表 pageUrl=直链形）时返回直链，
+     * 否则空。集 url 是直链但 pageUrl 是真播放页时不封口——gz360（stream 预挂+播放页）、
+     * 已解析的 MacCMS/kankanya、KVS、单片集探活失败/报错须按播放页重解析取新鲜流，
+     * 清 pageUrl 重放旧/过期直链会把会话堵死。pageUrl=直链形没有播放页可解析：控制器探活
+     * 失败再进 resolveWebEpisode 把直链当播放页走 HTTP 四层/后台浏览器，旧集在等待期继续播，
+     * 设备上表现为切集仍是第一集，故这类集清 pageUrl 直放本集直链。返回值优先集 url 直链
+     * （本集已解析流），集 url 非直链时用 pageUrl 直链本身。 */
+    private static String pageDirectBrowserStream(Episode episode) {
+        if (episode == null || !isBrowserDirectStream(episode.getPageUrl())) return "";
+        return isBrowserDirectStream(episode.getUrl()) ? episode.getUrl() : episode.getPageUrl();
+    }
+
+    /** bika 切集 v7（P1-2/P1-3）：报错恢复的直放判据——旧表 pageUrl=直链形，或新表
+     * pageUrl 已清空但集 url 本身是直链（落地清 pageUrl 直放、无播放页可重解析）时返回
+     * 本集直链重放一次（站方 302 偶发失败可重试，控制器守卫仍只一次）。pageUrl 是真
+     * 播放页时返回空，集 url 即使已是直链也走原路按播放页重解析取新鲜流，不重放旧链。 */
+    private static String errorRecoveryDirectStream(Episode episode) {
+        if (episode == null) return "";
+        String pageStream = pageDirectBrowserStream(episode);
+        if (!pageStream.isEmpty()) return pageStream;
+        if (TextUtils.isEmpty(episode.getPageUrl()) && isBrowserDirectStream(episode.getUrl())) return episode.getUrl();
+        return "";
+    }
     private static boolean isBrowserDirectStream(String url) {
         if (url == null) return false;
         String u = url.trim().toLowerCase(java.util.Locale.US);
         if (!u.startsWith("http://") && !u.startsWith("https://")) return false;
+        // bika v7 scheme 门对齐：内部空白/控制符/反斜杠混淆不算直链（与探针 isStreamUrl、
+        // WPA isPushStreamUrl、控制器 isPushDirectStream 同口径）。
+        if (java.util.regex.Pattern.compile("[\\x00-\\x20\\x7f\\\\]").matcher(u).find()) return false;
         return java.util.regex.Pattern.compile("\\.(?:m3u8|mp4|mkv|ts|flv|mov|webm|m4s|mpd)(?:$|[?#&]|%22|%27|\\\"|')").matcher(u).find();
     }
 
@@ -2214,7 +2262,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                         lineCurrentIndex = list.size();
                         streamPlaced = true;
                         Episode created = Episode.create(name, stream);
-                        created.setPageUrl(url);
+                        created.setPageUrl(isBrowserDirectStream(url) ? "" : url);
                         created.setBrowserEpId(ep.optString("id"));
                         created.setBrowserEpPath(ep.optString("path"));
                         list.add(created);
@@ -2225,7 +2273,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                         // bika 切集修：ep.url 本身是直链（嵌入直链表无 stream 字段）同样预挂，切集直放不走点按钮解流。
                         if (!preStream.startsWith("http") && isBrowserDirectStream(url)) preStream = url;
                         Episode created = Episode.create(name, preStream.startsWith("http") ? preStream : "");
-                        created.setPageUrl(url);
+                        created.setPageUrl(isBrowserDirectStream(url) ? "" : url);
                         created.setBrowserEpId(ep.optString("id"));
                         created.setBrowserEpPath(ep.optString("path"));
                         list.add(created);
@@ -2239,6 +2287,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 // 此处恰好只触发一次（oi==0 无当前集时落在当前线首集；oi==0 的表为空时落在下一条有集的线首集）。
                 if (lineCurrentIndex < 0 && !streamPlaced) {
                     list.get(0).setUrl(stream);
+                    if (isBrowserDirectStream(list.get(0).getPageUrl())) list.get(0).setPageUrl("");
                     streamPlaced = true;
                 }
                 flagObj.getEpisodes().clear();
@@ -2287,14 +2336,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 // 探针按（剧号,线路,集号）打的 cur 标优先，全址相等只作兜底
                 if (obj.optInt("cur", 0) == 1 || url.equals(page)) {
                     current = Episode.create(name, stream);
-                    current.setPageUrl(url);
+                    current.setPageUrl(isBrowserDirectStream(url) ? "" : url);
                     current.setBrowserEpId(obj.optString("id"));
                     current.setBrowserEpPath(obj.optString("path"));
                     list.add(current);
                 } else {
                     // bika 切集修：全集表 ep.url 是直链时预挂直链（同 applyBrowserLines），不留空走解流。
                     Episode ep = Episode.create(name, isBrowserDirectStream(url) ? url : "");
-                    ep.setPageUrl(url);
+                    ep.setPageUrl(isBrowserDirectStream(url) ? "" : url);
                     ep.setBrowserEpId(obj.optString("id"));
                     ep.setBrowserEpPath(obj.optString("path"));
                     list.add(ep);
