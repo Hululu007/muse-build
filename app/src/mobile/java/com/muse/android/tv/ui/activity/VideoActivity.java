@@ -1860,7 +1860,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private String pushStalePage(String url) {
         if (!PushMultiRes.isStale(url)) return null;
         Episode ep = mVod == null ? null : mVod.currentEpisode();
-        String page = ep != null ? ep.getPageUrl() : getIntent().getStringExtra("browserPage");
+        // bika v9：stale 现解只认当前集自有播放页，绝不退整页 browserPage——
+        // 文章/详情页现解默认第1集，切集判 stale 时会把目标集换成第1集内容。
+        String page = ep != null ? ep.getPageUrl() : null;
         if (TextUtils.isEmpty(page) || page.equals(url) || !(page.startsWith("http://") || page.startsWith("https://"))) return null;
         return page;
     }
@@ -2189,6 +2191,32 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (TextUtils.isEmpty(episode.getPageUrl()) && isBrowserDirectStream(episode.getUrl())) return episode.getUrl();
         return "";
     }
+
+    /** bika v8：假直链——流后缀只在 query 的 URL 编码路径里（如签名接口
+     * /api/cdn/sign?path=%2Fcdn%2Fvideo%2F…%2Fxxx.m3u8，取回是 JSON 不是清单）。
+     * 路径段本身带流后缀的真直链、query 里未编码文件名的（麦田 NB
+     * getM3u8?url=NBY-xxx.m3u8）、disposition 的 .mp4%22 形都不算假直链。 */
+    private static boolean isEncodedPathMediaQuery(String low) {
+        int q = low.indexOf('?');
+        if (q < 0) return false;
+        String path = low.substring(0, q);
+        if (path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".ts")
+                || path.endsWith(".flv") || path.endsWith(".mov") || path.endsWith(".webm")
+                || path.endsWith(".m4s") || path.endsWith(".mpd")) return false;
+        // bika v9 P1-2：%2f 与流后缀须在同一 query 参数内（跨参的 referer=%2F..&url=x.m3u8
+        // 是麦田形真直链，不误杀）；后缀须在该参末尾（可带 %22/%27 收尾）。
+        String query = low.substring(q + 1);
+        int hash = query.indexOf('#');
+        if (hash >= 0) query = query.substring(0, hash);
+        for (String param : query.split("&")) {
+            if (!param.contains("%2f")) continue;
+            String v = param;
+            if (v.endsWith("%22") || v.endsWith("%27")) v = v.substring(0, v.length() - 3);
+            for (String sfx : new String[]{".m3u8", ".mp4", ".mkv", ".ts", ".flv", ".mov", ".webm", ".m4s", ".mpd"})
+                if (v.endsWith(sfx)) return true;
+        }
+        return false;
+    }
     private static boolean isBrowserDirectStream(String url) {
         if (url == null) return false;
         String u = url.trim().toLowerCase(java.util.Locale.US);
@@ -2196,6 +2224,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         // bika v7 scheme 门对齐：内部空白/控制符/反斜杠混淆不算直链（与探针 isStreamUrl、
         // WPA isPushStreamUrl、控制器 isPushDirectStream 同口径）。
         if (java.util.regex.Pattern.compile("[\\x00-\\x20\\x7f\\\\]").matcher(u).find()) return false;
+        if (isEncodedPathMediaQuery(u)) return false;
         return java.util.regex.Pattern.compile("\\.(?:m3u8|mp4|mkv|ts|flv|mov|webm|m4s|mpd)(?:$|[?#&]|%22|%27|\\\"|')").matcher(u).find();
     }
 
@@ -2261,7 +2290,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                     if (isCurrent) {
                         lineCurrentIndex = list.size();
                         streamPlaced = true;
-                        Episode created = Episode.create(name, stream);
+                        Episode created = Episode.create(name, isBrowserDirectStream(stream) ? stream : (isBrowserDirectStream(url) ? url : stream));
                         created.setPageUrl(isBrowserDirectStream(url) ? "" : url);
                         created.setBrowserEpId(ep.optString("id"));
                         created.setBrowserEpPath(ep.optString("path"));
@@ -2270,8 +2299,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                         // gz360 v2：探针给了该集直链（stream，http）且 url 是该集页面地址时，预挂直链——点开走 push v4 探活，
                         // 活着直放；死了走 resolveWebEpisode 按页面地址重解析（HTTP → 后台浏览器 v19/v15 e1 原路）。无 stream 照旧留空。
                         String preStream = ep.optString("stream");
-                        // bika 切集修：ep.url 本身是直链（嵌入直链表无 stream 字段）同样预挂，切集直放不走点按钮解流。
-                        if (!preStream.startsWith("http") && isBrowserDirectStream(url)) preStream = url;
+                        // bika v9 P1-3：ep.stream 假直链（签名接口形）不预挂，退 ep.url 直链。
+                        if (!isBrowserDirectStream(preStream) && isBrowserDirectStream(url)) preStream = url;
+                        else if (!isBrowserDirectStream(preStream)) preStream = "";
                         Episode created = Episode.create(name, preStream.startsWith("http") ? preStream : "");
                         created.setPageUrl(isBrowserDirectStream(url) ? "" : url);
                         created.setBrowserEpId(ep.optString("id"));
@@ -2286,7 +2316,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 // 注：isCurrent 只在 oi==0 置位，lineCurrentIndex<0 且 streamPlaced 为假时，
                 // 此处恰好只触发一次（oi==0 无当前集时落在当前线首集；oi==0 的表为空时落在下一条有集的线首集）。
                 if (lineCurrentIndex < 0 && !streamPlaced) {
-                    list.get(0).setUrl(stream);
+                    // bika v9 P1-3：首集已有自有直链时不被推送流覆盖（未知 cur 也不污染第1集）。
+                    if (!isBrowserDirectStream(list.get(0).getUrl())) list.get(0).setUrl(stream);
                     if (isBrowserDirectStream(list.get(0).getPageUrl())) list.get(0).setPageUrl("");
                     streamPlaced = true;
                 }
@@ -2335,7 +2366,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 if (name.isEmpty() || url.isEmpty()) continue;
                 // 探针按（剧号,线路,集号）打的 cur 标优先，全址相等只作兜底
                 if (obj.optInt("cur", 0) == 1 || url.equals(page)) {
-                    current = Episode.create(name, stream);
+                    current = Episode.create(name, isBrowserDirectStream(stream) ? stream : (isBrowserDirectStream(url) ? url : stream));
                     current.setPageUrl(isBrowserDirectStream(url) ? "" : url);
                     current.setBrowserEpId(obj.optString("id"));
                     current.setBrowserEpPath(obj.optString("path"));
