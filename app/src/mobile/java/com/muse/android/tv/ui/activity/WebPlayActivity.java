@@ -3246,8 +3246,14 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         DebugLogStore.add(LogCategory.AD, "WebPlay", "push v49 拦外站跳转(" + where + ") 去=" + target, false);
     }
 
-    /** push v49/v33（123av Referer 修法 A）：把候选请求头登记给 PushMultiRes——①原样嗅到的头 ②Referer=当前页 ③不带 Referer，
-     * 相同的去重。交给播放器的初始头（pushPlayHeaders 的判定）不动；PushMultiRes 取清单时按序试，选中的那套再换给播放器。 */
+    /** push v49/v33（123av Referer 修法 A）：把候选请求头登记给 PushMultiRes，相同的去重；
+     * PushMultiRes 取清单时按序试，选中的那套再换给播放器（分片/key 同头）。
+     * youzidj 修（2026-12-13，通用不认站名）：①新鲜 Cookie + Referer=当前页放最前——凭证类站点
+     * （点播后站方才种 grant cookie、清单地址本身只是凭证标识）靠现取 cookie 才取得到清单，
+     * 嗅头 cookie 是嗅探时刻旧值、声明流更无嗅头，旧三套全无新鲜 cookie 必 403。
+     * ②原样嗅到的头（同站旧 cookie 原样保留作回落；跨站过 withFreshPushCookie 清洗，
+     * 只带流 host 自己的 cookie，页面登录态不外送）③新鲜 Cookie 不带 Referer。
+     * 旧「Referer=当前页 + 旧 cookie」一套与①只差 cookie 新旧，已并入①不再单列。 */
     private void offerPushHeaderSets(String stream) {
         if (TextUtils.isEmpty(stream)) return;
         // push v53：试头只认 #EXTM3U，mp4 直链（如 KVS 声明地址）试了也判不出、白取三次——mp4 且不含 m3u8 就不登记，播放器照原头原样播。
@@ -3257,26 +3263,72 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             Map<String, String> raw = mPushSniffedHeaders;
             Map<String, String> base = new LinkedHashMap<>();
             if (raw != null) base.putAll(raw);
-            if (raw != null && !raw.isEmpty()) sets.add(new LinkedHashMap<>(raw));
-            Map<String, String> page = new LinkedHashMap<>(base);
-            pushHdrRemove(page, "Referer");
-            if (!mPushPageUrl.isEmpty()) page.put("Referer", mPushPageUrl);
-            if (TextUtils.isEmpty(pushHdrGet(page, "User-Agent"))) {
+            Map<String, String> fresh = new LinkedHashMap<>(base);
+            pushHdrRemove(fresh, "Referer");
+            if (!mPushPageUrl.isEmpty()) fresh.put("Referer", mPushPageUrl);
+            if (TextUtils.isEmpty(pushHdrGet(fresh, "User-Agent"))) {
                 String ua = pushBrowserUa();
-                if (!TextUtils.isEmpty(ua)) page.put("User-Agent", ua);
+                if (!TextUtils.isEmpty(ua)) fresh.put("User-Agent", ua);
             }
-            // 十修：原样嗅头那套也补 UA——三套候选头全无 UA 时只认 UA 的 CDN 三试全 403。
-            if (!sets.isEmpty() && TextUtils.isEmpty(pushHdrGet(sets.get(0), "User-Agent"))) {
-                String ua2 = pushBrowserUa();
-                if (!TextUtils.isEmpty(ua2)) sets.get(0).put("User-Agent", ua2);
+            fresh = withFreshPushCookie(fresh, stream);
+            sets.add(fresh);
+            if (raw != null && !raw.isEmpty()) {
+                Map<String, String> rawSet = new LinkedHashMap<>(raw);
+                // 十修：原样嗅头那套也补 UA——候选头全无 UA 时只认 UA 的 CDN 全试 403。
+                if (TextUtils.isEmpty(pushHdrGet(rawSet, "User-Agent"))) {
+                    String ua2 = pushBrowserUa();
+                    if (!TextUtils.isEmpty(ua2)) rawSet.put("User-Agent", ua2);
+                }
+                // youzidj v2 退回修：②跨站也清洗——①被 403 时②会被试、选中后交播放器分片同头，
+                // 原样带旧 cookie 会把页面登录态外送跨站 CDN；同站保留原样回落（旧 cookie 可能是可用回落）。
+                String sh2 = null;
+                String ph2 = null;
+                try { sh2 = Uri.parse(stream).getHost(); } catch (Throwable ignored) {}
+                try { ph2 = TextUtils.isEmpty(mPushPageUrl) ? null : Uri.parse(mPushPageUrl).getHost(); } catch (Throwable ignored) {}
+                if (sh2 != null && ph2 != null && !sameSite(sh2, ph2)) rawSet = withFreshPushCookie(rawSet, stream);
+                pushHdrAddUnique(sets, rawSet);
             }
-            pushHdrAddUnique(sets, page);
-            Map<String, String> none = new LinkedHashMap<>(page);
+            Map<String, String> none = new LinkedHashMap<>(fresh);
             pushHdrRemove(none, "Referer");
             pushHdrAddUnique(sets, none);
             PushMultiRes.offerHeaders(stream, sets);
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * youzidj 修（2026-12-13，通用不认站名）：推送头现取新鲜 Cookie——交付时刻从 CookieManager
+     * 按流地址取当前 cookie（同站合并页面 host + 流 host，复用 pushMergedCookie），不带嗅探
+     * 时刻的旧值。凭证类站点点播后才种 grant cookie，嗅头旧值/声明流无嗅头时推送必 403；
+     * 切集交付同样走这里，目标集 grant 种下后交付即带该集 cookie。
+     * 口径：同站时新鲜值按名覆盖旧 cookie 并保留旧有而新鲜无的项；流与页面跨站时只带流 host
+     * 自己的 cookie，旧嗅头里的页面登录态不外送（跨站 CDN 不送登录态的既有口径不破）。
+     * 无流地址时退 KVS 声明地址、再退当前页地址取 cookie。恒返回拷贝，不改嗅头原件。
+     */
+    private Map<String, String> withFreshPushCookie(Map<String, String> headers, String stream) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (headers != null) out.putAll(headers);
+        try {
+            String src = !TextUtils.isEmpty(stream) ? stream
+                    : (!TextUtils.isEmpty(mPushKvsUrl) ? mPushKvsUrl : mPushPageUrl);
+            if (TextUtils.isEmpty(src)) return out;
+            String fresh = pushMergedCookie(src);
+            String sh = null;
+            String ph = null;
+            try { sh = Uri.parse(src).getHost(); } catch (Throwable ignored) {}
+            try { ph = TextUtils.isEmpty(mPushPageUrl) ? null : Uri.parse(mPushPageUrl).getHost(); } catch (Throwable ignored) {}
+            boolean crossSite = sh != null && ph != null && !sameSite(sh, ph);
+            if (crossSite) {
+                pushHdrRemove(out, "Cookie");
+                if (!TextUtils.isEmpty(fresh)) out.put("Cookie", fresh);
+            } else if (!TextUtils.isEmpty(fresh)) {
+                String old = pushHdrGet(out, "Cookie");
+                pushHdrRemove(out, "Cookie");
+                out.put("Cookie", TextUtils.isEmpty(old) ? fresh : mergeCookieStrings(old, fresh));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private static String pushHdrGet(Map<String, String> h, String name) {
@@ -5701,7 +5753,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                             if (pobj != null && !TextUtils.isEmpty(main)
                                     && (sameMain ? (epSt == 3 || epSt == 1) : (epSt == 3 || epSt == 1 || epSt == 2))
                                     && isPushStreamUrl(main) && !mPushAdSrcs.contains(main) && !isPrevPushStream(main)) {
-                                Map<String, String> h = pushPlayHeaders();
+                                Map<String, String> h = pushPlayHeaders(main);
                                 clearBrowserResolveState();
                                 offerPushHeaderSets(main);
                                 cb.onStream(main, h);
@@ -5715,7 +5767,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                                     && (pendingSame ? (epSt == 3 || epSt == 1) : (epSt == 3 || epSt == 1 || epSt == 2))
                                     && isPushStreamUrl(pendingSniff) && !mPushAdSrcs.contains(pendingSniff)
                                     && !isPrevPushStream(pendingSniff)) {
-                                Map<String, String> h = pushPlayHeaders();
+                                Map<String, String> h = pushPlayHeaders(pendingSniff);
                                 clearBrowserResolveState();
                                 offerPushHeaderSets(pendingSniff);
                                 cb.onStream(pendingSniff, h);
@@ -5823,7 +5875,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             callback.onFailed();
             return;
         }
-        Map<String, String> headers = pushPlayHeaders();
+        Map<String, String> headers = pushPlayHeaders(pageUrl);
         DebugLogStore.add("WebPlay", "page-resolve direct stream, no navigate url=" + pageUrl);
         offerPushHeaderSets(pageUrl);
         callback.onStream(pageUrl, headers);
@@ -5934,7 +5986,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         // tryDeliverPageResolve 判定交付；点按钮模式照旧不认已知旧流。
         if (url.equals(mBrowserResolveKnownStream) && !mBrowserResolvePageMode) return;
         if (mPushSniffAt < mBrowserResolveAt) return;
-        Map<String, String> headers = pushPlayHeaders();
+        Map<String, String> headers = pushPlayHeaders(url);
         runOnUiThread(() -> {
             if (mBrowserResolveCallback != cb) return;
             // push v25 (B)：页面兜底模式不再「导航后第一条新嗅流立刻交回」——同站广告帧（missav2 /herebyad4）
@@ -6001,7 +6053,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                         && (sameMain ? (mBrowserResolvePageDone && (epSt == 3 || epSt == 1)) : (epSt == 3 || epSt == 1 || epSt == 2))
                         && isPushStreamUrl(main)
                         && !mPushAdSrcs.contains(main) && !isPrevPushStream(main)) {
-                    Map<String, String> h = pushPlayHeaders();
+                    Map<String, String> h = pushPlayHeaders(main);
                     clearBrowserResolveState();
                     offerPushHeaderSets(main);
                     cb.onStream(main, h);
@@ -6031,14 +6083,14 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                         mBinding.web.evaluateJavascript(VIDEO_PROBE, v -> {
                             if (mBrowserResolveCallback != cb) return;
                             String s2 = pushPreferManifest(sniffFinal, v == null ? "" : v.replace("\"", "").trim(), mBrowserResolveAt);
-                            Map<String, String> h2 = pushPlayHeaders();
+                            Map<String, String> h2 = pushPlayHeaders(s2);
                             clearBrowserResolveState();
                             offerPushHeaderSets(s2);
                             cb.onStream(s2, h2);
                         });
                         return;
                     }
-                    Map<String, String> h = pushPlayHeaders();
+                    Map<String, String> h = pushPlayHeaders(sniff);
                     clearBrowserResolveState();
                     offerPushHeaderSets(sniff);
                     cb.onStream(sniff, h);
@@ -6208,7 +6260,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             if (!probeEp.isEmpty()) episode = probeEp;
             else episode = "正片";
         }
-        Map<String, String> headers = pushPlayHeaders();
+        Map<String, String> headers = pushPlayHeaders(stream);
         // push v2：探针带的 origin/vid/sid/ep（当前线路 sid + 当前集号），供 HttpEpisodeResolver 回落用；缺失时从页 URL 解析。
         String origin = "";
         String vid = "";
@@ -6322,7 +6374,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
      * （空 Referer 放行）。不同 host 就丢弃整份嗅头、现场重建（Referer=当前页、
      * User-Agent=Setting.getUa()，不带嗅到的 Cookie）。
      */
-    private Map<String, String> pushPlayHeaders() {
+    private Map<String, String> pushPlayHeaders(String stream) {
         Map<String, String> sniffed = mPushSniffedHeaders;
         if (sniffed != null) {
             String referer = pushHeaderValue(sniffed, "Referer");
@@ -6332,14 +6384,14 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     && !pushFilmId(mPushPageUrl).isEmpty() && !pushFilmKey(referer).equals(pushFilmKey(mPushPageUrl));
             if ((TextUtils.isEmpty(referer) || pushSameHost(referer, mPushPageUrl)) && !refStale) {
                 // 十修-O-27-1：Referer:"" 空键拷贝时删掉，不原样返回带空键的嗅头。
-                if (!TextUtils.isEmpty(pushHeaderValue(sniffed, "User-Agent")) && !TextUtils.isEmpty(referer)) return sniffed;
+                if (!TextUtils.isEmpty(pushHeaderValue(sniffed, "User-Agent")) && !TextUtils.isEmpty(referer)) return withFreshPushCookie(sniffed, stream);
                 Map<String, String> copy = new LinkedHashMap<>(sniffed);
                 if (TextUtils.isEmpty(referer)) copy.keySet().removeIf(k -> k != null && k.equalsIgnoreCase("Referer"));
                 if (TextUtils.isEmpty(pushHeaderValue(copy, "User-Agent"))) {
                     String ua0 = pushBrowserUa();
                     if (!TextUtils.isEmpty(ua0)) copy.put("User-Agent", ua0);
                 }
-                return copy;
+                return withFreshPushCookie(copy, stream);
             }
             if (refStale && pushSameHost(referer, mPushPageUrl)) {
                 Map<String, String> copy = new LinkedHashMap<>(sniffed);
@@ -6349,23 +6401,16 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                     String ua1 = pushBrowserUa();
                     if (!TextUtils.isEmpty(ua1)) copy.put("User-Agent", ua1);
                 }
-                return copy;
+                return withFreshPushCookie(copy, stream);
             }
         }
         Map<String, String> headers = new LinkedHashMap<>();
         if (!mPushPageUrl.isEmpty()) headers.put("Referer", mPushPageUrl);
         String ua = pushBrowserUa();
         if (!TextUtils.isEmpty(ua)) headers.put("User-Agent", ua);
-        // push v53：KVS 声明地址未经嗅探、没有嗅头——补上该地址的 Cookie（浏览器请求它时也会带）。
-        String kvs = mPushKvsUrl;
-        if (!TextUtils.isEmpty(kvs)) {
-            try {
-                String ck = pushMergedCookie(kvs);
-                if (!TextUtils.isEmpty(ck)) headers.put("Cookie", ck);
-            } catch (Throwable ignored) {
-            }
-        }
-        return headers;
+        // youzidj 修：声明流（非嗅流、非 KVS）此前只有 KVS 分支补 cookie，现所有返回路都现取
+        // （withFreshPushCookie 内无流地址时退 KVS 声明地址，push v53 口径保留）。
+        return withFreshPushCookie(headers, stream);
     }
 
     private static String pushHeaderValue(Map<String, String> headers, String name) {
