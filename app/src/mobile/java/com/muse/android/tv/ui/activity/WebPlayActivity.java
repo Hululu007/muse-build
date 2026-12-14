@@ -4829,7 +4829,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
         }
     }
 
-    /** 页 URL 集段（nid/episode 等，resolvePageParts 口径）与 curEp 集号相符才算绑集佐证。 */
+    /** 页 URL 集段（nid/episode-N/episode/N 等，resolvePageParts 口径）与 curEp 集号相符才算绑集佐证。 */
     private static boolean declPageEpMatches(String page, String curNorm) {
         try {
             if (page == null || page.isEmpty() || curNorm == null) return false;
@@ -4898,6 +4898,36 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
     }
     private boolean declTrialSuppressesReload() {
         return mDeclTrialInFlight && System.currentTimeMillis() - mDeclTrialStartedAt < 12000;
+    }
+
+    // youzidj v15：decl/凭证形实例判定（同 hasDeclCredentialForm 口径，通用结构不认站名）。
+    // 此形切集 grant 种下可慢于 15 秒（实机约 16 秒才见 grant cookie 名），交付窗延到
+    // 45 秒；只延长不缩短既有触发/reload 延期，非 decl 形仍 15 秒不变。
+    private static final long DECL_RESOLVE_TIMEOUT_MS = 45000;
+    private boolean declCredentialFormKnown() {
+        return (mPushDeclMaster != null && !mPushDeclMaster.isEmpty())
+                || !mPushDeclEpByUrl.isEmpty() || !mPushPrevEpDecls.isEmpty();
+    }
+    private long resolveTimeoutMs() {
+        return declCredentialFormKnown() ? DECL_RESOLVE_TIMEOUT_MS : 15000;
+    }
+    // youzidj v15 诊断：decl 分支跳过原因限频一行（同因 10 秒内只记一次），
+    // 只记 epSt/decl 有无/adPlaying/PageDone/同址/身份路，不记 cookie 值/query/地址。
+    private volatile long mDeclSkipLoggedAt = 0;
+    private volatile String mDeclSkipLoggedKey = "";
+    private void logDeclSkip(int epSt, boolean declPresent, boolean pageDone,
+                             boolean sameDecl, boolean identity) {
+        if (!declPresent && !declCredentialFormKnown()) return;
+        String key = epSt + "|" + declPresent + "|" + mPushAdPlaying + "|" + pageDone
+                + "|" + sameDecl + "|" + identity;
+        long now = System.currentTimeMillis();
+        if (key.equals(mDeclSkipLoggedKey) && now - mDeclSkipLoggedAt < 10000) return;
+        mDeclSkipLoggedKey = key;
+        mDeclSkipLoggedAt = now;
+        DebugLogStore.add(LogCategory.PLAY, "WebPlay",
+                "push decl 跳过 epSt=" + epSt + " decl=" + (declPresent ? 1 : 0)
+                        + " ad=" + (mPushAdPlaying ? 1 : 0) + " done=" + (pageDone ? 1 : 0)
+                        + " same=" + (sameDecl ? 1 : 0) + " ident=" + (identity ? 1 : 0), false);
     }
 
     private boolean declGrantReady(String decl, Map<String, String> headers, Runnable onReady) {
@@ -6028,6 +6058,30 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 m = PUSH_ID_DETAIL.matcher(p);
                 if (m.find()) { film = "detail/" + m.group(1); continue; }
             }
+            // youzidj v15：slug 集页集段 /episode-N/、/ep-N/、/episode/N/（path 与 hash 路由
+            // 同口径）认作 nid——此前只认 hash /episode/N，episode-N 页 nid 为空，
+            // declPageEpMatches 绑集佐证与落地身份都认不出集。片身份剥掉集段（季段保留），
+            // 集身份靠 nid 对称绑定；与既有 nid（MacCMS/play/detail 形）冲突记复合身份，
+            // 不忽略不冒充。多集段取末段。
+            String epSegPath = path, epSegFrag = fragPath;
+            String epSegNid = "";
+            for (int pi = 0; pi < 2; pi++) {
+                String p = pi == 0 ? path : fragPath;
+                if (p == null || p.isEmpty()) continue;
+                Matcher em = Pattern.compile("(?i)/(?:episode|ep)(?:-|/)(\\d{1,5})(?:/|$|\\.(?:html?|shtml|php)(?:/|$))").matcher(p);
+                int mStart = -1, mEnd = -1;
+                String mNid = "";
+                while (em.find()) { mStart = em.start(); mEnd = em.end(); mNid = normNum(em.group(1)); }
+                if (mStart < 0) continue;
+                String stripped = (p.substring(0, mStart) + "/" + p.substring(mEnd)).replaceAll("/+", "/").replaceAll("/+$", "");
+                if (pi == 0) epSegPath = stripped; else epSegFrag = stripped;
+                if (epSegNid.isEmpty()) epSegNid = mNid;
+                else if (!mNid.equals(epSegNid) && !epSegNid.endsWith("!" + mNid)) epSegNid = epSegNid + "!" + mNid;
+            }
+            if (!epSegNid.isEmpty()) {
+                if (nid.isEmpty()) nid = epSegNid;
+                else if (!epSegNid.equals(nid) && !nid.endsWith("!" + epSegNid)) nid = nid + "!" + epSegNid;
+            }
             // v8：query 集段与 path 集段冲突不忽略 query——冲突记为复合身份，落地与目标不一致即不背书
             // （/play/100/2/5?episode=6 对目标 nid=5 不再 true；两边同冲突形才相等）。
             String qSid = normNum(queryParam(query, "sid|source|line|playSource"));
@@ -6047,8 +6101,8 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             if (film.isEmpty()) {
                 Matcher vm = Pattern.compile("(?:^|&)(?:viewkey|vid|videoId|vodId|movieId|id|v)=([A-Za-z0-9_-]+)").matcher(query);
                 String vk = vm.find() ? vm.group(1) : "";
-                film = "path" + (path.isEmpty() ? "/" : path.replaceAll("/+$", ""))
-                        + (fragPath.isEmpty() ? "" : "#" + fragPath.replaceAll("/+$", ""))
+                film = "path" + (epSegPath.isEmpty() ? "/" : epSegPath.replaceAll("/+$", ""))
+                        + (epSegFrag.isEmpty() ? "" : "#" + epSegFrag.replaceAll("/+$", ""))
                         + (vk.isEmpty() ? "" : "?vid=" + vk);
             }
             return new String[]{host, film, sid, nid};
@@ -6112,6 +6166,35 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             BrowserResolveCallback cb = mBrowserResolveCallback;
             if (cb == null || mBinding == null || mBinding.web == null) return;
             wakeBrowserResolve();
+            // youzidj v15：decl/凭证形 seeding 期间除 FRAME_TRIGGER 外加 PUSH_TRIGGER
+            // 主动点播（顶层主视频 play/overlay/当前集，JS 内 claim 6 秒节流与 FRAME
+            // 单点仲裁），确保后台页视频真起播种 grant；静音 guard 由 wake 先装、
+            // FRAME 后评再装，PUSH 本身不解除静音。非 decl 形不加，行为不变。
+            if (declCredentialFormKnown()) {
+                // decl 中途才出现时交付窗延到起算+45 秒（只延长不缩短既有延期）。
+                long declRemain = mBrowserResolveAt + DECL_RESOLVE_TIMEOUT_MS - System.currentTimeMillis();
+                if (declRemain > 0 && mBrowserResolveDeadlineAt < mBrowserResolveAt + DECL_RESOLVE_TIMEOUT_MS)
+                    armBrowserResolveTimeoutAtLeast(declRemain);
+                // 只在已落地目标页触发：集页模式 PageDone+identity 一致，点集模式
+                // 当前页 identity 与目标集页一致；旧页不点当前集/不播旧页。
+                String trigTarget = mBrowserResolvePageMode ? mBrowserResolveTargetPage
+                        : pushEpPageUrl(mBrowserResolveEpId);
+                boolean trigPageOk = mBrowserResolvePageMode
+                        ? (mBrowserResolvePageDone && resolvePageMatches(mPushPageUrl, trigTarget))
+                        : (!trigTarget.isEmpty() && resolvePageMatches(curWebUrl(), trigTarget));
+                try {
+                    if (trigPageOk) mBinding.web.evaluateJavascript(PUSH_TRIGGER_JS, value -> {
+                        if (mBrowserResolveCallback != cb || value == null) return;
+                        String acted = value.replace("\"", "");
+                        if ((acted.contains("play") || acted.contains("overlay")
+                                || acted.contains("cur") || acted.contains("skip"))
+                                && mBrowserResolveTriggeredAt == 0) {
+                            mBrowserResolveTriggeredAt = System.currentTimeMillis();
+                            armBrowserResolveTimeoutAtLeast(12000);
+                        }
+                    });
+                } catch (Throwable ignored) {}
+            }
             // kankanya v2/v3：每轮触发 iframe 内点播放（JS 内 6 秒节流），导航集页/点集路由后都覆盖。
             // 触发已点播放时记时刻：api 换流在途不 reload 刷掉、超时从触发起再给 12 秒，
             // 免得流刚出就超时/被刷新，后台播着播放器却没反应。
@@ -6189,12 +6272,23 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                             // 集校验合格后还须 grant 试取 200（cookie 名/值变化即重测，
                             // 就绪自动交付不等重点）；首见/同址候选试通才绑集。
                             // 试取不结论且已触发点播、临近超时才兜底交付不死等。
+                            // youzidj v15 身份路：探针无当前集信息（epSt=0、curEpName 空）时，
+                            // 当前页 identity 与目标集页一致（resolvePageMatches 绑片+线+集，
+                            // episode-N 集段已认）即算已落地目标集，epSt=0 不再挡试取/交付；
+                            // grant 试取 200 仍是硬门，宁等不播错集。试取在 decl 出现后即跑
+                            // （epSt=-1 明说不符除外），不等强匹配；403 继续轮询重试，
+                            // cookie 变化重测语义不变。交付回调复核 decl 仍为当前候选/非广告期。
+                            String declTargetPage = pushEpPageUrl(mBrowserResolveEpId);
+                            boolean declIdentity = epSt == 0 && !declTargetPage.isEmpty()
+                                    && resolvePageMatches(curWebUrl(), declTargetPage);
+                            boolean declEpOk = (sameDecl ? (epSt == 3 || epSt == 1 || declIdentity)
+                                    : (epSt == 3 || epSt == 1 || epSt == 2 || declIdentity));
                             if (mBrowserResolveCallback == cb && pobj != null && !decl.isEmpty()
-                                    && (sameDecl ? (epSt == 3 || epSt == 1) : (epSt == 3 || epSt == 1 || epSt == 2))
-                                    && hasPushDeclMaster() && !mPushAdPlaying) {
+                                    && epSt != -1 && hasPushDeclMaster()) {
                                 String curNorm = resolveEpNameNorm(pobj.optString("curEpName", ""));
                                 Runnable deliverDecl = () -> {
-                                    if (mBrowserResolveCallback != cb) return;
+                                    if (mBrowserResolveCallback != cb || !declEpOk || mPushAdPlaying
+                                            || !decl.equals(mPushDeclMaster)) return;
                                     bindDeclEp(decl, curNorm);
                                     mPushDeclTrust = 1;
                                     Map<String, String> h = pushPlayHeaders(decl);
@@ -6203,9 +6297,16 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                                     DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push decl 交付 ep=" + curNorm, false);
                                     cb.onStream(decl, h);
                                 };
-                                if (declGrantReady(decl, pushPlayHeaders(decl), deliverDecl)) deliverDecl.run();
-                                else if (declTrialInconclusive() && mBrowserResolveTriggeredAt > 0
+                                if (declGrantReady(decl, pushPlayHeaders(decl), deliverDecl)) {
+                                    if (declEpOk && !mPushAdPlaying) deliverDecl.run();
+                                    else logDeclSkip(epSt, true, false, sameDecl, declIdentity);
+                                } else if (declEpOk && !mPushAdPlaying && declTrialInconclusive()
+                                        && mBrowserResolveTriggeredAt > 0
                                         && System.currentTimeMillis() - mBrowserResolveAt > 10000) deliverDecl.run();
+                                else if (!declEpOk || mPushAdPlaying)
+                                    logDeclSkip(epSt, true, false, sameDecl, declIdentity);
+                            } else if (mBrowserResolveCallback == cb) {
+                                logDeclSkip(epSt, !decl.isEmpty(), false, sameDecl, declIdentity);
                             }
                         });
                         }
@@ -6281,7 +6382,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 : btnName != null ? museBtnClickJs(btnName)
                 : "(function(){try{var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{if(!window.__museMuteOrig)window.__museMuteOrig=new WeakMap();if(!window.__museMuteOrig.has(vs[i]))window.__museMuteOrig.set(vs[i],{m:vs[i].muted,v:vs[i].volume});vs[i].muted=true;vs[i].volume=0;}catch(e){}}var b=document.querySelector('button[data-id=\""
                 + epId + "\"]');if(!b)return 'not-found';b.click();return 'clicked';}catch(e){return 'error';}})()";
-        armBrowserResolveTimeout(BROWSER_RESOLVE_TIMEOUT_MS);
+        armBrowserResolveTimeout(resolveTimeoutMs()); // youzidj v15：decl/凭证形 45 秒，非 decl 形 15 秒不变
         try {
             mBinding.web.evaluateJavascript(js, value -> {
                 if (mBrowserResolveCallback != callback) return;
@@ -6338,7 +6439,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
             if (!mActivityResumed) mBinding.web.evaluateJavascript(MUTE_ALL_VIDEOS_JS, null);
         } catch (Throwable ignored) {
         }
-        armBrowserResolveTimeout(BROWSER_RESOLVE_TIMEOUT_MS);
+        armBrowserResolveTimeout(resolveTimeoutMs()); // youzidj v15：decl/凭证形 45 秒，非 decl 形 15 秒不变
         // 导航后补静音：站方播放器由 JS 后建 video 元素时，onPageFinished 那次未必赶得上，
         // 2 秒后再评一次（仍在待解才执行；clearBrowserResolveState 会撤掉它）。
         mBrowserResolveMute = () -> {
@@ -6552,12 +6653,23 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                 // youzidj v11 P1-3：同点集路——grant 试取 200 才交付（异址 decl
                 // 不再页载首探即交、赶在种 cookie 前 403）；试通绑集，403 继续
                 // seeding 由轮询/cookie 变化重试，自动交付。
-                if (pobj != null && !decl.isEmpty()
-                        && (sameDecl ? (mBrowserResolvePageDone && (epSt == 3 || epSt == 1)) : (epSt == 3 || epSt == 1 || epSt == 2))
-                        && hasPushDeclMaster() && !mPushAdPlaying) {
+                // youzidj v15 身份路：目标页已落地（PageDone 且当前页 identity 与目标页
+                // 一致）时 epSt=0（curEpName 空/探针无当前集）不再挡试取/交付，同址
+                // decl 亦然；grant 试取 200 仍是硬门。试取 decl 出现后即跑（epSt=-1
+                // 除外），不等强匹配；交付回调复核落地身份/decl 仍当前/非广告期，
+                // 试取期间切走不交付旧集。
+                boolean declIdentity = epSt == 0 && mBrowserResolvePageDone
+                        && resolvePageMatches(mPushPageUrl, mBrowserResolveTargetPage);
+                boolean declEpOk = (sameDecl
+                        ? (mBrowserResolvePageDone && (epSt == 3 || epSt == 1 || declIdentity))
+                        : (epSt == 3 || epSt == 1 || epSt == 2 || declIdentity));
+                if (pobj != null && !decl.isEmpty() && epSt != -1 && hasPushDeclMaster()) {
                     String curNorm = resolveEpNameNorm(pobj.optString("curEpName", ""));
                     Runnable deliverDecl = () -> {
-                        if (mBrowserResolveCallback != cb) return;
+                        if (mBrowserResolveCallback != cb || !declEpOk || mPushAdPlaying
+                                || !decl.equals(mPushDeclMaster)
+                                || (declIdentity && !(mBrowserResolvePageDone
+                                        && resolvePageMatches(mPushPageUrl, mBrowserResolveTargetPage)))) return;
                         bindDeclEp(decl, curNorm);
                         mPushDeclTrust = 1;
                         Map<String, String> h = pushPlayHeaders(decl);
@@ -6566,9 +6678,16 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                         DebugLogStore.add(LogCategory.PLAY, "WebPlay", "push decl 交付 ep=" + curNorm, false);
                         cb.onStream(decl, h);
                     };
-                    if (declGrantReady(decl, pushPlayHeaders(decl), deliverDecl)) deliverDecl.run();
-                    else if (declTrialInconclusive() && mBrowserResolvePageDone && mBrowserResolveTriggeredAt > 0
+                    if (declGrantReady(decl, pushPlayHeaders(decl), deliverDecl)) {
+                        if (declEpOk && !mPushAdPlaying) deliverDecl.run();
+                        else logDeclSkip(epSt, true, mBrowserResolvePageDone, sameDecl, declIdentity);
+                    } else if (declEpOk && !mPushAdPlaying && declTrialInconclusive()
+                            && mBrowserResolvePageDone && mBrowserResolveTriggeredAt > 0
                             && System.currentTimeMillis() - mBrowserResolveAt > 10000) deliverDecl.run();
+                    else if (!declEpOk || mPushAdPlaying)
+                        logDeclSkip(epSt, true, mBrowserResolvePageDone, sameDecl, declIdentity);
+                } else {
+                    logDeclSkip(epSt, !decl.isEmpty(), mBrowserResolvePageDone, sameDecl, declIdentity);
                 }
             });
         } catch (Throwable ignored) {
