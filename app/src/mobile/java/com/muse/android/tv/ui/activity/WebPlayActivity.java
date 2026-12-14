@@ -6208,6 +6208,7 @@ public class WebPlayActivity extends BaseActivity implements EpisodeAdapter.OnCl
                                         && System.currentTimeMillis() - mBrowserResolveAt > 10000) deliverDecl.run();
                             }
                         });
+                        }
                     } catch (Throwable ignored) {}
                     if (!mBrowserResolveReloaded && !declTrialSuppressesReload() && System.currentTimeMillis() - mResolveProbeInFlightAt > 2500 && elapsed > 4000
                             && (mBrowserResolveTriggeredAt == 0 || System.currentTimeMillis() - mBrowserResolveTriggeredAt > 4000)
