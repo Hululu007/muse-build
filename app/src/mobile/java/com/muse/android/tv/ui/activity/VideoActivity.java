@@ -2257,6 +2257,28 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
             mVod.selectEpisode(episode);
             return true;
         }
+        // gaze 类修：面板身份集报错恢复走后台浏览器按面板点集取新鲜流，不走 HTTP 解析器（同页地址解不出集）。
+        if (episode.getBrowserEpId() != null && episode.getBrowserEpId().startsWith("musepnl")) {
+            showProgress();
+            Notify.show(getString(R.string.browser_resolving_episode, episode.getName()));
+            boolean requested = WebPlayActivity.requestBrowserResolve(episode.getBrowserEpId(), new WebPlayActivity.BrowserResolveCallback() {
+                @Override public void onStream(String url, Map<String, String> headers) {
+                    hideProgress();
+                    if (isHostFinishing() || !episode.isSelected()) return;
+                    mWebEpHeaders = withFreshWebCookie(headers, url, episode.getPageUrl());
+                    episode.setUrl(url);
+                    mVod.selectEpisode(episode);
+                }
+                @Override public void onFailed() {
+                    hideProgress();
+                    if (isHostFinishing() || !episode.isSelected()) return;
+                    Notify.show(getString(R.string.browser_resolve_failed, episode.getName()));
+                    mVod.playbackError(errorMsg);
+                }
+            });
+            if (!requested) { hideProgress(); return false; }
+            return true;
+        }
         if (TextUtils.isEmpty(episode.getPageUrl())) return false;
         showProgress();
         Notify.show(getString(R.string.browser_resolving_episode, episode.getName()));
